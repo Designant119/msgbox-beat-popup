@@ -13,7 +13,6 @@
 
 import ctypes
 import ctypes.wintypes
-import collections
 import os
 import random
 import sys
@@ -241,8 +240,8 @@ AREA_H = _rect.bottom - _rect.top
 _used = []
 _lock = threading.Lock()
 
-# 当前屏幕上的窗口，先进先出，超过上限就把最早的关掉
-_live = collections.deque()
+# 当前屏幕上的窗口，超过上限就随机挑一个关掉
+_live = []
 _live_lock = threading.Lock()
 WM_CLOSE = 0x0010
 
@@ -251,7 +250,8 @@ def register_window(hwnd):
     with _live_lock:
         _live.append(hwnd)
         while MAX_WINDOWS and len(_live) > MAX_WINDOWS:
-            old = _live.popleft()
+            i = random.randrange(len(_live))
+            old = _live.pop(i)
             user32.PostMessageW(old, WM_CLOSE, 0, 0)
 
 
