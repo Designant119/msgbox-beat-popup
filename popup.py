@@ -28,9 +28,17 @@ STYLE_MODE = "type"       # "type" = 图标跟音符类型走；"all" = 全轮�
 SUBTITLE_FILE = "subtitles.txt"   # 有这份就按它弹字幕，没有就退回 beats.py
 SKIP_INTRO = False        # False = 音乐从头放；True = 跳到第一个时间点前 2 秒
 MAX_WINDOWS = 0           # 0 = 不设死上限，完全跟着运行速度自己涨自己降
+QUIET = True              # True = 控制台一句不吭，安静放完；想调试再设 False
 START_WINDOWS = 60        # 起手先开这么多，后面跑顺了自动往上加
 WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
+
+
+def say(msg):
+    """状态类提示默认闭嘴，别让控制台刷屏毁氛围。"""
+    if not QUIET:
+        print(msg)
+
 
 # 打包成 exe 后，优先读 exe 同目录下的 beats.py，方便随时换节奏
 if getattr(sys, "frozen", False):
@@ -48,7 +56,7 @@ except ImportError:
     except Exception:
         BEATS = [1.2, 2.4, 3.1, 4.05, 5.3, 6.2]
         TYPES = [1] * len(BEATS)
-        print("没找到 beats.py，先用默认的 6 个节奏点。")
+        say("没找到 beats.py，先用默认的 6 个节奏点。")
 
 # 系统通知，装了 winsdk 才可用
 HAS_TOAST = False
@@ -58,7 +66,7 @@ if USE_TOAST:
         from winsdk.windows.data.xml.dom import XmlDocument
         HAS_TOAST = True
     except Exception:
-        print("没装 winsdk，通知类会退回成问号弹窗。想用真通知：pip install winsdk")
+        say("没装 winsdk，通知类会退回成问号弹窗。想用真通知：pip install winsdk")
 
 user32   = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
@@ -327,7 +335,7 @@ def shrink(reason="检测到运行变慢"):
     _dyn_limit = max(40, int(_dyn_limit * 0.75))
     if _dyn_limit != old:
         close_excess()
-        print(f"{reason}，窗口上限 {old} -> {_dyn_limit}")
+        say(f"{reason}，窗口上限 {old} -> {_dyn_limit}")
 
 
 def grow():
@@ -477,10 +485,10 @@ def main():
         cues = [c for c in cues if not (s0 <= c[0] <= s1)]
         timeline = sorted(cues + [(t, txt, -1) for t, txt in subs],
                           key=lambda x: x[0])
-        print(f"节奏点 {len(cues)} 个 + 旁白 {len(subs)} 句，全曲连续弹。")
+        say(f"节奏点 {len(cues)} 个 + 旁白 {len(subs)} 句，全曲连续弹。")
     else:
         timeline = cues
-        print(f"节奏点 {len(BEATS)} 个，正文按文案池抽。")
+        say(f"节奏点 {len(BEATS)} 个，正文按文案池抽。")
 
     music_open(path)
 
@@ -488,7 +496,7 @@ def main():
         lead = max(0, timeline[0][0] - 2)
         if lead > 0:
             music_seek(lead)
-            print(f"从第 {lead:.0f} 秒开始播，跳过前奏。")
+            say(f"从第 {lead:.0f} 秒开始播，跳过前奏。")
 
     try:
         winmm.timeBeginPeriod(1)   # 把 sleep 精度拉到 1ms，别再被系统 15ms 拖着
@@ -498,7 +506,7 @@ def main():
     # 等音频真正跑起来再对基准，不然开头会整体偏早
     time.sleep(0.12)
     music_resync_start()
-    print("开始了。点弹窗按钮关掉，Ctrl+C 全清。")
+    say("开始了。点弹窗按钮关掉，Ctrl+C 全清。")
 
     i = 0
     fallback_start = time.time()
@@ -530,7 +538,7 @@ def main():
                     threading.Thread(target=pop_toast, args=(title, text),
                                      daemon=False).start()
                 except Exception as e:
-                    print(f"通知开不出来（{e}），跳过这一条")
+                    say(f"通知开不出来（{e}），跳过这一条")
             else:
                 x, y = pick_pos()
                 try:
@@ -541,7 +549,7 @@ def main():
                     ).start()
                 except Exception as e:
                     # 线程都开不出来，多半是资源见底了，先降档别让整个程序倒
-                    print(f"窗口开不出来（{e}）")
+                    say(f"窗口开不出来（{e}）")
                     shrink("线程开不出来")
             i += 1
             burst += 1
@@ -565,7 +573,7 @@ def main():
             grow()
             fast_hits = 0
 
-    print("节奏点放完了，弹窗留在屏幕上，一个个点按钮关。Ctrl+C 可以一次全清。")
+    say("节奏点放完了，弹窗留在屏幕上，一个个点按钮关。Ctrl+C 可以一次全清。")
     try:
         while True:
             time.sleep(1)
