@@ -684,6 +684,12 @@ def pop(txt, title, flag, x, y):
 def main():
     path = MUSIC if os.path.isabs(MUSIC) else os.path.join(BASE_DIR, MUSIC)
     if not os.path.exists(path):
+        # 名字不对就顺手抓同目录里的第一个 mp3，省得改名
+        import glob as _glob
+        for p in sorted(_glob.glob(os.path.join(BASE_DIR, "*.mp3"))):
+            path = p
+            break
+    if not os.path.exists(path):
         print(f"找不到音乐：{path}")
         sys.exit(1)
 
