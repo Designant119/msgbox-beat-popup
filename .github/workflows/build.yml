@@ -42,5 +42,7 @@ jobs:
           tag_name: build-latest
           name: 最新构建
           body: 由 GitHub Actions 自动打包，含 popup.py / beats.py，可直接运行。
-          files: dist/CardPopup.exe
+          files: |
+            dist/CardPopup.exe
+            subtitles.txt
           token: ${{ secrets.GITHUB_TOKEN }}

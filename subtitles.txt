@@ -1,0 +1,15 @@
+# 弹窗字幕表
+# 格式：时间(秒)|正文，正文里的 \n 表示换行
+# 改时间、改字都直接改这个文件，改完保存重跑就生效
+
+232.581|In the boundless expanse\nof the multiverse
+235.134|the allure of travelling through\nparallel universes beckons\nintrepid adventurers
+240.602|Each universe presents distinct\nlaws of physics, alternate histories,\nand uncharted wonders
+249.709|As we journey
+250.719|we encounter reflections of ourselves\nand ponder the myriad possibilities\nlife could have taken
+256.802|Guided by curiosity
+258.458|and a thirst for knowledge
+259.503|we embrace the thrill of discovery\nmidst the enigmatic landscapes
+263.288|This cosmic odyssey,\na dance with destiny
+267.862|reaffirms the indomitable spirit\nof human curiosity
+271.729|revealing that the wonders of\nthe multiverse, are limitless

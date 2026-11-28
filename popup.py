@@ -25,7 +25,8 @@ MUSIC = r"audio.mp3"      # 音乐文件，mp3 可以直接用，写绝对路径
 LOOP_MUSIC = False        # 播完要不要从头再来
 USE_TOAST = True          # 通知类用真系统通知（要装 winsdk）
 STYLE_MODE = "type"       # "type" = 图标跟音符类型走；"all" = 全轮换
-WIN_W, WIN_H = 580, 320   # 预估弹窗尺寸，只用来算位置别出屏
+SUBTITLE_FILE = "subtitles.txt"   # 有这份就按它弹字幕，没有就退回 beats.py
+WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
 
 # 打包成 exe 后，优先读 exe 同目录下的 beats.py，方便随时换节奏
@@ -249,6 +250,31 @@ def pick_pos():
         return AREA_X + random.randint(0, max_x), AREA_Y + random.randint(0, max_y)
 
 
+# ---------- 字幕表 ----------
+def load_subtitles(path):
+    """读 时间|正文 格式的 txt，返回 [(秒, 正文), ...]，文件不存在返回 None。"""
+    if not os.path.exists(path):
+        return None
+    items = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "|" not in line:
+                    continue
+                t, text = line.split("|", 1)
+                try:
+                    ts = float(t.strip())
+                except ValueError:
+                    continue
+                items.append((ts, text.replace("\\n", "\n")))
+    except Exception as e:
+        print(f"字幕文件读不了：{e}")
+        return None
+    items.sort(key=lambda x: x[0])
+    return items or None
+
+
 # ---------- 样式分配 ----------
 # 洗牌袋：把候选项打乱后依次取，取空再重新打乱。
 # 效果是一轮之内几种轮着来、不重复，先后顺序又是随机的。
@@ -321,16 +347,24 @@ def main():
         print(f"找不到音乐：{path}")
         sys.exit(1)
 
+    subs = load_subtitles(os.path.join(BASE_DIR, SUBTITLE_FILE))
+    if subs:
+        timeline = subs
+        print(f"字幕模式：{len(timeline)} 条，正文按 {SUBTITLE_FILE} 走。")
+    else:
+        timeline = [(b, None) for b in BEATS]
+        print(f"节奏点 {len(BEATS)} 个，正文按文案池抽。")
+
     music_open(path)
 
-    if BEATS:
-        lead = max(0, BEATS[0] - 2)
+    if timeline:
+        lead = max(0, timeline[0][0] - 2)
         if lead > 0:
             music_seek(lead)
             print(f"从第 {lead:.0f} 秒开始播，不用等前奏。")
 
     music_play()
-    print(f"节奏点 {len(BEATS)} 个，开始卡点。点弹窗按钮关掉，Ctrl+C 全清。")
+    print("开始了。点弹窗按钮关掉，Ctrl+C 全清。")
 
     i = 0
     fallback_start = time.time()
@@ -339,9 +373,13 @@ def main():
         if pos < 0:
             pos = time.time() - fallback_start
 
-        if i < len(BEATS) and pos >= BEATS[i]:
-            ntype = TYPES[i] if i < len(TYPES) else 1
-            title, text, flag, icon = make_style(i, ntype)
+        if i < len(timeline) and pos >= timeline[i][0]:
+            _, custom = timeline[i]
+            if custom:
+                title, text, flag, icon = "字幕", custom, MB_OK | ICON_INFO, ICON_INFO
+            else:
+                ntype = TYPES[i] if i < len(TYPES) else 1
+                title, text, flag, icon = make_style(i, ntype)
 
             if icon == ICON_ASK and HAS_TOAST:
                 threading.Thread(target=pop_toast, args=(title, text),
@@ -355,7 +393,7 @@ def main():
                 ).start()
             i += 1
 
-        if i >= len(BEATS) and not LOOP_MUSIC:
+        if i >= len(timeline) and not LOOP_MUSIC:
             break
         time.sleep(0.005)
 
