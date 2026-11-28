@@ -23,10 +23,15 @@ WIN_W, WIN_H = 420, 260   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
 
 try:
-    from beats import BEATS
-except Exception:
-    BEATS = [1.2, 2.4, 3.1, 4.05, 5.3, 6.2]
-    print("没找到 beats.py，先用默认的 6 个节奏点。")
+    from beats import BEATS, TYPES
+except ImportError:
+    try:
+        from beats import BEATS
+        TYPES = [1] * len(BEATS)
+    except Exception:
+        BEATS = [1.2, 2.4, 3.1, 4.05, 5.3, 6.2]
+        TYPES = [1] * len(BEATS)
+        print("没找到 beats.py，先用默认的 6 个节奏点。")
 
 user32   = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
@@ -36,6 +41,15 @@ WH_CBT, HCBT_ACTIVATE = 5, 5
 ICON_INFO, ICON_WARN, ICON_ERR, ICON_ASK = 0x40, 0x30, 0x10, 0x20
 MB_TOPMOST, MB_SETFOREGROUND = 0x40000, 0x10000
 SWP_NOSIZE, SWP_NOZORDER = 0x0001, 0x0004
+MB_OK, MB_YESNO, MB_RETRYCANCEL = 0x0, 0x4, 0x5
+
+# 音符类型 -> 弹窗长相（图标 + 按钮）
+STYLES = {
+    1: {"name": "点击", "text": "咚！",   "flag": MB_OK | ICON_INFO},
+    2: {"name": "长按", "text": "按住了", "flag": MB_OK | ICON_WARN},
+    3: {"name": "滑动", "text": "滑！",   "flag": MB_YESNO | ICON_ASK},
+    4: {"name": "拖拽", "text": "拖走",   "flag": MB_RETRYCANCEL | ICON_ERR},
+}
 
 HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int,
                               ctypes.c_void_p, ctypes.c_void_p)
@@ -174,10 +188,11 @@ def main():
 
         if i < len(BEATS) and pos >= BEATS[i]:
             x, y = pick_pos()
-            icon = [ICON_INFO, ICON_WARN, ICON_ERR, ICON_ASK][i % 4]
+            ntype = TYPES[i] if i < len(TYPES) else 1
+            style = STYLES.get(ntype, STYLES[1])
             threading.Thread(
                 target=pop,
-                args=("咚！", f"第{i + 1}击", icon, x, y),
+                args=(style["text"], f"{style['name']} 第{i + 1}击", style["flag"], x, y),
                 daemon=False,
             ).start()
             i += 1

@@ -54,6 +54,19 @@ python extract_beats.py --chart chart.json --start 0 --end 60 --gap 0.5
 python extract_beats.py --chart chart.json --start 180 --end 210 --gap 0.3
 ```
 
+## 音符类型对应哪种弹窗
+
+`extract_beats.py` 会把每个节奏点的音符类型一起存进 `beats.py` 的 `TYPES`，`popup.py` 根据类型切换弹窗长相：
+
+| 类型 | 含义 | 弹窗 |
+|---|---|---|
+| 1 | 点击 Tap | 信息图标，确定按钮，写“咚！” |
+| 2 | 长按 Hold | 警告图标，确定按钮，写“按住了” |
+| 3 | 滑动 Flick | 问号图标，是 / 否按钮 |
+| 4 | 拖拽 Drag | 错误图标，重试 / 取消按钮 |
+
+要换长相就改 `popup.py` 里那张 `STYLES` 表，图标和按钮都是 Windows 内置的那几种，随便配。
+
 ## 关掉弹窗
 
 - 单个：点每个弹窗的“确定”。
