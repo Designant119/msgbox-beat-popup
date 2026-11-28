@@ -261,7 +261,7 @@ def take(key, seq):
         # 刚抽到的和上一条一样，就从袋里随机换一个，避免连着两条重复
         if v == _last.get(key) and bag:
             bag.append(v)
-            v = bag.pop(random.randrange(len(bag)))
+            v = bag.pop(random.randrange(len(bag) - 1))
         _last[key] = v
         return v
 
