@@ -349,11 +349,17 @@ def main():
         sys.exit(1)
 
     subs = load_subtitles(os.path.join(BASE_DIR, SUBTITLE_FILE))
+
+    cues = [(b, None) for b in BEATS]
     if subs:
-        timeline = subs
-        print(f"字幕模式：{len(timeline)} 条，正文按 {SUBTITLE_FILE} 走。")
+        # 旁白那几十秒让出来，别让节奏点和字幕挤在一起
+        s0 = subs[0][0] - 1
+        s1 = subs[-1][0] + 2
+        cues = [(b, None) for b in cues if not (s0 <= b[0] <= s1)]
+        timeline = sorted(cues + subs, key=lambda x: x[0])
+        print(f"节奏点 {len(cues)} 个 + 旁白 {len(subs)} 句，全曲连续弹。")
     else:
-        timeline = [(b, None) for b in BEATS]
+        timeline = cues
         print(f"节奏点 {len(BEATS)} 个，正文按文案池抽。")
 
     music_open(path)
