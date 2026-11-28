@@ -5,7 +5,10 @@
 节奏点从 beats.py 读（由 extract_beats.py 从谱面扒出来的），
 音乐走系统 MCI 直接播 mp3，不用转 wav。
 每个弹窗单独开一个线程，所以能排着一起弹，不会卡在第一个上。
-位置随机铺开，弹出来就一直留着，点"确定"才走。
+位置随机铺开，弹出来就一直留着，点按钮才走。
+
+窗口样式覆盖 Windows 的全部提示形态：4 种图标 + 6 种按钮组合。
+STYLE_MODE = "all" 时按顺序全轮一遍，跑一段就能把样式见全。
 """
 
 import ctypes
@@ -17,9 +20,10 @@ import threading
 import time
 
 # ========================= 配置区 =========================
-MUSIC = r"audio.mp3"      # 音乐文件，mp3 可以直接用，路径写绝对路径更稳
+MUSIC = r"audio.mp3"      # 音乐文件，mp3 可以直接用，写绝对路径更稳
 LOOP_MUSIC = False        # 播完要不要从头再来
-WIN_W, WIN_H = 420, 260   # 预估弹窗尺寸，只用来算位置别出屏
+STYLE_MODE = "all"        # "all" = 图标按钮全轮换；"type" = 按音符类型定图标
+WIN_W, WIN_H = 520, 280   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
 
 try:
@@ -38,18 +42,28 @@ kernel32 = ctypes.windll.kernel32
 winmm    = ctypes.windll.winmm
 
 WH_CBT, HCBT_ACTIVATE = 5, 5
-ICON_INFO, ICON_WARN, ICON_ERR, ICON_ASK = 0x40, 0x30, 0x10, 0x20
-MB_TOPMOST, MB_SETFOREGROUND = 0x40000, 0x10000
 SWP_NOSIZE, SWP_NOZORDER = 0x0001, 0x0004
-MB_OK, MB_YESNO, MB_RETRYCANCEL = 0x0, 0x4, 0x5
 
-# 音符类型 -> 弹窗长相（图标 + 按钮）
-STYLES = {
-    1: {"name": "点击", "text": "咚！",   "flag": MB_OK | ICON_INFO},
-    2: {"name": "长按", "text": "按住了", "flag": MB_OK | ICON_WARN},
-    3: {"name": "滑动", "text": "滑！",   "flag": MB_YESNO | ICON_ASK},
-    4: {"name": "拖拽", "text": "拖走",   "flag": MB_RETRYCANCEL | ICON_ERR},
+# 图标
+ICON_ERR, ICON_ASK, ICON_WARN, ICON_INFO = 0x10, 0x20, 0x30, 0x40
+# 按钮组合
+MB_OK, MB_OKCANCEL, MB_ABORTRETRYIGNORE = 0x0, 0x1, 0x2
+MB_YESNOCANCEL, MB_YESNO, MB_RETRYCANCEL = 0x3, 0x4, 0x5
+# 其它
+MB_TOPMOST, MB_SETFOREGROUND = 0x40000, 0x10000
+
+ICONS  = [ICON_INFO, ICON_WARN, ICON_ERR, ICON_ASK]
+BUTTONS = [MB_OK, MB_OKCANCEL, MB_YESNO, MB_YESNOCANCEL,
+           MB_RETRYCANCEL, MB_ABORTRETRYIGNORE]
+
+# 图标 -> (标题, 正文, 类型名)
+TEXTS = {
+    ICON_INFO: ("信息", "操作已成功完成。", "点击"),
+    ICON_WARN: ("警告", "请注意，此操作可能存在风险。", "长按"),
+    ICON_ERR:  ("错误", "发生错误，操作未能完成。", "拖拽"),
+    ICON_ASK:  ("确认", "是否确认继续执行该操作？", "滑动"),
 }
+TYPE_ICON = {1: ICON_INFO, 2: ICON_WARN, 3: ICON_ASK, 4: ICON_ERR}
 
 HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int,
                               ctypes.c_void_p, ctypes.c_void_p)
@@ -83,8 +97,8 @@ def mci(cmd):
 def music_open(path):
     ext = os.path.splitext(path)[1].lower()
     kind = "waveaudio" if ext == ".wav" else "mpegvideo"
-    err, _ = mci(f'close bgm')
-    err, msg = mci(f'open "{path}" type {kind} alias bgm')
+    mci('close bgm')
+    err, _ = mci(f'open "{path}" type {kind} alias bgm')
     if err:
         print(f"音乐打不开（错误码 {err}）：{path}")
         sys.exit(1)
@@ -93,7 +107,6 @@ def music_open(path):
 
 
 def music_seek(sec):
-    """跳到第几秒开始播，单位秒。"""
     mci(f'seek bgm to {int(max(0, sec) * 1000)}')
 
 
@@ -102,7 +115,6 @@ def music_play():
 
 
 def music_pos():
-    """当前播放到第几秒，查不到就返回 -1。"""
     err, val = mci('status bgm position')
     if err or not val.strip().isdigit():
         return -1.0
@@ -133,28 +145,43 @@ def pick_pos():
         return AREA_X + random.randint(0, max_x), AREA_Y + random.randint(0, max_y)
 
 
+# ---------- 样式分配 ----------
+def make_style(index, ntype):
+    """挑一个图标和按钮，返回 (标题, 正文, 完整 flag)。"""
+    if STYLE_MODE == "type":
+        icon = TYPE_ICON.get(ntype, ICON_INFO)
+        btn = BUTTONS[index % len(BUTTONS)]
+    else:
+        icon = ICONS[index % len(ICONS)]
+        btn = BUTTONS[(index // len(ICONS)) % len(BUTTONS)]
+    title, text, _ = TEXTS[icon]
+    return title, text, btn | icon
+
+
 # ---------- 弹窗 ----------
-def _correct_later(title, x, y):
+def _correct_later(holder, x, y):
     time.sleep(0.15)
-    hwnd = user32.FindWindowW("#32770", title)
-    if hwnd:
-        user32.SetWindowPos(hwnd, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER)
+    if holder:
+        user32.SetWindowPos(holder[0], 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER)
 
 
-def pop(txt, title, icon, x, y):
+def pop(txt, title, flag, x, y):
+    holder = []
+
     def cb(nCode, wParam, lParam):
         if nCode == HCBT_ACTIVATE:
             buf = ctypes.create_unicode_buffer(64)
             user32.GetClassNameW(wParam, buf, 64)
             if buf.value == "#32770":
+                holder.append(wParam)
                 user32.SetWindowPos(wParam, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER)
         return user32.CallNextHookEx(None, nCode, wParam, lParam)
 
     proc = HOOKPROC(cb)
     hook = user32.SetWindowsHookExW(WH_CBT, proc, None, kernel32.GetCurrentThreadId())
 
-    threading.Thread(target=_correct_later, args=(title, x, y), daemon=True).start()
-    user32.MessageBoxW(0, txt, title, icon | MB_TOPMOST | MB_SETFOREGROUND)
+    threading.Thread(target=_correct_later, args=(holder, x, y), daemon=True).start()
+    user32.MessageBoxW(0, txt, title, flag | MB_TOPMOST | MB_SETFOREGROUND)
 
     if hook:
         user32.UnhookWindowsHookEx(hook)
@@ -168,7 +195,6 @@ def main():
 
     music_open(path)
 
-    # 直接跳到第一个节奏点前的 2 秒开始播，不用干等前奏
     if BEATS:
         lead = max(0, BEATS[0] - 2)
         if lead > 0:
@@ -176,8 +202,7 @@ def main():
             print(f"从第 {lead:.0f} 秒开始播，不用等前奏。")
 
     music_play()
-
-    print(f"节奏点 {len(BEATS)} 个，开始卡点。点弹窗的确定关掉，Ctrl+C 全清。")
+    print(f"节奏点 {len(BEATS)} 个，开始卡点。点弹窗按钮关掉，Ctrl+C 全清。")
 
     i = 0
     fallback_start = time.time()
@@ -189,10 +214,10 @@ def main():
         if i < len(BEATS) and pos >= BEATS[i]:
             x, y = pick_pos()
             ntype = TYPES[i] if i < len(TYPES) else 1
-            style = STYLES.get(ntype, STYLES[1])
+            title, text, flag = make_style(i, ntype)
             threading.Thread(
                 target=pop,
-                args=(style["text"], f"{style['name']} 第{i + 1}击", style["flag"], x, y),
+                args=(text, f"{title} ({i + 1})", flag, x, y),
                 daemon=False,
             ).start()
             i += 1
@@ -201,7 +226,7 @@ def main():
             break
         time.sleep(0.005)
 
-    print("节奏点放完了，弹窗留在屏幕上，一个个点确定关。Ctrl+C 可以一次全清。")
+    print("节奏点放完了，弹窗留在屏幕上，一个个点按钮关。Ctrl+C 可以一次全清。")
     try:
         while True:
             time.sleep(1)
