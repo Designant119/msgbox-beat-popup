@@ -65,7 +65,7 @@ python extract_beats.py --chart chart.json --start 0 --end 60 --gap 0.3
 | 信息 | 操作已成功完成。 |
 | 警告 | 请注意，此操作可能存在风险。 |
 | 错误 | 发生错误，操作未能完成。 |
-| 确认 | 是否确认继续执行该操作？ |
+| 通知 | 此操作需要你的确认。 |
 
 六种按钮：确定、确定 / 取消、是 / 否、是 / 否 / 取消、重试 / 取消、中止 / 重试 / 忽略。
 
@@ -74,7 +74,7 @@ python extract_beats.py --chart chart.json --start 0 --end 60 --gap 0.3
 | 值 | 效果 |
 |---|---|
 | `"all"` | 按顺序全轮一遍，跑 24 个点就能把样式见全 |
-| `"type"` | 图标跟着音符类型走（点击=信息 / 长按=警告 / 滑动=确认 / 拖拽=错误），按钮仍轮换 |
+| `"type"` | 图标跟着音符类型走（点击=错误 / 长按=通知 / 滑动=信息 / 拖拽=警告），按钮仍轮换 |
 
 要改文案就动 `TEXTS` 表，换图标按钮去动 `ICONS` 和 `BUTTONS`。
 
@@ -93,6 +93,6 @@ python extract_beats.py --chart chart.json --start 0 --end 60 --gap 0.3
 
 ## 依赖
 
-Python 3，纯标准库，不用装第三方包。仅支持 Windows。
+Python 3，仅支持 Windows。可选 `pip install winsdk`，装上之后通知类会用右下角真系统通知，不装就自动退回问号弹窗。
 
 谱面是 Phira / RPE 格式（`chart.json` + `audio.mp3`）。BPM 不是 60 的谱面，`extract_beats.py` 会自动换算成秒。

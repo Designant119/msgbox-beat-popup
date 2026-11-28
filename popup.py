@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-背景音乐卡点 · Windows 原生 msgbox 弹窗
+背景音乐卡点 · Windows 原生 msgbox 弹窗 + 系统通知
 
 节奏点从 beats.py 读（由 extract_beats.py 从谱面扒出来的），
 音乐走系统 MCI 直接播 mp3，不用转 wav。
 每个弹窗单独开一个线程，所以能排着一起弹，不会卡在第一个上。
 位置随机铺开，弹出来就一直留着，点按钮才走。
 
-窗口样式覆盖 Windows 的全部提示形态：4 种图标 + 6 种按钮组合。
-STYLE_MODE = "all" 时按顺序全轮一遍，跑一段就能把样式见全。
+通知类走 Windows 真 Toast（右下角那种），需要先 pip install winsdk，
+没装的话自动退回成问号弹窗，不会崩。
 """
 
 import ctypes
@@ -18,11 +18,13 @@ import random
 import sys
 import threading
 import time
+from xml.sax.saxutils import escape as xml_escape
 
 # ========================= 配置区 =========================
 MUSIC = r"audio.mp3"      # 音乐文件，mp3 可以直接用，写绝对路径更稳
 LOOP_MUSIC = False        # 播完要不要从头再来
-STYLE_MODE = "type"       # "type" = 图标跟音符类型走（这份谱四种类型都有）；"all" = 全轮换
+USE_TOAST = True          # 通知类用真系统通知（要装 winsdk）
+STYLE_MODE = "type"       # "type" = 图标跟音符类型走；"all" = 全轮换
 WIN_W, WIN_H = 580, 320   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
 
@@ -36,6 +38,16 @@ except ImportError:
         BEATS = [1.2, 2.4, 3.1, 4.05, 5.3, 6.2]
         TYPES = [1] * len(BEATS)
         print("没找到 beats.py，先用默认的 6 个节奏点。")
+
+# 系统通知，装了 winsdk 才可用
+HAS_TOAST = False
+if USE_TOAST:
+    try:
+        from winsdk.windows.ui.notifications import ToastNotificationManager, ToastNotification
+        from winsdk.windows.data.xml.dom import XmlDocument
+        HAS_TOAST = True
+    except Exception:
+        print("没装 winsdk，通知类会退回成问号弹窗。想用真通知：pip install winsdk")
 
 user32   = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
@@ -115,6 +127,63 @@ winmm.mciSendStringW.argtypes        = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctyp
 winmm.mciSendStringW.restype         = ctypes.c_uint
 
 
+# ---------- 系统通知 ----------
+APP_ID = "Doubao.MsgboxBeatPopup"
+_notifier = None
+
+
+def ensure_aumid():
+    """给通知挂个应用名，不然有的系统会不弹。"""
+    try:
+        import winreg
+        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                               r"Software\Classes\AppUserModelId\\" + APP_ID)
+        winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "卡点弹窗")
+        winreg.CloseKey(key)
+    except Exception:
+        pass
+
+
+def get_notifier():
+    global _notifier
+    if _notifier is None:
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+        except Exception:
+            pass
+        ensure_aumid()
+        _notifier = ToastNotificationManager.create_toast_notifier(APP_ID)
+    return _notifier
+
+
+def toast_xml(title, text):
+    one_line = text.replace("\n", " ")
+    return (
+        '<toast duration="short">'
+        '<visual><binding template="ToastGeneric">'
+        f'<text>{xml_escape(title)}</text>'
+        f'<text>{xml_escape(one_line)}</text>'
+        '</binding></visual>'
+        '<audio silent="true"/>'
+        '</toast>'
+    )
+
+
+def pop_toast(title, text):
+    """右下角系统通知，弹不成就退回问号弹窗。"""
+    try:
+        ctypes.windll.ole32.CoInitializeEx(None, 0x2)
+    except Exception:
+        pass
+    try:
+        doc = XmlDocument()
+        doc.load_xml(toast_xml(title, text))
+        get_notifier().show(ToastNotification(doc))
+    except Exception:
+        x, y = pick_pos()
+        pop(text, title, MB_OK | ICON_ASK, x, y)
+
+
 # ---------- MCI 播放 ----------
 def mci(cmd):
     buf = ctypes.create_unicode_buffer(256)
@@ -175,15 +244,15 @@ def pick_pos():
 
 # ---------- 样式分配 ----------
 def make_style(index, ntype):
-    """挑一个图标和按钮，返回 (标题, 正文, 完整 flag)。"""
+    """挑一个图标和按钮，返回 (标题, 正文, 完整 flag, 图标)。"""
     if STYLE_MODE == "type":
-        icon = TYPE_ICON.get(ntype, ICON_INFO)
+        icon = TYPE_ICON.get(ntype, ICON_ERR)
         btn = BUTTONS[index % len(BUTTONS)]
     else:
         icon = ICONS[index % len(ICONS)]
         btn = BUTTONS[(index // len(ICONS)) % len(BUTTONS)]
     title, pool = TEXTS[icon]
-    return title, random.choice(pool), btn | icon
+    return title, random.choice(pool), btn | icon, icon
 
 
 # ---------- 弹窗 ----------
@@ -240,14 +309,19 @@ def main():
             pos = time.time() - fallback_start
 
         if i < len(BEATS) and pos >= BEATS[i]:
-            x, y = pick_pos()
             ntype = TYPES[i] if i < len(TYPES) else 1
-            title, text, flag = make_style(i, ntype)
-            threading.Thread(
-                target=pop,
-                args=(text, f"{title} ({i + 1})", flag, x, y),
-                daemon=False,
-            ).start()
+            title, text, flag, icon = make_style(i, ntype)
+
+            if icon == ICON_ASK and HAS_TOAST:
+                threading.Thread(target=pop_toast, args=(title, text),
+                                 daemon=False).start()
+            else:
+                x, y = pick_pos()
+                threading.Thread(
+                    target=pop,
+                    args=(text, f"{title} ({i + 1})", flag, x, y),
+                    daemon=False,
+                ).start()
             i += 1
 
         if i >= len(BEATS) and not LOOP_MUSIC:
