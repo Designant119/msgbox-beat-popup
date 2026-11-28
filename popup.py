@@ -13,6 +13,7 @@
 
 import ctypes
 import ctypes.wintypes
+import collections
 import os
 import random
 import sys
@@ -27,6 +28,7 @@ USE_TOAST = True          # 通知类用真系统通知（要装 winsdk）
 STYLE_MODE = "type"       # "type" = 图标跟音符类型走；"all" = 全轮换
 SUBTITLE_FILE = "subtitles.txt"   # 有这份就按它弹字幕，没有就退回 beats.py
 SKIP_INTRO = False        # False = 音乐从头放；True = 跳到第一个时间点前 2 秒
+MAX_WINDOWS = 24          # 屏幕上最多同时留几个窗口，超了就关最早的；0 = 不限
 WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
 
@@ -131,6 +133,8 @@ user32.SetWindowPos.argtypes         = [ctypes.c_void_p, ctypes.c_void_p,
                                         ctypes.c_int, ctypes.c_int, ctypes.c_uint]
 user32.MessageBoxW.argtypes          = [ctypes.c_void_p, ctypes.c_wchar_p,
                                         ctypes.c_wchar_p, ctypes.c_uint]
+user32.PostMessageW.argtypes         = [ctypes.c_void_p, ctypes.c_uint,
+                                        ctypes.c_void_p, ctypes.c_void_p]
 kernel32.GetCurrentThreadId.restype  = ctypes.c_uint
 winmm.mciSendStringW.argtypes        = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
 winmm.mciSendStringW.restype         = ctypes.c_uint
@@ -237,6 +241,19 @@ AREA_H = _rect.bottom - _rect.top
 _used = []
 _lock = threading.Lock()
 
+# 当前屏幕上的窗口，先进先出，超过上限就把最早的关掉
+_live = collections.deque()
+_live_lock = threading.Lock()
+WM_CLOSE = 0x0010
+
+
+def register_window(hwnd):
+    with _live_lock:
+        _live.append(hwnd)
+        while MAX_WINDOWS and len(_live) > MAX_WINDOWS:
+            old = _live.popleft()
+            user32.PostMessageW(old, WM_CLOSE, 0, 0)
+
 
 def pick_pos():
     max_x = max(0, AREA_W - WIN_W)
@@ -329,6 +346,7 @@ def pop(txt, title, flag, x, y):
             user32.GetClassNameW(wParam, buf, 64)
             if buf.value == "#32770":
                 holder.append(wParam)
+                register_window(wParam)
                 user32.SetWindowPos(wParam, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER)
         return user32.CallNextHookEx(None, nCode, wParam, lParam)
 
