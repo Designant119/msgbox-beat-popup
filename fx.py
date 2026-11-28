@@ -274,6 +274,7 @@ class DesktopFX(threading.Thread):
                 user32.DestroyWindow(hwnd)
                 return 0
             if msg == WM_DESTROY:
+                self._hwnd = None
                 user32.PostQuitMessage(0)
                 return 0
             return user32.DefWindowProcW(hwnd, msg, wp, lp)
@@ -362,6 +363,9 @@ class DesktopFX(threading.Thread):
         self._cols = np.arange(cw, dtype=np.float32)
         self._flat = cap_buf.reshape(-1, 4)
 
+        if self._stop.is_set():
+            # start() 那边已经放弃等它了，别再自称开成功
+            return
         self.ok = True
         self.say("桌特效开了，整屏跟着扭。")
 
@@ -548,6 +552,7 @@ def start(clock=None, say=None):
     # 起不来或者初始化卡太久：把线程收掉，别留一张没人管的置顶覆盖窗
     try:
         fx.stop()
+        fx.join(0.5)   # 等它真把窗拆了再返回，马上重开不会撞车
     except Exception:
         pass
     return None
