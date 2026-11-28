@@ -2,74 +2,111 @@
 """
 背景音乐卡点 · Windows 原生 msgbox 弹窗
 
-做法：用系统 API 直接弹原生 MessageBox，每个弹窗单独开一个线程，
-所以它们能同时并排出现，不会被第一个卡住。
-位置由自己指定（先装一个钩子，在窗口还没画出来时就摆好坐标），
-弹出来之后就一直留着，点"确定"才消失。
-
-只支持 wav 音乐（系统自带的 winsound 的限制）。
+节奏点从 beats.py 读（由 extract_beats.py 从谱面扒出来的），
+音乐走系统 MCI 直接播 mp3，不用转 wav。
+每个弹窗单独开一个线程，所以能排着一起弹，不会卡在第一个上。
+位置随机铺开，弹出来就一直留着，点"确定"才走。
 """
 
 import ctypes
 import ctypes.wintypes
 import os
 import random
+import sys
 import threading
 import time
-import winsound
 
-# ========================= 配置区（改这里就行） =========================
-MUSIC   = r"C:\cardpoint.wav"        # 背景音乐，必须是 wav 格式
-BEATS   = [1.2, 2.4, 3.1, 4.05, 5.3, 6.2]   # 鼓点在音乐的第几秒
-TEXT    = "咚！"                      # 弹窗里的字
-TITLE   = "高能预警"                  # 弹窗标题前缀，会自动加"第N击"
-ICONS   = [0x40, 0x30, 0x10, 0x20]   # 信息 / 警告 / 错误 / 问号，轮流换
-WIN_W, WIN_H = 420, 260              # 预估窗口尺寸，只用来算位置别出屏
-LOOP_MUSIC = True                    # 音乐循环播放
-# =======================================================================
+# ========================= 配置区 =========================
+MUSIC = r"audio.mp3"      # 音乐文件，mp3 可以直接用，路径写绝对路径更稳
+LOOP_MUSIC = False        # 播完要不要从头再来
+WIN_W, WIN_H = 420, 260   # 预估弹窗尺寸，只用来算位置别出屏
+# ==========================================================
 
+try:
+    from beats import BEATS
+except Exception:
+    BEATS = [1.2, 2.4, 3.1, 4.05, 5.3, 6.2]
+    print("没找到 beats.py，先用默认的 6 个节奏点。")
 
 user32   = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
+winmm    = ctypes.windll.winmm
 
 WH_CBT, HCBT_ACTIVATE = 5, 5
-MB_ICON_INFO, MB_ICON_WARN, MB_ICON_ERR, MB_ICON_ASK = 0x40, 0x30, 0x10, 0x20
+ICON_INFO, ICON_WARN, ICON_ERR, ICON_ASK = 0x40, 0x30, 0x10, 0x20
 MB_TOPMOST, MB_SETFOREGROUND = 0x40000, 0x10000
 SWP_NOSIZE, SWP_NOZORDER = 0x0001, 0x0004
 
 HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int,
                               ctypes.c_void_p, ctypes.c_void_p)
 
-user32.SetWindowsHookExW.argtypes   = [ctypes.c_int, HOOKPROC, ctypes.c_void_p, ctypes.c_uint]
-user32.SetWindowsHookExW.restype    = ctypes.c_void_p
-user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
-user32.CallNextHookEx.argtypes      = [ctypes.c_void_p, ctypes.c_int,
-                                       ctypes.c_void_p, ctypes.c_void_p]
-user32.CallNextHookEx.restype       = ctypes.c_ssize_t
-user32.GetClassNameW.argtypes       = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
-user32.FindWindowW.argtypes         = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-user32.FindWindowW.restype          = ctypes.c_void_p
-user32.SetWindowPos.argtypes        = [ctypes.c_void_p, ctypes.c_void_p,
-                                       ctypes.c_int, ctypes.c_int,
-                                       ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-user32.MessageBoxW.argtypes         = [ctypes.c_void_p, ctypes.c_wchar_p,
-                                       ctypes.c_wchar_p, ctypes.c_uint]
-kernel32.GetCurrentThreadId.restype = ctypes.c_uint
+user32.SetWindowsHookExW.argtypes    = [ctypes.c_int, HOOKPROC, ctypes.c_void_p, ctypes.c_uint]
+user32.SetWindowsHookExW.restype     = ctypes.c_void_p
+user32.UnhookWindowsHookEx.argtypes  = [ctypes.c_void_p]
+user32.CallNextHookEx.argtypes       = [ctypes.c_void_p, ctypes.c_int,
+                                        ctypes.c_void_p, ctypes.c_void_p]
+user32.CallNextHookEx.restype        = ctypes.c_ssize_t
+user32.GetClassNameW.argtypes        = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+user32.FindWindowW.argtypes          = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+user32.FindWindowW.restype           = ctypes.c_void_p
+user32.SetWindowPos.argtypes         = [ctypes.c_void_p, ctypes.c_void_p,
+                                        ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+user32.MessageBoxW.argtypes          = [ctypes.c_void_p, ctypes.c_wchar_p,
+                                        ctypes.c_wchar_p, ctypes.c_uint]
+kernel32.GetCurrentThreadId.restype  = ctypes.c_uint
+winmm.mciSendStringW.argtypes        = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
+winmm.mciSendStringW.restype         = ctypes.c_uint
 
 
-# 取任务栏以外的可用桌面区域，别让弹窗钻到任务栏底下
+# ---------- MCI 播放 ----------
+def mci(cmd):
+    buf = ctypes.create_unicode_buffer(256)
+    err = winmm.mciSendStringW(cmd, buf, 256, None)
+    return err, buf.value
+
+
+def music_open(path):
+    ext = os.path.splitext(path)[1].lower()
+    kind = "waveaudio" if ext == ".wav" else "mpegvideo"
+    err, _ = mci(f'close bgm')
+    err, msg = mci(f'open "{path}" type {kind} alias bgm')
+    if err:
+        print(f"音乐打不开（错误码 {err}）：{path}")
+        sys.exit(1)
+    mci('set bgm time format milliseconds')
+    mci('set bgm seek exactly on')
+
+
+def music_seek(sec):
+    """跳到第几秒开始播，单位秒。"""
+    mci(f'seek bgm to {int(max(0, sec) * 1000)}')
+
+
+def music_play():
+    mci('play bgm repeat' if LOOP_MUSIC else 'play bgm')
+
+
+def music_pos():
+    """当前播放到第几秒，查不到就返回 -1。"""
+    err, val = mci('status bgm position')
+    if err or not val.strip().isdigit():
+        return -1.0
+    return int(val) / 1000.0
+
+
+# ---------- 屏幕区域 & 随机位置 ----------
 _rect = ctypes.wintypes.RECT()
 user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(_rect), 0)
 AREA_X, AREA_Y = _rect.left, _rect.top
 AREA_W = _rect.right - _rect.left
 AREA_H = _rect.bottom - _rect.top
 
-_used = []          # 已经用过的位置，避免两个弹窗叠一起
+_used = []
 _lock = threading.Lock()
 
 
 def pick_pos():
-    """随机挑一个空位，挑不到就随便给一个。"""
     max_x = max(0, AREA_W - WIN_W)
     max_y = max(0, AREA_H - WIN_H)
     with _lock:
@@ -82,8 +119,8 @@ def pick_pos():
         return AREA_X + random.randint(0, max_x), AREA_Y + random.randint(0, max_y)
 
 
+# ---------- 弹窗 ----------
 def _correct_later(title, x, y):
-    """兜底：个别系统版本还会偷偷居中一次，过一会再校正一次坐标。"""
     time.sleep(0.15)
     hwnd = user32.FindWindowW("#32770", title)
     if hwnd:
@@ -91,10 +128,7 @@ def _correct_later(title, x, y):
 
 
 def pop(txt, title, icon, x, y):
-    """在一个线程里弹原生 msgbox，并把它挪到指定位置。"""
-
     def cb(nCode, wParam, lParam):
-        # 窗口被激活、还没上屏的那一瞬间，直接改成想要的位置
         if nCode == HCBT_ACTIVATE:
             buf = ctypes.create_unicode_buffer(64)
             user32.GetClassNameW(wParam, buf, 64)
@@ -113,36 +147,57 @@ def pop(txt, title, icon, x, y):
 
 
 def main():
-    if not os.path.exists(MUSIC):
-        print(f"找不到音乐文件：{MUSIC}")
-        print("winsound 只认 wav，先用工具把歌转成 wav。")
-        return
+    path = MUSIC if os.path.isabs(MUSIC) else os.path.join(os.path.dirname(os.path.abspath(__file__)), MUSIC)
+    if not os.path.exists(path):
+        print(f"找不到音乐：{path}")
+        sys.exit(1)
 
-    flag = winsound.SND_FILENAME | winsound.SND_ASYNC
-    if LOOP_MUSIC:
-        flag |= winsound.SND_LOOP
-    winsound.PlaySound(MUSIC, flag)
+    music_open(path)
 
-    start = time.time()
-    for i, beat in enumerate(BEATS, start=1):
-        while time.time() - start < beat:
-            time.sleep(0.005)
-        x, y = pick_pos()
-        icon = ICONS[(i - 1) % len(ICONS)]
-        threading.Thread(
-            target=pop,
-            args=(TEXT, f"{TITLE} 第{i}击", icon, x, y),
-            daemon=False,
-        ).start()
+    # 直接跳到第一个节奏点前的 2 秒开始播，不用干等前奏
+    if BEATS:
+        lead = max(0, BEATS[0] - 2)
+        if lead > 0:
+            music_seek(lead)
+            print(f"从第 {lead:.0f} 秒开始播，不用等前奏。")
 
-    print("鼓点放完了，弹窗会一直留在屏幕上，点确定一个个关掉。")
-    print("想一次全清：Ctrl+C，或者任务管理器结束 python 进程。")
+    music_play()
+
+    print(f"节奏点 {len(BEATS)} 个，开始卡点。点弹窗的确定关掉，Ctrl+C 全清。")
+
+    i = 0
+    fallback_start = time.time()
+    while True:
+        pos = music_pos()
+        if pos < 0:
+            pos = time.time() - fallback_start
+
+        if i < len(BEATS) and pos >= BEATS[i]:
+            x, y = pick_pos()
+            icon = [ICON_INFO, ICON_WARN, ICON_ERR, ICON_ASK][i % 4]
+            threading.Thread(
+                target=pop,
+                args=("咚！", f"第{i + 1}击", icon, x, y),
+                daemon=False,
+            ).start()
+            i += 1
+
+        if i >= len(BEATS) and not LOOP_MUSIC:
+            break
+        time.sleep(0.005)
+
+    print("节奏点放完了，弹窗留在屏幕上，一个个点确定关。Ctrl+C 可以一次全清。")
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
+        mci('close bgm')
         os._exit(0)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        mci('close bgm')
+        os._exit(0)

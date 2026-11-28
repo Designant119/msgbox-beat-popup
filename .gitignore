@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+audio.mp3
+chart.json
+background.png
+*.wav
