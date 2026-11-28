@@ -194,7 +194,7 @@ def ensure_aumid():
     try:
         import winreg
         key = winreg.CreateKey(winreg.HKEY_CURRENT_USER,
-                               r"Software\Classes\AppUserModelId\\" + APP_ID)
+                               r"Software\Classes\AppUserModelId" + "\\" + APP_ID)
         winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "卡点弹窗")
         winreg.CloseKey(key)
     except Exception:
@@ -264,6 +264,13 @@ def music_seek(sec):
     mci(f'seek bgm to {int(max(0, sec) * 1000)}')
 
 
+def music_length():
+    err, val = mci('status bgm length')
+    if err or not val.strip().isdigit():
+        return 0.0
+    return int(val) / 1000.0
+
+
 def music_play():
     mci('play bgm repeat' if LOOP_MUSIC else 'play bgm')
 
@@ -314,6 +321,7 @@ SPIF_SENDCHANGE = 0x02
 WALLPAPER = "artwork/pus_crystal_1920.png"   # 跑的时候换成这张，退出还原；None = 不碰桌面
 _orig_wp = None
 _orig_style = None
+_wp_armed = False   # 只有真换过壁纸才需要还原，原桌面是纯色也得还原
 
 
 def _asset_path(rel):
@@ -358,7 +366,7 @@ def _wp_style_write(style, tile):
 
 def wallpaper_take():
     """开跑前把桌面换成曲绘，原来那张和填充方式先记下来。"""
-    global _orig_wp, _orig_style
+    global _orig_wp, _orig_style, _wp_armed
     if not WALLPAPER:
         return
     path = _asset_path(WALLPAPER)
@@ -368,8 +376,9 @@ def wallpaper_take():
         buf = ctypes.create_unicode_buffer(1024)
         user32.SystemParametersInfoW(SPI_GETDESKWALLPAPER, 1024,
                                      ctypes.byref(buf), 0)
-        _orig_wp = buf.value or None
+        _orig_wp = buf.value or ""   # 原来没壁纸（纯色桌面）时是空串，也得记
         _orig_style = _wp_style_read()
+        _wp_armed = True
         _wp_style_write(10, 0)   # 10 = 填充，铺满不留边
         user32.SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0,
                                      ctypes.c_wchar_p(path),
@@ -379,14 +388,16 @@ def wallpaper_take():
 
 
 def wallpaper_give_back():
-    """退出时把原来那张和摆放方式还回去。"""
-    if not _orig_wp:
+    """退出时把原来那张和摆放方式还回去；原来没壁纸就恢复成纯色。"""
+    global _wp_armed
+    if not _wp_armed:
         return
+    _wp_armed = False
     try:
         if _orig_style:
             _wp_style_write(*_orig_style)
         user32.SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0,
-                                     ctypes.c_wchar_p(_orig_wp),
+                                     ctypes.c_wchar_p(_orig_wp or ""),
                                      SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)
     except Exception:
         pass
@@ -400,6 +411,9 @@ WS_VISIBLE = 0x10000000
 LWA_ALPHA = 0x00000002
 HWND_TOPMOST = -1
 SWP_SHOWWINDOW = 0x0040
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
 RDW_INVALIDATE = 0x0001
 RDW_ERASE = 0x0004
 RDW_UPDATENOW = 0x0100
@@ -456,7 +470,13 @@ def fade_to_black(duration=FADE_SECS, hold=FADE_HOLD, after=None):
             WS_EX_TOPMOST | WS_EX_LAYERED, cls, "fade", WS_POPUP,
             0, 0, sw, sh, None, None, wc.hInstance, None)
         if not hwnd:
-            return
+            # 黑幕建不出来也别卡死，还原壁纸直接收场
+            if after:
+                try:
+                    after()
+                except Exception:
+                    pass
+            os._exit(0)
         user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, sw, sh, SWP_SHOWWINDOW)
         user32.SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA)
         user32.RedrawWindow(hwnd, None, None,
@@ -464,6 +484,9 @@ def fade_to_black(duration=FADE_SECS, hold=FADE_HOLD, after=None):
 
         steps = 75
         for k in range(1, steps + 1):
+            # 每帧重新提权一次，免得刚上屏的弹窗压到黑幕上面
+            user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
             user32.SetLayeredWindowAttributes(hwnd, 0, int(255 * k / steps), LWA_ALPHA)
             user32.RedrawWindow(hwnd, None, None,
                                 RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW)
@@ -545,7 +568,8 @@ def shrink(reason="检测到运行变慢"):
     """系统开始卡了就砍掉一截窗口上限，并立刻关掉多余的那部分。"""
     global _dyn_limit
     old = _dyn_limit
-    _dyn_limit = max(40, int(_dyn_limit * 0.75))
+    floor = min(40, _dyn_limit)   # 配置本来就小于 40 时，别把上限越降越高
+    _dyn_limit = max(floor, int(_dyn_limit * 0.75))
     if _dyn_limit != old:
         close_excess()
         say(f"{reason}，窗口上限 {old} -> {_dyn_limit}")
@@ -643,7 +667,7 @@ def make_style(index, ntype):
 # ---------- 弹窗 ----------
 def _correct_later(holder, x, y):
     time.sleep(0.15)
-    if holder:
+    if holder and user32.IsWindow(holder[0]):
         user32.SetWindowPos(holder[0], 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER)
 
 
@@ -709,8 +733,8 @@ def main():
         timeline = cues
         say(f"节奏点 {len(BEATS)} 个，正文按文案池抽。")
 
-    wallpaper_take()
     music_open(path)
+    wallpaper_take()   # 音乐先确认能开，再动桌面，免得打不开还留下曲绘
 
     if timeline and SKIP_INTRO:
         lead = max(0, timeline[0][0] - 2)
@@ -793,6 +817,13 @@ def main():
             grow()
             fast_hits = 0
 
+    # 最后一拍弹完就跳出来了，歌往往还剩一截，等它放完再谢幕
+    total = music_length()
+    if total > 0:
+        left = total - music_pos()
+        if 0 < left < 30:
+            time.sleep(left + 0.2)
+    time.sleep(0.35)   # 让最后一批弹窗先上屏，别被黑幕拦在半路
     fade_to_black(FADE_SECS, FADE_HOLD, after=wallpaper_give_back)   # 先黑，再还原，最后收场
     # 万一黑幕没建起来，退回原来的等待
     try:
