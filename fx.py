@@ -17,6 +17,7 @@
 import ctypes
 import math
 import os
+import random
 import sys
 import threading
 import time
@@ -137,6 +138,8 @@ class DesktopFX(threading.Thread):
         self._mode = 0
         self._lock = threading.Lock()
         self._hwnd = None
+        self._dc_screen = self._dc_cap = self._dc_out = None
+        self._bmp_cap = self._bmp_out = None
         self._frame_ms = 0.0
 
     # ---- 外部接口 ----
@@ -162,13 +165,48 @@ class DesktopFX(threading.Thread):
         if os.name != "nt" or np is None:
             return
         try:
-            self._run()
+            self._run_main()
         except Exception as e:
             self.say(f"桌特效没起来（{e}）")
         finally:
+            # 不管怎么出来的都在这收摊，否则一屏定格的覆盖窗会留在屏幕上关不掉
+            self._cleanup()
             self.ok = False
 
-    def _run(self):
+    def _cleanup(self):
+        """销毁覆盖窗、按“先 DC 后位图”的顺序释放 GDI 资源。"""
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+        hwnd, self._hwnd = self._hwnd, None
+        if hwnd:
+            try:
+                user32.DestroyWindow(ctypes.c_void_p(hwnd))
+            except Exception:
+                pass
+        # 位图还选在 DC 里时 DeleteObject 会直接失败，所以先删 DC
+        for dc in (self._dc_cap, self._dc_out):
+            if dc:
+                try:
+                    gdi32.DeleteDC(ctypes.c_void_p(dc))
+                except Exception:
+                    pass
+        self._dc_cap = self._dc_out = None
+        for bmp in (self._bmp_cap, self._bmp_out):
+            if bmp:
+                try:
+                    gdi32.DeleteObject(ctypes.c_void_p(bmp))
+                except Exception:
+                    pass
+        self._bmp_cap = self._bmp_out = None
+        dc = self._dc_screen
+        self._dc_screen = None
+        if dc:
+            try:
+                user32.ReleaseDC(None, ctypes.c_void_p(dc))
+            except Exception:
+                pass
+
+    def _run_main(self):
         user32 = ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
         kernel32 = ctypes.windll.kernel32
@@ -216,6 +254,8 @@ class DesktopFX(threading.Thread):
         gdi32.SetStretchBltMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
         gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
         gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+        kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
 
         sw = user32.GetSystemMetrics(0)
         sh = user32.GetSystemMetrics(1)
@@ -223,7 +263,8 @@ class DesktopFX(threading.Thread):
             raise RuntimeError("拿不到屏幕尺寸")
 
         # 窗口类
-        cls = "BeatFxOverlay"
+        # 类名带随机后缀：同进程第二次开特效时不会复用旧类（旧回调对象已回收）
+        cls = f"BeatFxOverlay{random.randint(1, 1 << 30)}"
 
         @WNDPROC
         def _proc(hwnd, msg, wp, lp):
@@ -267,6 +308,7 @@ class DesktopFX(threading.Thread):
         screen_dc = user32.GetDC(None)
         if not screen_dc:
             raise RuntimeError("拿不到屏幕 DC")
+        self._dc_screen = screen_dc
 
         # 抓屏缓冲（缩小后的尺寸）
         ds = max(1, int(FX_SCALE))
@@ -277,7 +319,9 @@ class DesktopFX(threading.Thread):
                                          DIB_RGB_COLORS, ctypes.byref(cap_ptr), None, 0)
         if not cap_bmp:
             raise RuntimeError("抓屏位图建不出来")
+        self._bmp_cap = cap_bmp
         cap_dc = gdi32.CreateCompatibleDC(screen_dc)
+        self._dc_cap = cap_dc
         gdi32.SelectObject(cap_dc, cap_bmp)
         gdi32.SetStretchBltMode(cap_dc, COLORONCOLOR)
         cap_buf = np.frombuffer(
@@ -291,7 +335,9 @@ class DesktopFX(threading.Thread):
                                          DIB_RGB_COLORS, ctypes.byref(out_ptr), None, 0)
         if not out_bmp:
             raise RuntimeError("输出位图建不出来")
+        self._bmp_out = out_bmp
         out_dc = gdi32.CreateCompatibleDC(screen_dc)
+        self._dc_out = out_dc
         gdi32.SelectObject(out_dc, out_bmp)
         out_buf = np.frombuffer(
             (ctypes.c_ubyte * (sw * sh * 4)).from_address(out_ptr.value),
@@ -348,9 +394,13 @@ class DesktopFX(threading.Thread):
 
             # 抓一屏
             try:
-                gdi32.StretchBlt(cap_dc, 0, 0, cw, ch,
-                                 ctypes.c_void_p(screen_dc), 0, 0, sw, sh,
-                                 SRCCOPY | CAPTUREBLT)
+                ok_grab = gdi32.StretchBlt(cap_dc, 0, 0, cw, ch,
+                                           ctypes.c_void_p(screen_dc), 0, 0, sw, sh,
+                                           SRCCOPY | CAPTUREBLT)
+                if not ok_grab:
+                    # 这一帧没抓到（切用户/锁屏/桌面重建），别把全零内存贴上去变黑屏
+                    time.sleep(interval)
+                    continue
                 gdi32.GdiFlush()   # 逼 GDI 把位图真的填进内存，再让 numpy 读
             except Exception:
                 break
@@ -399,27 +449,7 @@ class DesktopFX(threading.Thread):
             if rest > 0.001:
                 time.sleep(rest)
 
-        # 收摊
-        self.ok = False
-        try:
-            user32.DestroyWindow(ctypes.c_void_p(hwnd))
-        except Exception:
-            pass
-        self._hwnd = None
-        for h in (cap_bmp, out_bmp):
-            try:
-                gdi32.DeleteObject(ctypes.c_void_p(h))
-            except Exception:
-                pass
-        for dc in (cap_dc, out_dc):
-            try:
-                gdi32.DeleteDC(ctypes.c_void_p(dc))
-            except Exception:
-                pass
-        try:
-            user32.ReleaseDC(None, ctypes.c_void_p(screen_dc))
-        except Exception:
-            pass
+        # 收摊交给 run() 的 finally 里统一做
 
     # ---- 变形 ----
     def _warp(self, src, t, env, mode):
@@ -513,4 +543,11 @@ def start(clock=None, say=None):
     timeout = time.time() + 1.5
     while time.time() < timeout and not fx.ok and fx.is_alive():
         time.sleep(0.05)
-    return fx if fx.ok else None
+    if fx.ok:
+        return fx
+    # 起不来或者初始化卡太久：把线程收掉，别留一张没人管的置顶覆盖窗
+    try:
+        fx.stop()
+    except Exception:
+        pass
+    return None
