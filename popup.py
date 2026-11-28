@@ -243,16 +243,40 @@ def pick_pos():
 
 
 # ---------- 样式分配 ----------
+# 洗牌袋：把候选项打乱后依次取，取空再重新打乱。
+# 效果是一轮之内几种轮着来、不重复，先后顺序又是随机的。
+_bags = {}
+_last = {}
+_bag_lock = threading.Lock()
+
+
+def take(key, seq):
+    with _bag_lock:
+        bag = _bags.get(key)
+        if not bag:
+            bag = list(seq)
+            random.shuffle(bag)
+            _bags[key] = bag
+        v = bag.pop()
+        # 刚抽到的和上一条一样，就从袋里随机换一个，避免连着两条重复
+        if v == _last.get(key) and bag:
+            bag.append(v)
+            v = bag.pop(random.randrange(len(bag)))
+        _last[key] = v
+        return v
+
+
 def make_style(index, ntype):
     """挑一个图标和按钮，返回 (标题, 正文, 完整 flag, 图标)。"""
     if STYLE_MODE == "type":
         icon = TYPE_ICON.get(ntype, ICON_ERR)
-        btn = BUTTONS[index % len(BUTTONS)]
     else:
-        icon = ICONS[index % len(ICONS)]
-        btn = BUTTONS[(index // len(ICONS)) % len(BUTTONS)]
+        icon = take("icon", ICONS)
+
+    btn = take("btn", BUTTONS)
     title, pool = TEXTS[icon]
-    return title, random.choice(pool), btn | icon, icon
+    text = take(f"text-{icon}", pool)
+    return title, text, btn | icon, icon
 
 
 # ---------- 弹窗 ----------
