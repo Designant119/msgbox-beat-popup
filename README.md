@@ -15,10 +15,10 @@ Windows 原生 msgbox 背景音乐卡点弹窗。鼓点一响就弹一个系统�
 ## 用法
 
 1. 把谱面 zip 解压，拿到 `chart.json` 和 `audio.mp3`，和这几个脚本放同一个目录。
-2. 用谱面生成节奏点（默认就是最炸的 3:00 到 3:30 那一段）：
+2. 用谱面生成节奏点（默认是开头 1 分钟，四种音符类型都有）：
 
 ```bash
-python extract_beats.py --chart chart.json --start 180 --end 210 --gap 0.3
+python extract_beats.py --chart chart.json --start 0 --end 60 --gap 0.3
 ```
 
 3. 运行：
@@ -44,14 +44,14 @@ python popup.py
 几个现成的手感参考：
 
 ```bash
-# 整首，一秒一个，341 个
+# 整首，一秒一个
 python extract_beats.py --chart chart.json --gap 1.0
 
-# 开头一分钟，0.5 秒一个，93 个
-python extract_beats.py --chart chart.json --start 0 --end 60 --gap 0.5
+# 最密的 30 秒，6:00 到 6:30
+python extract_beats.py --chart chart.json --start 360 --end 390 --gap 0.3
 
-# 最密的 30 秒，0.3 秒一个，85 个
-python extract_beats.py --chart chart.json --start 180 --end 210 --gap 0.3
+# 开头 1 分钟，四种类型全覆盖，96 个
+python extract_beats.py --chart chart.json --start 0 --end 60 --gap 0.3
 ```
 
 ## 弹窗样式
