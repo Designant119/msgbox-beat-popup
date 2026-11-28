@@ -23,7 +23,7 @@ import time
 MUSIC = r"audio.mp3"      # 音乐文件，mp3 可以直接用，写绝对路径更稳
 LOOP_MUSIC = False        # 播完要不要从头再来
 STYLE_MODE = "all"        # "all" = 图标按钮全轮换；"type" = 按音符类型定图标
-WIN_W, WIN_H = 520, 280   # 预估弹窗尺寸，只用来算位置别出屏
+WIN_W, WIN_H = 580, 320   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
 
 try:
@@ -56,12 +56,40 @@ ICONS  = [ICON_INFO, ICON_WARN, ICON_ERR, ICON_ASK]
 BUTTONS = [MB_OK, MB_OKCANCEL, MB_YESNO, MB_YESNOCANCEL,
            MB_RETRYCANCEL, MB_ABORTRETRYIGNORE]
 
-# 图标 -> (标题, 正文, 类型名)
+# 图标 -> (窗口标题, 正文池)，正文从池里随机抽一条
 TEXTS = {
-    ICON_INFO: ("信息", "操作已成功完成。", "点击"),
-    ICON_WARN: ("警告", "请注意，此操作可能存在风险。", "长按"),
-    ICON_ERR:  ("错误", "发生错误，操作未能完成。", "拖拽"),
-    ICON_ASK:  ("确认", "是否确认继续执行该操作？", "滑动"),
+    ICON_INFO: ("信息", [
+        "操作已成功完成。",
+        "更改已成功应用。",
+        "所请求的操作已完成。",
+        "文件已成功保存。",
+    ]),
+    ICON_WARN: ("警告", [
+        "磁盘空间不足。\n请释放一些空间后重试。",
+        "该文件正被另一个程序使用。\n请关闭该文件后重试。",
+        "此更新不适用于你的计算机。",
+        "某些设置需要重启系统后才能生效。",
+        "继续操作可能导致数据丢失。",
+    ]),
+    ICON_ERR: ("错误", [
+        "拒绝访问。",
+        "系统找不到指定的文件。",
+        "系统找不到指定的路径。",
+        "磁盘已满。",
+        "该进程无法访问该文件，因为它正被另一个进程使用。",
+        "由于 I/O 设备错误，无法运行此项请求。",
+        "找不到网络路径。\n请确认网络路径正确，且目标计算机未关闭。",
+        "应用程序无法正常启动 (0xc000007b)。",
+        "该程序已遇到严重问题，必须立即关闭。",
+        "数据无效。",
+        "无法创建该目录或文件。",
+    ]),
+    ICON_ASK: ("确认", [
+        "是否确认继续执行该操作？",
+        "目标文件夹不为空，是否继续？",
+        "要删除这些项目吗？",
+        "是否重新启动计算机以完成安装？",
+    ]),
 }
 TYPE_ICON = {1: ICON_INFO, 2: ICON_WARN, 3: ICON_ASK, 4: ICON_ERR}
 
@@ -154,8 +182,8 @@ def make_style(index, ntype):
     else:
         icon = ICONS[index % len(ICONS)]
         btn = BUTTONS[(index // len(ICONS)) % len(BUTTONS)]
-    title, text, _ = TEXTS[icon]
-    return title, text, btn | icon
+    title, pool = TEXTS[icon]
+    return title, random.choice(pool), btn | icon
 
 
 # ---------- 弹窗 ----------
