@@ -27,7 +27,8 @@ USE_TOAST = True          # 通知类用真系统通知（要装 winsdk）
 STYLE_MODE = "type"       # "type" = 图标跟音符类型走；"all" = 全轮换
 SUBTITLE_FILE = "subtitles.txt"   # 有这份就按它弹字幕，没有就退回 beats.py
 SKIP_INTRO = False        # False = 音乐从头放；True = 跳到第一个时间点前 2 秒
-MAX_WINDOWS = 250         # 窗口上限；系统变慢时会自动往下调，0 = 不限
+MAX_WINDOWS = 0           # 0 = 不设死上限，完全跟着运行速度自己涨自己降
+START_WINDOWS = 60        # 起手先开这么多，后面跑顺了自动往上加
 WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
 
@@ -134,6 +135,9 @@ user32.MessageBoxW.argtypes          = [ctypes.c_void_p, ctypes.c_wchar_p,
                                         ctypes.c_wchar_p, ctypes.c_uint]
 user32.PostMessageW.argtypes         = [ctypes.c_void_p, ctypes.c_uint,
                                         ctypes.c_void_p, ctypes.c_void_p]
+user32.GetGuiResources.argtypes      = [ctypes.c_void_p, ctypes.c_uint]
+user32.GetGuiResources.restype       = ctypes.c_uint
+kernel32.GetCurrentProcess.restype   = ctypes.c_void_p
 kernel32.GetCurrentThreadId.restype  = ctypes.c_uint
 winmm.mciSendStringW.argtypes        = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
 winmm.mciSendStringW.restype         = ctypes.c_uint
@@ -244,7 +248,15 @@ _lock = threading.Lock()
 _live = []
 _live_lock = threading.Lock()
 WM_CLOSE = 0x0010
-_dyn_limit = MAX_WINDOWS
+_dyn_limit = MAX_WINDOWS if MAX_WINDOWS else START_WINDOWS
+
+
+def gdi_objects():
+    """查一下当前进程占了多少系统 GUI 对象，快到上限就别再涨了。"""
+    try:
+        return user32.GetGuiResources(kernel32.GetCurrentProcess(), 1)
+    except Exception:
+        return 0
 
 
 def close_excess():
@@ -275,10 +287,14 @@ def shrink():
 
 
 def grow():
-    """顺了一段时间就慢慢把上限加回去。"""
+    """顺了一段时间就往上加；不设死上限，但句柄快满了就停手。"""
     global _dyn_limit
-    if _dyn_limit < MAX_WINDOWS:
-        _dyn_limit = min(MAX_WINDOWS, _dyn_limit + 10)
+    if gdi_objects() > 7000:
+        shrink()
+        return
+    if MAX_WINDOWS and _dyn_limit >= MAX_WINDOWS:
+        return
+    _dyn_limit += 5
 
 
 def pick_pos():
