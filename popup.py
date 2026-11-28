@@ -29,6 +29,8 @@ SUBTITLE_FILE = "subtitles.txt"   # 有这份就按它弹字幕，没有就退�
 SKIP_INTRO = False        # False = 音乐从头放；True = 跳到第一个时间点前 2 秒
 MAX_WINDOWS = 0           # 0 = 不设死上限，完全跟着运行速度自己涨自己降
 QUIET = True              # True = 控制台一句不吭，安静放完；想调试再设 False
+FADE_SECS = 2.5           # 曲终谢幕：全屏暗下来的时长（秒）
+FADE_HOLD = 1.2           # 黑屏停留多久再收场（秒）
 START_WINDOWS = 60        # 起手先开这么多，后面跑顺了自动往上加
 WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
@@ -148,6 +150,34 @@ user32.GetGuiResources.restype       = ctypes.c_uint
 user32.IsWindow.argtypes             = [ctypes.c_void_p]
 user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
 kernel32.GetCurrentProcess.restype   = ctypes.c_void_p
+kernel32.GetModuleHandleW.argtypes   = [ctypes.c_wchar_p]
+kernel32.GetModuleHandleW.restype    = ctypes.c_void_p
+user32.GetSystemMetrics.argtypes     = [ctypes.c_int]
+user32.GetSystemMetrics.restype      = ctypes.c_int
+user32.RegisterClassW.argtypes       = [ctypes.c_void_p]
+user32.RegisterClassW.restype        = ctypes.c_uint
+user32.CreateWindowExW.argtypes      = [ctypes.c_uint, ctypes.c_wchar_p,
+                                        ctypes.c_wchar_p, ctypes.c_uint,
+                                        ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_void_p, ctypes.c_void_p,
+                                        ctypes.c_void_p, ctypes.c_void_p]
+user32.CreateWindowExW.restype       = ctypes.c_void_p
+user32.SetLayeredWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                        ctypes.c_uint, ctypes.c_uint]
+user32.RedrawWindow.argtypes         = [ctypes.c_void_p, ctypes.c_void_p,
+                                        ctypes.c_void_p, ctypes.c_uint]
+user32.DestroyWindow.argtypes        = [ctypes.c_void_p]
+user32.DefWindowProcW.argtypes       = [ctypes.c_void_p, ctypes.c_uint,
+                                        ctypes.c_void_p, ctypes.c_void_p]
+user32.DefWindowProcW.restype        = ctypes.c_ssize_t
+user32.PeekMessageW.argtypes         = [ctypes.c_void_p, ctypes.c_void_p,
+                                        ctypes.c_uint, ctypes.c_uint, ctypes.c_uint]
+user32.TranslateMessage.argtypes     = [ctypes.c_void_p]
+user32.DispatchMessageW.argtypes     = [ctypes.c_void_p]
+user32.DispatchMessageW.restype      = ctypes.c_ssize_t
+ctypes.windll.gdi32.CreateSolidBrush.argtypes = [ctypes.c_uint]
+ctypes.windll.gdi32.CreateSolidBrush.restype  = ctypes.c_void_p
 kernel32.GetCurrentThreadId.restype  = ctypes.c_uint
 winmm.mciSendStringW.argtypes        = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
 winmm.timeBeginPeriod.argtypes       = [ctypes.c_uint]
@@ -360,6 +390,91 @@ def wallpaper_give_back():
                                      SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)
     except Exception:
         pass
+
+
+# ---------- 曲终黑幕 ----------
+WS_EX_TOPMOST = 0x00000008
+WS_EX_LAYERED = 0x00080000
+WS_POPUP = 0x80000000
+WS_VISIBLE = 0x10000000
+LWA_ALPHA = 0x00000002
+HWND_TOPMOST = -1
+SWP_SHOWWINDOW = 0x0040
+RDW_INVALIDATE = 0x0001
+RDW_ERASE = 0x0004
+RDW_UPDATENOW = 0x0100
+PM_REMOVE = 0x0001
+
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_void_p, ctypes.c_uint,
+                             ctypes.c_void_p, ctypes.c_void_p)
+
+
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [
+        ("style", ctypes.c_uint),
+        ("lpfnWndProc", WNDPROC),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", ctypes.c_void_p),
+        ("hIcon", ctypes.c_void_p),
+        ("hCursor", ctypes.c_void_p),
+        ("hbrBackground", ctypes.c_void_p),
+        ("lpszMenuName", ctypes.c_wchar_p),
+        ("lpszClassName", ctypes.c_wchar_p),
+    ]
+
+
+def _pump():
+    msg = ctypes.wintypes.MSG()
+    while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+
+
+def fade_to_black(duration=FADE_SECS, hold=FADE_HOLD):
+    """曲终谢幕：一层全屏黑幕从全透明慢慢压到纯黑，停一下，收场。"""
+    try:
+        gdi32 = ctypes.windll.gdi32
+        sw = user32.GetSystemMetrics(0)
+        sh = user32.GetSystemMetrics(1)
+        cls = f"FadeBlack{random.randint(1, 1 << 30)}"
+        brush = gdi32.CreateSolidBrush(0x000000)
+
+        @WNDPROC
+        def _proc(hwnd, msg, wp, lp):
+            return user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+        wc = WNDCLASSW()
+        wc.lpfnWndProc = _proc
+        wc.hInstance = kernel32.GetModuleHandleW(None)
+        wc.hbrBackground = brush
+        wc.lpszClassName = cls
+        user32.RegisterClassW(ctypes.byref(wc))
+
+        hwnd = user32.CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_LAYERED, cls, "fade", WS_POPUP,
+            0, 0, sw, sh, None, None, wc.hInstance, None)
+        if not hwnd:
+            return
+        user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, sw, sh, SWP_SHOWWINDOW)
+        user32.SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA)
+        user32.RedrawWindow(hwnd, None, None,
+                            RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW)
+
+        steps = 75
+        for k in range(1, steps + 1):
+            user32.SetLayeredWindowAttributes(hwnd, 0, int(255 * k / steps), LWA_ALPHA)
+            user32.RedrawWindow(hwnd, None, None,
+                                RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW)
+            _pump()
+            time.sleep(duration / steps)
+
+        time.sleep(hold)
+        user32.DestroyWindow(hwnd)
+    except Exception:
+        pass
+    os._exit(0)
 
 
 # ---------- 屏幕区域 & 随机位置 ----------
@@ -662,7 +777,8 @@ def main():
             fast_hits = 0
 
     wallpaper_give_back()
-    say("节奏点放完了，弹窗留在屏幕上，一个个点按钮关。Ctrl+C 可以一次全清。")
+    fade_to_black(FADE_SECS, FADE_HOLD)   # 暗到底之后直接收场
+    # 万一黑幕没建起来，退回原来的等待
     try:
         while True:
             time.sleep(1)
