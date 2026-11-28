@@ -137,7 +137,10 @@ user32.PostMessageW.argtypes         = [ctypes.c_void_p, ctypes.c_uint,
                                         ctypes.c_void_p, ctypes.c_void_p]
 user32.GetGuiResources.argtypes      = [ctypes.c_void_p, ctypes.c_uint]
 user32.GetGuiResources.restype       = ctypes.c_uint
+user32.IsWindow.argtypes             = [ctypes.c_void_p]
+user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
 kernel32.GetCurrentProcess.restype   = ctypes.c_void_p
+kernel32.GetCurrentProcessId.restype = ctypes.c_uint
 kernel32.GetCurrentThreadId.restype  = ctypes.c_uint
 winmm.mciSendStringW.argtypes        = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
 winmm.timeBeginPeriod.argtypes       = [ctypes.c_uint]
@@ -254,7 +257,7 @@ def music_pos():
     global _sync_pos, _sync_base, _sync_check
     now = time.perf_counter()
     p = _sync_pos + (now - _sync_base)
-    if now - _sync_check >= 0.5:
+    if now - _sync_check >= 0.2:
         _sync_check = now
         err, val = mci('status bgm position')
         if not err and val.strip().isdigit():
@@ -283,28 +286,39 @@ _dyn_limit = MAX_WINDOWS if MAX_WINDOWS else START_WINDOWS
 
 
 def gdi_objects():
-    """查一下当前进程占了多少系统 GUI 对象，快到上限就别再涨了。"""
+    """查当前进程占了多少 GDI / USER 对象，取大的那个，快到上限就别再涨了。"""
     try:
-        return user32.GetGuiResources(kernel32.GetCurrentProcess(), 1)
+        proc = kernel32.GetCurrentProcess()
+        return max(user32.GetGuiResources(proc, 0),
+                   user32.GetGuiResources(proc, 1))
     except Exception:
         return 0
+
+
+def _close_one():
+    """随机关一个，先确认窗口还在、而且确实是本进程的，别打偏到别人的窗口。"""
+    if not _live:
+        return False
+    hw = _live.pop(random.randrange(len(_live)))
+    pid = ctypes.c_ulong()
+    user32.GetWindowThreadProcessId(hw, ctypes.byref(pid))
+    if not user32.IsWindow(hw) or pid.value != os.getpid():
+        return False
+    user32.PostMessageW(hw, WM_CLOSE, 0, 0)
+    return True
 
 
 def close_excess():
     with _live_lock:
         while _dyn_limit and len(_live) > _dyn_limit:
-            i = random.randrange(len(_live))
-            old = _live.pop(i)
-            user32.PostMessageW(old, WM_CLOSE, 0, 0)
+            _close_one()
 
 
 def register_window(hwnd):
     with _live_lock:
         _live.append(hwnd)
         while _dyn_limit and len(_live) > _dyn_limit:
-            i = random.randrange(len(_live))
-            old = _live.pop(i)
-            user32.PostMessageW(old, WM_CLOSE, 0, 0)
+            _close_one()
 
 
 def shrink():
@@ -337,6 +351,9 @@ def pick_pos():
             y = random.randint(0, max_y)
             if all(abs(x - ux) >= WIN_W or abs(y - uy) >= WIN_H for ux, uy in _used):
                 _used.append((x, y))
+                # 位置表只留最近一批，太长了每次挑位置都要扫好几万次
+                if len(_used) > 400:
+                    del _used[:200]
                 return AREA_X + x, AREA_Y + y
         return AREA_X + random.randint(0, max_x), AREA_Y + random.randint(0, max_y)
 
@@ -414,7 +431,7 @@ def pop(txt, title, flag, x, y):
     holder = []
 
     def cb(nCode, wParam, lParam):
-        if nCode == HCBT_ACTIVATE:
+        if nCode == HCBT_ACTIVATE and not holder:
             buf = ctypes.create_unicode_buffer(64)
             user32.GetClassNameW(wParam, buf, 64)
             if buf.value == "#32770":
@@ -429,6 +446,14 @@ def pop(txt, title, flag, x, y):
     threading.Thread(target=_correct_later, args=(holder, x, y), daemon=True).start()
     user32.MessageBoxW(0, txt, title, flag | MB_TOPMOST | MB_SETFOREGROUND)
 
+    # 框没了就从名单里划掉，不然名单只涨不减，随机关窗迟早打偏
+    if holder:
+        with _live_lock:
+            try:
+                _live.remove(holder[0])
+            except ValueError:
+                pass
+
     if hook:
         user32.UnhookWindowsHookEx(hook)
 
@@ -441,13 +466,15 @@ def main():
 
     subs = load_subtitles(os.path.join(BASE_DIR, SUBTITLE_FILE))
 
-    cues = [(b, None) for b in BEATS]
+    # 第三个数字记住这个点在 BEATS 里的原始位置，后面取音符类型要用
+    cues = [(b, None, k) for k, b in enumerate(BEATS)]
     if subs:
         # 旁白那几十秒让出来，别让节奏点和字幕挤在一起
         s0 = subs[0][0] - 1
         s1 = subs[-1][0] + 2
-        cues = [(b, None) for b in cues if not (s0 <= b[0] <= s1)]
-        timeline = sorted(cues + subs, key=lambda x: x[0])
+        cues = [c for c in cues if not (s0 <= c[0] <= s1)]
+        timeline = sorted(cues + [(t, txt, -1) for t, txt in subs],
+                          key=lambda x: x[0])
         print(f"节奏点 {len(cues)} 个 + 旁白 {len(subs)} 句，全曲连续弹。")
     else:
         timeline = cues
@@ -486,26 +513,34 @@ def main():
         while i < len(timeline) and pos >= timeline[i][0] and burst < 12:
             if DEBUG_LAG:
                 print(f"#{i + 1} 晚 {(pos - timeline[i][0]) * 1000:.1f} ms")
-            _, custom = timeline[i]
+            _, custom, oidx = timeline[i]
             if custom:
                 # 字幕模式：正文只放旁白，标题固定，不带编号也不带时间
                 title, text, flag, icon = "字幕", custom, MB_OK | ICON_INFO, ICON_INFO
                 caption = title
             else:
-                ntype = TYPES[i] if i < len(TYPES) else 1
+                ntype = TYPES[oidx] if 0 <= oidx < len(TYPES) else 1
                 title, text, flag, icon = make_style(i, ntype)
                 caption = f"{title} ({i + 1})"
 
             if icon == ICON_ASK and HAS_TOAST:
-                threading.Thread(target=pop_toast, args=(title, text),
-                                 daemon=False).start()
+                try:
+                    threading.Thread(target=pop_toast, args=(title, text),
+                                     daemon=False).start()
+                except Exception as e:
+                    print(f"通知开不出来（{e}），跳过这一条")
             else:
                 x, y = pick_pos()
-                threading.Thread(
-                    target=pop,
-                    args=(text, caption, flag, x, y),
-                    daemon=False,
-                ).start()
+                try:
+                    threading.Thread(
+                        target=pop,
+                        args=(text, caption, flag, x, y),
+                        daemon=False,
+                    ).start()
+                except Exception as e:
+                    # 线程都开不出来，多半是资源见底了，先降档别让整个程序倒
+                    print(f"窗口开不出来（{e}），先降一档")
+                    shrink()
             i += 1
             burst += 1
 
