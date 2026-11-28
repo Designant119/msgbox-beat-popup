@@ -8,8 +8,8 @@
 几个要紧的地方：
 - 抓屏必须把自己排除掉（SetWindowDisplayAffinity WDA_EXCLUDEFROMCAPTURE），
   不然会抓到自己 -> 无限镜厅。
-- 覆盖窗只置顶一次，不每帧提权，这样后弹的原生 msgbox 还能压在它上面、
-  保持清楚好点；要"连弹窗一起扭"就把 OVER_POPUPS 打开。
+- 覆盖窗默认每帧提权到最顶，连新弹的原生 msgbox 一起扭（OVER_POPUPS）；
+  想留一版清楚的弹窗就把它关掉，那样覆盖窗只置顶一次。
 - 输出位图用 CreateDIBSection 直接拿到像素指针，numpy 直接写进去，
   再 UpdateLayeredWindow 提交，省掉中间一次 GetDIBits 拷贝。
 """
@@ -34,7 +34,7 @@ FX_AMP_WAVE = 16.0   # 横向波动幅度（像素，半分辨率下）
 FX_AMP_WAVE_V = 9.0  # 纵向波动幅度
 FX_AMP_ZOOM = 0.10   # 呼吸缩放幅度
 FX_DECAY = 0.16      # 强度衰减时间常数（秒），越小收得越快
-OVER_POPUPS = False  # True = 每帧把覆盖窗提到最顶，连弹窗一起扭（弹窗就点不了了）
+OVER_POPUPS = True   # True = 每帧把覆盖窗提到最顶，连弹窗一起扭
 # ==================================
 
 DIB_RGB_COLORS = 0
@@ -427,8 +427,8 @@ class DesktopFX(threading.Thread):
             except Exception:
                 break
 
-            if OVER_POPUPS and frame_n % 3 == 0:
-                # 只在需要连弹窗一起扭时才提权，否则弹窗应该压在上面好点
+            if OVER_POPUPS:
+                # 每帧都提一次最顶，新弹的原生弹窗就不会有哪怕一帧是清楚地浮在上面
                 user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(HWND_TOPMOST),
                                     0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
