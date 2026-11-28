@@ -376,10 +376,13 @@ def main():
         if i < len(timeline) and pos >= timeline[i][0]:
             _, custom = timeline[i]
             if custom:
+                # 字幕模式：正文只放旁白，标题固定，不带编号也不带时间
                 title, text, flag, icon = "字幕", custom, MB_OK | ICON_INFO, ICON_INFO
+                caption = title
             else:
                 ntype = TYPES[i] if i < len(TYPES) else 1
                 title, text, flag, icon = make_style(i, ntype)
+                caption = f"{title} ({i + 1})"
 
             if icon == ICON_ASK and HAS_TOAST:
                 threading.Thread(target=pop_toast, args=(title, text),
@@ -388,7 +391,7 @@ def main():
                 x, y = pick_pos()
                 threading.Thread(
                     target=pop,
-                    args=(text, f"{title} ({i + 1})", flag, x, y),
+                    args=(text, caption, flag, x, y),
                     daemon=False,
                 ).start()
             i += 1
