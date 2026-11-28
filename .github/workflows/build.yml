@@ -28,6 +28,7 @@ jobs:
           pyinstaller --onefile --name CardPopup `
             --hidden-import beats `
             --collect-all winsdk `
+            --add-data "artwork/pus_crystal_1920.png;artwork" `
             popup.py
 
       - name: 上传构建产物

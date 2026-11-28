@@ -275,6 +275,93 @@ def music_pos():
     return p
 
 
+# ---------- 桌面壁纸 ----------
+SPI_GETDESKWALLPAPER = 0x0073
+SPI_SETDESKWALLPAPER = 0x0014
+SPIF_UPDATEINIFILE = 0x01
+SPIF_SENDCHANGE = 0x02
+
+WALLPAPER = "artwork/pus_crystal_1920.png"   # 跑的时候换成这张，退出还原；None = 不碰桌面
+_orig_wp = None
+_orig_style = None
+
+
+def _asset_path(rel):
+    bases = []
+    b = globals().get("BASE_DIR")
+    if b:
+        bases.append(b)
+    mp = getattr(sys, "_MEIPASS", None)
+    if mp:
+        bases.append(mp)
+    bases.append(os.path.dirname(os.path.abspath(__file__)))
+    for base in bases:
+        p = os.path.join(base, rel)
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def _wp_style_read():
+    try:
+        import winreg
+        k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop")
+        style = winreg.QueryValueEx(k, "WallpaperStyle")[0]
+        tile = winreg.QueryValueEx(k, "TileWallpaper")[0]
+        winreg.CloseKey(k)
+        return str(style), str(tile)
+    except Exception:
+        return None
+
+
+def _wp_style_write(style, tile):
+    try:
+        import winreg
+        k = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                           r"Control Panel\Desktop", 0, winreg.KEY_SET_VALUE)
+        winreg.SetValueEx(k, "WallpaperStyle", 0, winreg.REG_SZ, str(style))
+        winreg.SetValueEx(k, "TileWallpaper", 0, winreg.REG_SZ, str(tile))
+        winreg.CloseKey(k)
+    except Exception:
+        pass
+
+
+def wallpaper_take():
+    """开跑前把桌面换成曲绘，原来那张和填充方式先记下来。"""
+    global _orig_wp, _orig_style
+    if not WALLPAPER:
+        return
+    path = _asset_path(WALLPAPER)
+    if not path:
+        return
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        user32.SystemParametersInfoW(SPI_GETDESKWALLPAPER, 1024,
+                                     ctypes.byref(buf), 0)
+        _orig_wp = buf.value or None
+        _orig_style = _wp_style_read()
+        _wp_style_write(10, 0)   # 10 = 填充，铺满不留边
+        user32.SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0,
+                                     ctypes.c_wchar_p(path),
+                                     SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)
+    except Exception:
+        pass
+
+
+def wallpaper_give_back():
+    """退出时把原来那张和摆放方式还回去。"""
+    if not _orig_wp:
+        return
+    try:
+        if _orig_style:
+            _wp_style_write(*_orig_style)
+        user32.SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0,
+                                     ctypes.c_wchar_p(_orig_wp),
+                                     SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)
+    except Exception:
+        pass
+
+
 # ---------- 屏幕区域 & 随机位置 ----------
 _rect = ctypes.wintypes.RECT()
 user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(_rect), 0)
@@ -490,6 +577,7 @@ def main():
         timeline = cues
         say(f"节奏点 {len(BEATS)} 个，正文按文案池抽。")
 
+    wallpaper_take()
     music_open(path)
 
     if timeline and SKIP_INTRO:
@@ -573,11 +661,13 @@ def main():
             grow()
             fast_hits = 0
 
+    wallpaper_give_back()
     say("节奏点放完了，弹窗留在屏幕上，一个个点按钮关。Ctrl+C 可以一次全清。")
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
+        wallpaper_give_back()
         mci('close bgm')
         os._exit(0)
 
@@ -586,5 +676,6 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
+        wallpaper_give_back()
         mci('close bgm')
         os._exit(0)
