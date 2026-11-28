@@ -1,0 +1,46 @@
+name: build-exe
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller winsdk
+
+      - name: 打包
+        run: |
+          pyinstaller --onefile --name CardPopup `
+            --hidden-import beats `
+            --collect-all winsdk `
+            popup.py
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardPopup
+          path: dist/CardPopup.exe
+
+      - name: 发布到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-latest
+          name: 最新构建
+          body: 由 GitHub Actions 自动打包，含 popup.py / beats.py，可直接运行。
+          files: dist/CardPopup.exe
+          token: ${{ secrets.GITHUB_TOKEN }}

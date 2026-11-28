@@ -28,6 +28,13 @@ STYLE_MODE = "type"       # "type" = 图标跟音符类型走；"all" = 全轮�
 WIN_W, WIN_H = 580, 320   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
 
+# 打包成 exe 后，优先读 exe 同目录下的 beats.py，方便随时换节奏
+if getattr(sys, "frozen", False):
+    BASE_DIR = os.path.dirname(sys.executable)
+    sys.path.insert(0, BASE_DIR)
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 try:
     from beats import BEATS, TYPES
 except ImportError:
@@ -309,7 +316,7 @@ def pop(txt, title, flag, x, y):
 
 
 def main():
-    path = MUSIC if os.path.isabs(MUSIC) else os.path.join(os.path.dirname(os.path.abspath(__file__)), MUSIC)
+    path = MUSIC if os.path.isabs(MUSIC) else os.path.join(BASE_DIR, MUSIC)
     if not os.path.exists(path):
         print(f"找不到音乐：{path}")
         sys.exit(1)
