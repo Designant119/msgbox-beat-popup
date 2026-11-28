@@ -33,9 +33,10 @@ FADE_SECS = 2.5           # 曲终谢幕：全屏暗下来的时长（秒）
 FADE_HOLD = 1.2           # 黑屏停留多久再收场（秒）
 START_WINDOWS = 60        # 起手先开这么多，后面跑顺了自动往上加
 WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
-DESKTOP_FX = True         # True = 整屏扭曲特效层（抓屏 + numpy 变形 + 全屏覆盖窗）
-FX_FPS = 60               # 特效目标帧率，机器跟不上会自己降到 30/20
-FX_OVER_POPUPS = True     # True = 连弹窗也一起扭（要弹窗清楚好点就改 False）
+DESKTOP_FX = True         # True = 开整屏特效层
+FX_MODE = "tint"          # "tint" = 整屏染色（轻，默认）；"warp" = 整屏扭曲（要 numpy）
+FX_FPS = 60               # 特效目标帧率
+FX_OVER_POPUPS = True     # True = 连弹窗也一起染色/扭曲
 # ==========================================================
 
 
@@ -63,13 +64,16 @@ except ImportError:
         TYPES = [1] * len(BEATS)
         say("没找到 beats.py，先用默认的 6 个节奏点。")
 
-# 整屏扭曲特效层，独立模块，起不来就当没有
-try:
-    import fx as _fxlayer
-    if not DESKTOP_FX:
+# 整屏特效层：默认走染色（不抓屏、开销极低），想扭曲就把 FX_MODE 改 "warp"（要 numpy）
+_fxlayer = None
+if DESKTOP_FX:
+    try:
+        if FX_MODE == "warp":
+            import fx as _fxlayer
+        else:
+            import tint as _fxlayer
+    except Exception:
         _fxlayer = None
-except Exception:
-    _fxlayer = None
 
 # 系统通知，装了 winsdk 才可用
 HAS_TOAST = False
@@ -769,8 +773,12 @@ def main():
     desktop_fx = None
     if _fxlayer:
         try:
-            _fxlayer.FX_FPS = FX_FPS
-            _fxlayer.OVER_POPUPS = FX_OVER_POPUPS
+            if hasattr(_fxlayer, "INIT"):
+                _fxlayer.INIT["FPS"] = FX_FPS
+                _fxlayer.INIT["OVER_POPUPS"] = FX_OVER_POPUPS
+            else:
+                _fxlayer.FX_FPS = FX_FPS
+                _fxlayer.OVER_POPUPS = FX_OVER_POPUPS
             desktop_fx = _fxlayer.start(clock=music_pos, say=say)
         except Exception as e:
             say(f"桌特效没起来（{e}）")
@@ -821,8 +829,9 @@ def main():
                     say(f"窗口开不出来（{e}）")
                     shrink("线程开不出来")
                 if desktop_fx:
-                    # 每个音符都敲一下整屏，形态跟音符类型走
-                    desktop_fx.pulse(0.9, TYPE_FX.get(ntype, 3))
+                    # 每个音符都敲一下整屏：染色按音符颜色，扭曲按音符形态
+                    mode = TYPE_FX.get(ntype, 3) if FX_MODE == "warp" else ntype
+                    desktop_fx.pulse(0.9, mode)
             i += 1
             burst += 1
 
