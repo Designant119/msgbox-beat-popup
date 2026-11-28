@@ -432,8 +432,8 @@ def _pump():
         user32.DispatchMessageW(ctypes.byref(msg))
 
 
-def fade_to_black(duration=FADE_SECS, hold=FADE_HOLD):
-    """曲终谢幕：一层全屏黑幕从全透明慢慢压到纯黑，停一下，收场。"""
+def fade_to_black(duration=FADE_SECS, hold=FADE_HOLD, after=None):
+    """曲终谢幕：一层全屏黑幕从全透明慢慢压到纯黑，黑住了再干活，停一下收场。"""
     try:
         gdi32 = ctypes.windll.gdi32
         sw = user32.GetSystemMetrics(0)
@@ -470,10 +470,21 @@ def fade_to_black(duration=FADE_SECS, hold=FADE_HOLD):
             _pump()
             time.sleep(duration / steps)
 
+        if after:
+            # 全黑之后才还原壁纸，黑幕一撤桌面已经是原样，中间不会有闪
+            try:
+                after()
+            except Exception:
+                pass
+
         time.sleep(hold)
         user32.DestroyWindow(hwnd)
     except Exception:
-        pass
+        if after:
+            try:
+                after()
+            except Exception:
+                pass
     os._exit(0)
 
 
@@ -776,8 +787,7 @@ def main():
             grow()
             fast_hits = 0
 
-    wallpaper_give_back()
-    fade_to_black(FADE_SECS, FADE_HOLD)   # 暗到底之后直接收场
+    fade_to_black(FADE_SECS, FADE_HOLD, after=wallpaper_give_back)   # 先黑，再还原，最后收场
     # 万一黑幕没建起来，退回原来的等待
     try:
         while True:
