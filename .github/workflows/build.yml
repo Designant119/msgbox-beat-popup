@@ -21,12 +21,13 @@ jobs:
       - name: 安装依赖
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller winsdk
+          pip install pyinstaller winsdk numpy
 
       - name: 打包
         run: |
           pyinstaller --onefile --name CardPopup `
             --hidden-import beats `
+            --hidden-import fx `
             --collect-all winsdk `
             --add-data "artwork/pus_crystal_1920.png;artwork" `
             popup.py

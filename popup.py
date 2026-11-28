@@ -33,6 +33,9 @@ FADE_SECS = 2.5           # 曲终谢幕：全屏暗下来的时长（秒）
 FADE_HOLD = 1.2           # 黑屏停留多久再收场（秒）
 START_WINDOWS = 60        # 起手先开这么多，后面跑顺了自动往上加
 WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
+DESKTOP_FX = True         # True = 整屏扭曲特效层（抓屏 + numpy 变形 + 全屏覆盖窗）
+FX_FPS = 60               # 特效目标帧率，机器跟不上会自己降到 30/20
+FX_OVER_POPUPS = False    # True = 连弹窗也一起扭（那样弹窗就看不清也点不准）
 # ==========================================================
 
 
@@ -59,6 +62,14 @@ except ImportError:
         BEATS = [1.2, 2.4, 3.1, 4.05, 5.3, 6.2]
         TYPES = [1] * len(BEATS)
         say("没找到 beats.py，先用默认的 6 个节奏点。")
+
+# 整屏扭曲特效层，独立模块，起不来就当没有
+try:
+    import fx as _fxlayer
+    if not DESKTOP_FX:
+        _fxlayer = None
+except Exception:
+    _fxlayer = None
 
 # 系统通知，装了 winsdk 才可用
 HAS_TOAST = False
@@ -125,6 +136,8 @@ TEXTS = {
     ]),
 }
 TYPE_ICON = {1: ICON_ERR, 2: ICON_ASK, 3: ICON_INFO, 4: ICON_WARN}
+# 音符类型 -> 整屏扭曲的形态：1 故障块 2 缩放 3 玻璃波 4 撕裂
+TYPE_FX = {1: 3, 2: 1, 3: 0, 4: 2}
 
 HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int,
                               ctypes.c_void_p, ctypes.c_void_p)
@@ -752,6 +765,16 @@ def main():
     music_resync_start()
     say("开始了。点弹窗按钮关掉，Ctrl+C 全清。")
 
+    # 整屏扭曲层：抓屏 -> 变形 -> 贴回全屏，跟音乐一起开
+    desktop_fx = None
+    if _fxlayer:
+        try:
+            _fxlayer.FX_FPS = FX_FPS
+            _fxlayer.OVER_POPUPS = FX_OVER_POPUPS
+            desktop_fx = _fxlayer.start(clock=music_pos, say=say)
+        except Exception as e:
+            say(f"桌特效没起来（{e}）")
+
     i = 0
     fallback_start = time.time()
     slow_hits = 0
@@ -772,6 +795,8 @@ def main():
                 # 字幕模式：正文只放旁白，标题固定，不带编号也不带时间
                 title, text, flag, icon = "字幕", custom, MB_OK | ICON_INFO, ICON_INFO
                 caption = title
+                if desktop_fx:
+                    desktop_fx.pulse(0.55, 0)
             else:
                 ntype = TYPES[oidx] if 0 <= oidx < len(TYPES) else 1
                 title, text, flag, icon = make_style(i, ntype)
@@ -795,6 +820,9 @@ def main():
                     # 线程都开不出来，多半是资源见底了，先降档别让整个程序倒
                     say(f"窗口开不出来（{e}）")
                     shrink("线程开不出来")
+                if desktop_fx:
+                    # 每个音符都敲一下整屏，形态跟音符类型走
+                    desktop_fx.pulse(0.9, TYPE_FX.get(ntype, 3))
             i += 1
             burst += 1
 
@@ -823,6 +851,13 @@ def main():
         left = total - music_pos()
         if 0 < left < 30:
             time.sleep(left + 0.2)
+    # 特效层得先收，不然黑幕会压在它下面，看着像没黑
+    if desktop_fx:
+        try:
+            desktop_fx.stop()
+            time.sleep(0.25)
+        except Exception:
+            pass
     time.sleep(0.35)   # 让最后一批弹窗先上屏，别被黑幕拦在半路
     fade_to_black(FADE_SECS, FADE_HOLD, after=wallpaper_give_back)   # 先黑，再还原，最后收场
     # 万一黑幕没建起来，退回原来的等待
