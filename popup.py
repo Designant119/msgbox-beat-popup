@@ -27,7 +27,7 @@ USE_TOAST = True          # 通知类用真系统通知（要装 winsdk）
 STYLE_MODE = "type"       # "type" = 图标跟音符类型走；"all" = 全轮换
 SUBTITLE_FILE = "subtitles.txt"   # 有这份就按它弹字幕，没有就退回 beats.py
 SKIP_INTRO = False        # False = 音乐从头放；True = 跳到第一个时间点前 2 秒
-MAX_WINDOWS = 24          # 屏幕上最多同时留几个窗口，超了就关最早的；0 = 不限
+MAX_WINDOWS = 250         # 窗口上限；系统变慢时会自动往下调，0 = 不限
 WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
 
@@ -244,15 +244,41 @@ _lock = threading.Lock()
 _live = []
 _live_lock = threading.Lock()
 WM_CLOSE = 0x0010
+_dyn_limit = MAX_WINDOWS
+
+
+def close_excess():
+    with _live_lock:
+        while _dyn_limit and len(_live) > _dyn_limit:
+            i = random.randrange(len(_live))
+            old = _live.pop(i)
+            user32.PostMessageW(old, WM_CLOSE, 0, 0)
 
 
 def register_window(hwnd):
     with _live_lock:
         _live.append(hwnd)
-        while MAX_WINDOWS and len(_live) > MAX_WINDOWS:
+        while _dyn_limit and len(_live) > _dyn_limit:
             i = random.randrange(len(_live))
             old = _live.pop(i)
             user32.PostMessageW(old, WM_CLOSE, 0, 0)
+
+
+def shrink():
+    """系统开始卡了就砍掉一截窗口上限，并立刻关掉多余的那部分。"""
+    global _dyn_limit
+    old = _dyn_limit
+    _dyn_limit = max(40, int(_dyn_limit * 0.75))
+    if _dyn_limit != old:
+        close_excess()
+        print(f"检测到运行变慢，窗口上限 {old} -> {_dyn_limit}")
+
+
+def grow():
+    """顺了一段时间就慢慢把上限加回去。"""
+    global _dyn_limit
+    if _dyn_limit < MAX_WINDOWS:
+        _dyn_limit = min(MAX_WINDOWS, _dyn_limit + 10)
 
 
 def pick_pos():
@@ -393,7 +419,10 @@ def main():
 
     i = 0
     fallback_start = time.time()
+    slow_hits = 0
+    fast_hits = 0
     while True:
+        t_frame = time.perf_counter()
         pos = music_pos()
         if pos < 0:
             pos = time.time() - fallback_start
@@ -424,6 +453,21 @@ def main():
         if i >= len(timeline) and not LOOP_MUSIC:
             break
         time.sleep(0.005)
+
+        # 主循环本来是 5ms 一跑，一帧明显变长就说明系统被窗口拖慢了
+        dt = time.perf_counter() - t_frame
+        if dt > 0.040:
+            slow_hits += 1
+            fast_hits = 0
+        else:
+            slow_hits = 0
+            fast_hits += 1
+        if slow_hits >= 10:
+            shrink()
+            slow_hits = 0
+        elif fast_hits >= 250:
+            grow()
+            fast_hits = 0
 
     print("节奏点放完了，弹窗留在屏幕上，一个个点按钮关。Ctrl+C 可以一次全清。")
     try:
