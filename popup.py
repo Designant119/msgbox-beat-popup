@@ -140,6 +140,7 @@ user32.GetGuiResources.restype       = ctypes.c_uint
 kernel32.GetCurrentProcess.restype   = ctypes.c_void_p
 kernel32.GetCurrentThreadId.restype  = ctypes.c_uint
 winmm.mciSendStringW.argtypes        = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
+winmm.timeBeginPeriod.argtypes       = [ctypes.c_uint]
 winmm.mciSendStringW.restype         = ctypes.c_uint
 
 
@@ -227,11 +228,41 @@ def music_play():
     mci('play bgm repeat' if LOOP_MUSIC else 'play bgm')
 
 
-def music_pos():
+DEBUG_LAG = os.environ.get("BEAT_DEBUG") == "1"
+
+_sync_pos = 0.0
+_sync_base = time.perf_counter()
+_sync_check = 0.0
+
+
+def music_resync_start():
+    """以音频此刻的真实位置作为起点。"""
+    global _sync_pos, _sync_base, _sync_check
+    now = time.perf_counter()
     err, val = mci('status bgm position')
-    if err or not val.strip().isdigit():
-        return -1.0
-    return int(val) / 1000.0
+    _sync_pos = int(val) / 1000.0 if (not err and val.strip().isdigit()) else 0.0
+    _sync_base = now
+    _sync_check = now
+
+
+def music_pos():
+    """位置靠本地高精度计时器往前推，MCI 只每半秒校准一次。
+
+    原来每帧都去问 MCI，它刷新位置的粒度有二三十毫秒，问得再勤也白问，
+    位置就一顿一顿地跳，弹窗自然跟着拖后。
+    """
+    global _sync_pos, _sync_base, _sync_check
+    now = time.perf_counter()
+    p = _sync_pos + (now - _sync_base)
+    if now - _sync_check >= 0.5:
+        _sync_check = now
+        err, val = mci('status bgm position')
+        if not err and val.strip().isdigit():
+            real = int(val) / 1000.0
+            if abs(real - p) > 0.030:
+                _sync_pos, _sync_base = real, now
+                p = real
+    return p
 
 
 # ---------- 屏幕区域 & 随机位置 ----------
@@ -430,7 +461,14 @@ def main():
             music_seek(lead)
             print(f"从第 {lead:.0f} 秒开始播，跳过前奏。")
 
+    try:
+        winmm.timeBeginPeriod(1)   # 把 sleep 精度拉到 1ms，别再被系统 15ms 拖着
+    except Exception:
+        pass
     music_play()
+    # 等音频真正跑起来再对基准，不然开头会整体偏早
+    time.sleep(0.12)
+    music_resync_start()
     print("开始了。点弹窗按钮关掉，Ctrl+C 全清。")
 
     i = 0
@@ -443,7 +481,11 @@ def main():
         if pos < 0:
             pos = time.time() - fallback_start
 
-        if i < len(timeline) and pos >= timeline[i][0]:
+        # 已经到点的音符一次补齐，别让它们排在队里一个一个慢慢追
+        burst = 0
+        while i < len(timeline) and pos >= timeline[i][0] and burst < 12:
+            if DEBUG_LAG:
+                print(f"#{i + 1} 晚 {(pos - timeline[i][0]) * 1000:.1f} ms")
             _, custom = timeline[i]
             if custom:
                 # 字幕模式：正文只放旁白，标题固定，不带编号也不带时间
@@ -465,10 +507,11 @@ def main():
                     daemon=False,
                 ).start()
             i += 1
+            burst += 1
 
         if i >= len(timeline) and not LOOP_MUSIC:
             break
-        time.sleep(0.005)
+        time.sleep(0.002)
 
         # 主循环本来是 5ms 一跑，一帧明显变长就说明系统被窗口拖慢了
         dt = time.perf_counter() - t_frame
