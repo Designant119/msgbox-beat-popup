@@ -84,14 +84,14 @@ TEXTS = {
         "数据无效。",
         "无法创建该目录或文件。",
     ]),
-    ICON_ASK: ("确认", [
-        "是否确认继续执行该操作？",
-        "目标文件夹不为空，是否继续？",
-        "要删除这些项目吗？",
-        "是否重新启动计算机以完成安装？",
+    ICON_ASK: ("通知", [
+        "此操作需要你的确认。",
+        "系统有一条新的通知。",
+        "请确认是否继续。",
+        "有可用的更新等待安装。",
     ]),
 }
-TYPE_ICON = {1: ICON_INFO, 2: ICON_WARN, 3: ICON_ASK, 4: ICON_ERR}
+TYPE_ICON = {1: ICON_ERR, 2: ICON_ASK, 3: ICON_INFO, 4: ICON_WARN}
 
 HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int,
                               ctypes.c_void_p, ctypes.c_void_p)
