@@ -26,6 +26,7 @@ LOOP_MUSIC = False        # 播完要不要从头再来
 USE_TOAST = True          # 通知类用真系统通知（要装 winsdk）
 STYLE_MODE = "type"       # "type" = 图标跟音符类型走；"all" = 全轮换
 SUBTITLE_FILE = "subtitles.txt"   # 有这份就按它弹字幕，没有就退回 beats.py
+SKIP_INTRO = False        # False = 音乐从头放；True = 跳到第一个时间点前 2 秒
 WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
 # ==========================================================
 
@@ -357,11 +358,11 @@ def main():
 
     music_open(path)
 
-    if timeline:
+    if timeline and SKIP_INTRO:
         lead = max(0, timeline[0][0] - 2)
         if lead > 0:
             music_seek(lead)
-            print(f"从第 {lead:.0f} 秒开始播，不用等前奏。")
+            print(f"从第 {lead:.0f} 秒开始播，跳过前奏。")
 
     music_play()
     print("开始了。点弹窗按钮关掉，Ctrl+C 全清。")
