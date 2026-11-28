@@ -140,7 +140,6 @@ user32.GetGuiResources.restype       = ctypes.c_uint
 user32.IsWindow.argtypes             = [ctypes.c_void_p]
 user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
 kernel32.GetCurrentProcess.restype   = ctypes.c_void_p
-kernel32.GetCurrentProcessId.restype = ctypes.c_uint
 kernel32.GetCurrentThreadId.restype  = ctypes.c_uint
 winmm.mciSendStringW.argtypes        = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
 winmm.timeBeginPeriod.argtypes       = [ctypes.c_uint]
@@ -249,7 +248,7 @@ def music_resync_start():
 
 
 def music_pos():
-    """位置靠本地高精度计时器往前推，MCI 只每半秒校准一次。
+    """位置靠本地高精度计时器往前推，MCI 只每 0.2 秒校准一次。
 
     原来每帧都去问 MCI，它刷新位置的粒度有二三十毫秒，问得再勤也白问，
     位置就一顿一顿地跳，弹窗自然跟着拖后。
@@ -321,14 +320,14 @@ def register_window(hwnd):
             _close_one()
 
 
-def shrink():
+def shrink(reason="检测到运行变慢"):
     """系统开始卡了就砍掉一截窗口上限，并立刻关掉多余的那部分。"""
     global _dyn_limit
     old = _dyn_limit
     _dyn_limit = max(40, int(_dyn_limit * 0.75))
     if _dyn_limit != old:
         close_excess()
-        print(f"检测到运行变慢，窗口上限 {old} -> {_dyn_limit}")
+        print(f"{reason}，窗口上限 {old} -> {_dyn_limit}")
 
 
 def grow():
@@ -443,7 +442,10 @@ def pop(txt, title, flag, x, y):
     proc = HOOKPROC(cb)
     hook = user32.SetWindowsHookExW(WH_CBT, proc, None, kernel32.GetCurrentThreadId())
 
-    threading.Thread(target=_correct_later, args=(holder, x, y), daemon=True).start()
+    try:
+        threading.Thread(target=_correct_later, args=(holder, x, y), daemon=True).start()
+    except Exception:
+        pass   # 这个只负责二次摆位置，开不出来不影响框本身
     user32.MessageBoxW(0, txt, title, flag | MB_TOPMOST | MB_SETFOREGROUND)
 
     # 框没了就从名单里划掉，不然名单只涨不减，随机关窗迟早打偏
@@ -514,7 +516,7 @@ def main():
             if DEBUG_LAG:
                 print(f"#{i + 1} 晚 {(pos - timeline[i][0]) * 1000:.1f} ms")
             _, custom, oidx = timeline[i]
-            if custom:
+            if oidx < 0:
                 # 字幕模式：正文只放旁白，标题固定，不带编号也不带时间
                 title, text, flag, icon = "字幕", custom, MB_OK | ICON_INFO, ICON_INFO
                 caption = title
@@ -539,8 +541,8 @@ def main():
                     ).start()
                 except Exception as e:
                     # 线程都开不出来，多半是资源见底了，先降档别让整个程序倒
-                    print(f"窗口开不出来（{e}），先降一档")
-                    shrink()
+                    print(f"窗口开不出来（{e}）")
+                    shrink("线程开不出来")
             i += 1
             burst += 1
 
