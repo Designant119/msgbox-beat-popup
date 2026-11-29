@@ -34,7 +34,7 @@ FADE_HOLD = 1.2           # 黑屏停留多久再收场（秒）
 START_WINDOWS = 60        # 起手先开这么多，后面跑顺了自动往上加
 WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
 DESKTOP_FX = True         # True = 开整屏特效层
-FX_MODE = "tint"          # "tint" = 整屏染色（轻，默认）；"warp" = 整屏扭曲（要 numpy）
+FX_MODE = "full"          # "full" 染色+粒子（默认）/"tint" 只染色/"spark" 只粒子/"warp" 整屏扭曲
 FX_FPS = 60               # 特效目标帧率
 FX_OVER_POPUPS = True     # True = 连弹窗也一起染色/扭曲
 # ==========================================================
@@ -65,15 +65,26 @@ except ImportError:
         say("没找到 beats.py，先用默认的 6 个节奏点。")
 
 # 整屏特效层：默认走染色（不抓屏、开销极低），想扭曲就把 FX_MODE 改 "warp"（要 numpy）
-_fxlayer = None
+_fx_mods = []
 if DESKTOP_FX:
-    try:
-        if FX_MODE == "warp":
-            import fx as _fxlayer
-        else:
-            import tint as _fxlayer
-    except Exception:
-        _fxlayer = None
+    if FX_MODE in ("tint", "full"):
+        try:
+            import tint
+            _fx_mods.append(tint)
+        except Exception:
+            pass
+    if FX_MODE in ("spark", "full"):
+        try:
+            import spark
+            _fx_mods.append(spark)
+        except Exception:
+            pass
+    if FX_MODE == "warp":
+        try:
+            import fx
+            _fx_mods.append(fx)
+        except Exception:
+            pass
 
 # 系统通知，装了 winsdk 才可用
 HAS_TOAST = False
@@ -769,17 +780,19 @@ def main():
     music_resync_start()
     say("开始了。点弹窗按钮关掉，Ctrl+C 全清。")
 
-    # 整屏扭曲层：抓屏 -> 变形 -> 贴回全屏，跟音乐一起开
-    desktop_fx = None
-    if _fxlayer:
+    # 整屏特效层：染色 + 冲击波粒子，跟音乐一起开
+    desktop_fx = []
+    for _m in _fx_mods:
         try:
-            if hasattr(_fxlayer, "INIT"):
-                _fxlayer.INIT["FPS"] = FX_FPS
-                _fxlayer.INIT["OVER_POPUPS"] = FX_OVER_POPUPS
+            if hasattr(_m, "INIT"):
+                _m.INIT["FPS"] = FX_FPS
+                _m.INIT["OVER_POPUPS"] = FX_OVER_POPUPS
             else:
-                _fxlayer.FX_FPS = FX_FPS
-                _fxlayer.OVER_POPUPS = FX_OVER_POPUPS
-            desktop_fx = _fxlayer.start(clock=music_pos, say=say)
+                _m.FX_FPS = FX_FPS
+                _m.OVER_POPUPS = FX_OVER_POPUPS
+            _obj = _m.start(clock=music_pos, say=say)
+            if _obj:
+                desktop_fx.append(_obj)
         except Exception as e:
             say(f"桌特效没起来（{e}）")
 
@@ -803,8 +816,8 @@ def main():
                 # 字幕模式：正文只放旁白，标题固定，不带编号也不带时间
                 title, text, flag, icon = "字幕", custom, MB_OK | ICON_INFO, ICON_INFO
                 caption = title
-                if desktop_fx:
-                    desktop_fx.pulse(0.55, 0)
+                for _f in desktop_fx:
+                    _f.pulse(0.55, 0)
             else:
                 ntype = TYPES[oidx] if 0 <= oidx < len(TYPES) else 1
                 title, text, flag, icon = make_style(i, ntype)
@@ -828,10 +841,10 @@ def main():
                     # 线程都开不出来，多半是资源见底了，先降档别让整个程序倒
                     say(f"窗口开不出来（{e}）")
                     shrink("线程开不出来")
-                if desktop_fx:
-                    # 每个音符都敲一下整屏：染色按音符颜色，扭曲按音符形态
-                    mode = TYPE_FX.get(ntype, 3) if FX_MODE == "warp" else ntype
-                    desktop_fx.pulse(0.9, mode)
+                # 每个音符都敲一下整屏：染色/粒子按音符颜色，扭曲按音符形态
+                mode = TYPE_FX.get(ntype, 3) if FX_MODE == "warp" else ntype
+                for _f in desktop_fx:
+                    _f.pulse(0.9, mode)
             i += 1
             burst += 1
 
@@ -861,12 +874,13 @@ def main():
         if 0 < left < 30:
             time.sleep(left + 0.2)
     # 特效层得先收，不然黑幕会压在它下面，看着像没黑
-    if desktop_fx:
+    for _f in desktop_fx:
         try:
-            desktop_fx.stop()
-            time.sleep(0.25)
+            _f.stop()
         except Exception:
             pass
+    if desktop_fx:
+        time.sleep(0.25)
     time.sleep(0.35)   # 让最后一批弹窗先上屏，别被黑幕拦在半路
     fade_to_black(FADE_SECS, FADE_HOLD, after=wallpaper_give_back)   # 先黑，再还原，最后收场
     # 万一黑幕没建起来，退回原来的等待
