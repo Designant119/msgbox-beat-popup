@@ -312,6 +312,13 @@ class DesktopSpark(threading.Thread):
         self._r_px = np.sqrt((xx - self._cx) ** 2 + (yy - self._cy) ** 2)
         vig = np.clip((r - 0.55) / 0.75, 0, 1) ** 1.6 * cfg["VIGNETTE"]
         self._vig = vig.astype(np.uint8)
+        # 每个整数半径上都有哪些像素，建表一次，之后画环只碰这一圈
+        ri = np.rint(self._r_px).astype(np.int32).ravel()
+        order = np.argsort(ri, kind="stable")
+        sri = ri[order]
+        bounds = np.searchsorted(sri, np.arange(int(sri[-1]) + 2))
+        self._lut = [order[bounds[i]:bounds[i + 1]] for i in range(len(bounds) - 1)]
+        self._flat = self.small.reshape(-1, 4)
 
         self._rings = []     # [半径, 线宽, 颜色编号, 存活]
         self._sparks = []    # [x, y, vx, vy, 寿命, 颜色编号]
@@ -406,6 +413,8 @@ class DesktopSpark(threading.Thread):
 
         # 环
         alive = []
+        flat = self._flat
+        lut = self._lut
         for ring in self._rings:
             radius, width, cidx, life = ring
             radius += INIT["RING_SPEED"] * ch * dt
@@ -415,13 +424,17 @@ class DesktopSpark(threading.Thread):
                 continue
             rgb = COLORS.get(cidx, COLORS[0])
             a = int(255 * life * 0.85)
-            mask = np.abs(self._r_px - radius) < width
-            if mask.any():
-                # 预乘：通道值乘 alpha
-                b = int(rgb[2] * a / 255)
-                g = int(rgb[1] * a / 255)
-                r = int(rgb[0] * a / 255)
-                small[mask] = (b, g, r, a)
+            b = int(rgb[2] * a / 255)
+            g = int(rgb[1] * a / 255)
+            r = int(rgb[0] * a / 255)
+            col = np.array((b, g, r, a), np.uint8)
+            lo = max(0, int(radius - width))
+            hi = min(len(lut) - 1, int(radius + width))
+            for rr in range(lo, hi + 1):
+                idx = lut[rr]
+                if idx.size:
+                    # 取最大值，别把底下的暗角盖掉（不然环淡下去时会出现一条亮弧）
+                    flat[idx] = np.maximum(flat[idx], col)
             alive.append([radius, width, cidx, life])
         self._rings = alive
 
@@ -442,7 +455,9 @@ class DesktopSpark(threading.Thread):
             g = int(rgb[1] * a / 255)
             r = int(rgb[0] * a / 255)
             ix, iy = int(x), int(y)
-            small[iy:iy + 2, ix:ix + 2] = (b, g, r, a)
+            if 0 <= iy < ch - 1 and 0 <= ix < cw - 1:
+                blk = small[iy:iy + 2, ix:ix + 2]
+                np.maximum(blk, np.array((b, g, r, a), np.uint8), out=blk)
             alive.append([x, y, vx, vy, life, cidx])
         self._sparks = alive
 
