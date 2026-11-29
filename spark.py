@@ -341,6 +341,7 @@ class DesktopSpark(threading.Thread):
         interval = 1.0 / max(1, cfg["FPS"])
         last = time.perf_counter()
         frame = 0
+        slow_hits = 0
 
         while not self._stop.is_set():
             t0 = time.perf_counter()
@@ -399,6 +400,21 @@ class DesktopSpark(threading.Thread):
             if cfg["OVER_POPUPS"] and frame % 2 == 0:
                 user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(HWND_TOPMOST),
                                     0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+
+            # 自己跟不上就降帧，别去抢弹窗线程的 CPU
+            cost = time.perf_counter() - t0
+            if cost > interval * 1.2:
+                slow_hits += 1
+            else:
+                slow_hits = 0
+            if slow_hits >= 20:
+                slow_hits = 0
+                if interval < 1 / 30:
+                    interval = 1 / 30
+                    self.say("粒子层降到 30 帧")
+                elif interval < 1 / 20:
+                    interval = 1 / 20
+                    self.say("粒子层降到 20 帧")
 
             frame += 1
             rest = interval - (time.perf_counter() - t0)
