@@ -23,6 +23,7 @@ import numpy as np
 user32 = ctypes.windll.user32
 gdi32 = ctypes.windll.gdi32
 shell32 = ctypes.windll.shell32
+kernel32 = ctypes.windll.kernel32
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
@@ -198,7 +199,7 @@ class NativeDeleteDialog:
         wc = WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
         wc.lpfnWndProc = proc
-        wc.hInstance = user32.GetModuleHandleW(None)
+        wc.hInstance = kernel32.GetModuleHandleW(None)
         wc.hbrBackground = gdi32.CreateSolidBrush(0xFFFFFF)
         wc.lpszClassName = "DoubaoDeleteNative"
         if not user32.RegisterClassExW(ctypes.byref(wc)):
@@ -228,7 +229,7 @@ class NativeDeleteDialog:
         self._button("是", self.CLIENT_W - 100, self.CLIENT_H - 60, 88, 34, ID_OK, default=True)
 
         user32.SetForegroundWindow(self.hwnd)
-        user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE)
+        user32.SetWindowPos(self.hwnd, ctypes.c_void_p(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOSIZE)
 
         msg = wt.MSG()
         while not self.quit:

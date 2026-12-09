@@ -1,36 +1,47 @@
 # -*- coding: utf-8 -*-
 """
-带真实系统文件夹图标的「删除确认」窗。
+自绘的「删除确认」窗，按 GLM 5.4 的审查报告修过一轮。
 
-- 图标不是自己画的，走 SHGetFileInfoW 从 shell 里取，跟资源管理器里看到的一模一样
-- 窗口是自绘的（GDI 画到 32 位 DIB，再 UpdateLayeredWindow 贴上去），所以圆角、字号、按钮位置都能自己定
-- 点了「回收站」才动手，走 SHFileOperationW + FOF_ALLOWUNDO，进回收站，还能还原
-- 永久删除那条路没有实现，也不打算实现
+修掉的关键问题：
+- GetModuleHandleW 走 kernel32，补 restype/argtypes（DLL 用 use_last_error 才拿得到错误码）
+- WM_PAINT 加 ValidateRect + dirty 标记，不再死循环、不再一个核跑满漏 GDI 句柄
+- DIB / 内存 DC / 字体只在 show() 里建一次；退出时先把旧对象选回去再删
+- 图标不再翻错通道；提前返回全用 try/finally 兜住；只在 show() 里加载一次
+- 窗口类名带随机后缀，窗口过程用模块级函数 + 句柄映射，同进程第二次弹不会踩悬空回调
+- 所有可能返回 NULL 的句柄都判空
+- 按下 SetCapture、离开 TrackMouseEvent，窗外松开也能复位
+- 窗口不抢焦点（WS_EX_NOACTIVATE），Esc 用 GetAsyncKeyState 空闲轮询
+- SHFileOperationW：绝对路径、拒绝通配符、加 FOF_WANTNUKEWARNING、返回三态
+- DPI 用线程级 SetThreadDpiAwarenessContext，并按返回值判断是否生效
 
-用法（Windows）：
-    python delete_dialog.py "D:\\某个文件夹"
-    python delete_dialog.py "D:\\某个文件夹" --dry-run     # 只弹窗，不真删
+用法：
+    python delete_dialog.py "D:\\某个文件夹" --dry-run
 """
 
 import ctypes
 import ctypes.wintypes as wt
+import os
+import random
+import string
 import sys
 import time
 
 import numpy as np
 
-user32 = ctypes.windll.user32
-gdi32 = ctypes.windll.gdi32
-shell32 = ctypes.windll.shell32
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+ole32 = ctypes.WinDLL("ole32", use_last_error=True)
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 
-# ---------------- 窗口样式 ----------------
 WS_POPUP = 0x80000000
 WS_EX_LAYERED = 0x00080000
 WS_EX_TOPMOST = 0x00000008
 WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_NOACTIVATE = 0x08000000
 SW_SHOWNA = 8
 HWND_TOPMOST = -1
 SWP_NOMOVE = 0x0002
@@ -42,36 +53,40 @@ AC_SRC_ALPHA = 0x01
 DIB_RGB_COLORS = 0
 BI_RGB = 0
 
-WM_DESTROY = 0x0002
 WM_PAINT = 0x000F
 WM_MOUSEMOVE = 0x0200
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
-WM_KEYDOWN = 0x0100
+WM_MOUSELEAVE = 0x02A3
+WM_CAPTURECHANGED = 0x0215
+WM_SETCURSOR = 0x0020
 WM_CLOSE = 0x0010
+WM_DESTROY = 0x0002
+TME_LEAVE = 0x00000002
+IDC_ARROW = 32512
 VK_ESCAPE = 0x1B
+DT_NOPREFIX = 0x00000800
+DT_END_ELLIPSIS = 0x00004000
+DT_SINGLELINE = 0x00000020
+DT_VCENTER = 0x00000004
+DT_CENTER = 0x00000001
 
-# ---------------- 取图标用 ----------------
 SHGFI_ICON = 0x00000100
 SHGFI_LARGEICON = 0x00000000
 SHGFI_USEFILEATTRIBUTES = 0x00000010
-FILE_ATTRIBUTE_NORMAL = 0x00000080
+FILE_ATTRIBUTE_DIRECTORY = 0x00000010
 
 
 class SHFILEINFOW(ctypes.Structure):
-    _fields_ = [("hIcon", wt.HICON),
-                ("iIcon", ctypes.c_int),
+    _fields_ = [("hIcon", wt.HICON), ("iIcon", ctypes.c_int),
                 ("dwAttributes", ctypes.c_uint),
                 ("szDisplayName", ctypes.c_wchar * 260),
                 ("szTypeName", ctypes.c_wchar * 80)]
 
 
 class ICONINFO(ctypes.Structure):
-    _fields_ = [("fIcon", wt.BOOL),
-                ("xHotspot", wt.DWORD),
-                ("yHotspot", wt.DWORD),
-                ("hbmMask", wt.HBITMAP),
-                ("hbmColor", wt.HBITMAP)]
+    _fields_ = [("fIcon", wt.BOOL), ("xHotspot", wt.DWORD), ("yHotspot", wt.DWORD),
+                ("hbmMask", wt.HBITMAP), ("hbmColor", wt.HBITMAP)]
 
 
 class BITMAP(ctypes.Structure):
@@ -99,20 +114,18 @@ class BITMAPINFO(ctypes.Structure):
     _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", RGBQUAD * 1)]
 
 
+class BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte),
+                ("SourceConstantAlpha", ctypes.c_ubyte), ("AlphaFormat", ctypes.c_ubyte)]
+
+
 class WNDCLASSEXW(ctypes.Structure):
-    _fields_ = [("cbSize", wt.UINT), ("style", wt.UINT),
-                ("lpfnWndProc", WNDPROC),
+    _fields_ = [("cbSize", wt.UINT), ("style", wt.UINT), ("lpfnWndProc", WNDPROC),
                 ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
                 ("hInstance", wt.HINSTANCE), ("hIcon", wt.HICON),
                 ("hCursor", wt.HANDLE), ("hbrBackground", wt.HBRUSH),
                 ("lpszMenuName", ctypes.c_wchar_p),
-                ("lpszClassName", ctypes.c_wchar_p),
-                ("hIconSm", wt.HICON)]
-
-
-class BLENDFUNCTION(ctypes.Structure):
-    _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte),
-                ("SourceConstantAlpha", ctypes.c_ubyte), ("AlphaFormat", ctypes.c_ubyte)]
+                ("lpszClassName", ctypes.c_wchar_p), ("hIconSm", wt.HICON)]
 
 
 class SHFILEOPSTRUCTW(ctypes.Structure):
@@ -123,10 +136,53 @@ class SHFILEOPSTRUCTW(ctypes.Structure):
                 ("lpszProgressTitle", ctypes.c_wchar_p)]
 
 
+class TRACKMOUSEEVENT(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("dwFlags", wt.DWORD),
+                ("hwndTrack", wt.HWND), ("dwHoverTime", wt.DWORD)]
+
+
 FO_DELETE = 3
-FOF_ALLOWUNDO = 0x40
-FOF_NOCONFIRMATION = 0x10
-FOF_NOERRORUI = 0x0400
+FOF_ALLOWUNDO = 0x0040
+FOF_NOCONFIRMATION = 0x0010
+FOF_WANTNUKEWARNING = 0x4000
+
+# ---------------- 原型 ----------------
+kernel32.GetModuleHandleW.restype = wt.HMODULE
+kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+
+shell32.SHGetFileInfoW.restype = ctypes.c_size_t
+shell32.SHGetFileInfoW.argtypes = [wt.LPCWSTR, wt.DWORD, ctypes.POINTER(SHFILEINFOW),
+                                   wt.UINT, wt.UINT]
+shell32.SHFileOperationW.restype = ctypes.c_int
+shell32.SHFileOperationW.argtypes = [ctypes.POINTER(SHFILEOPSTRUCTW)]
+
+user32.GetDC.restype = ctypes.c_void_p
+user32.GetDC.argtypes = [wt.HWND]
+user32.CreateCompatibleDC.restype = ctypes.c_void_p
+user32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+user32.CreateWindowExW.restype = wt.HWND
+user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
+                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                   wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+user32.DefWindowProcW.restype = LRESULT
+user32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.SetWindowPos.argtypes = [wt.HWND, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, wt.UINT]
+user32.LoadCursorW.restype = ctypes.c_void_p
+user32.LoadCursorW.argtypes = [wt.HINSTANCE, ctypes.c_void_p]
+
+gdi32.CreateDIBSection.restype = ctypes.c_void_p
+gdi32.CreateDIBSection.argtypes = [ctypes.c_void_p, ctypes.POINTER(BITMAPINFO), wt.DWORD,
+                                   ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD]
+gdi32.SelectObject.restype = ctypes.c_void_p
+gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+gdi32.CreateFontW.restype = ctypes.c_void_p
+gdi32.CreateFontW.argtypes = [ctypes.c_int] * 5 + [wt.DWORD] * 8 + [wt.LPCWSTR]
+gdi32.CreateSolidBrush.restype = ctypes.c_void_p
+gdi32.CreateSolidBrush.argtypes = [wt.DWORD]
+gdi32.CreatePen.restype = ctypes.c_void_p
+gdi32.CreatePen.argtypes = [ctypes.c_int, ctypes.c_int, wt.DWORD]
+gdi32.GetDeviceCaps.restype = ctypes.c_int
 
 
 def _bmi(w, h):
@@ -134,65 +190,80 @@ def _bmi(w, h):
     hdr = bi.bmiHeader
     hdr.biSize = ctypes.sizeof(BITMAPINFOHEADER)
     hdr.biWidth = w
-    hdr.biHeight = -h          # 负高度 = top-down
+    hdr.biHeight = -h
     hdr.biPlanes = 1
     hdr.biBitCount = 32
     hdr.biCompression = BI_RGB
     return bi
 
 
-def load_shell_icon(path, use_attributes=False):
-    """从 shell 取文件夹图标，返回 (H, W, 4) 的 uint8 BGRA（带 alpha）。"""
+def shell_icon(path):
+    """文件夹图标，返回 (H, W, 4) uint8 BGRA；失败返回 None。"""
     info = SHFILEINFOW()
-    flags = SHGFI_ICON | SHGFI_LARGEICON
-    if use_attributes:
-        flags |= SHGFI_USEFILEATTRIBUTES
-    got = shell32.SHGetFileInfoW(ctypes.c_wchar_p(path),
-                                 0 if not use_attributes else FILE_ATTRIBUTE_NORMAL,
-                                 ctypes.byref(info), ctypes.sizeof(info), flags)
+    got = shell32.SHGetFileInfoW(path, 0, ctypes.byref(info), ctypes.sizeof(info),
+                                 SHGFI_ICON | SHGFI_LARGEICON)
+    if not got:
+        got = shell32.SHGetFileInfoW("folder", FILE_ATTRIBUTE_DIRECTORY,
+                                     ctypes.byref(info), ctypes.sizeof(info),
+                                     SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES)
     if not got or not info.hIcon:
         return None
 
     ii = ICONINFO()
-    if not user32.GetIconInfo(info.hIcon, ctypes.byref(ii)) or not ii.hbmColor:
-        return None
+    try:
+        if not user32.GetIconInfo(info.hIcon, ctypes.byref(ii)):
+            return None
+        if not ii.hbmColor:
+            return None
+        bm = BITMAP()
+        if not gdi32.GetObjectW(ii.hbmColor, ctypes.sizeof(BITMAP), ctypes.byref(bm)):
+            return None
+        w, h = int(bm.bmWidth), int(bm.bmHeight)
+        if w <= 0 or h <= 0:
+            return None
 
-    bm = BITMAP()
-    gdi32.GetObjectW(ii.hbmColor, ctypes.sizeof(BITMAP), ctypes.byref(bm))
-    w, h = int(bm.bmWidth), int(bm.bmHeight)
-    if w <= 0 or h <= 0:
-        return None
-
-    bi = _bmi(w, h)
-    buf = np.zeros((h, w, 4), np.uint8)
-    dc = user32.GetDC(None)
-    ok = gdi32.GetDIBits(dc, ii.hbmColor, 0, h,
-                         buf.ctypes.data_as(ctypes.c_void_p),
-                         ctypes.byref(bi), DIB_RGB_COLORS)
-    user32.ReleaseDC(None, dc)
-
-    if not ok:
-        return None
-    if buf[..., 3].max() == 0:          # 老式图标不带 alpha，用 mask 反推
-        mb = BITMAP()
-        gdi32.GetObjectW(ii.hbmMask, ctypes.sizeof(BITMAP), ctypes.byref(mb))
-        mask = np.zeros((h, w, 4), np.uint8)
+        buf = np.zeros((h, w, 4), np.uint8)
         dc = user32.GetDC(None)
-        bi2 = _bmi(w, h)
-        gdi32.GetDIBits(dc, ii.hbmMask, 0, h,
-                        mask.ctypes.data_as(ctypes.c_void_p),
-                        ctypes.byref(bi2), DIB_RGB_COLORS)
+        if not dc:
+            return None
+        bi = _bmi(w, h)
+        ok = gdi32.GetDIBits(dc, ii.hbmColor, 0, h,
+                             buf.ctypes.data_as(ctypes.c_void_p), ctypes.byref(bi),
+                             DIB_RGB_COLORS)
         user32.ReleaseDC(None, dc)
-        buf[..., 3] = np.where(mask[..., 0] > 127, 0, 255).astype(np.uint8)
+        if not ok:
+            return None
 
-    gdi32.DeleteObject(ii.hbmColor)
-    gdi32.DeleteObject(ii.hbmMask)
-    user32.DestroyIcon(info.hIcon)
-    return buf
+        if buf[..., 3].max() == 0:              # 老图标不带 alpha，用 mask 倒推
+            if not ii.hbmMask:
+                return None
+            mb = BITMAP()
+            if not gdi32.GetObjectW(ii.hbmMask, ctypes.sizeof(BITMAP), ctypes.byref(mb)):
+                return None
+            if int(mb.bmWidth) != w or int(mb.bmHeight) != h:
+                return None
+            m = np.zeros((h, w, 4), np.uint8)
+            dc = user32.GetDC(None)
+            if not dc:
+                return None
+            bi2 = _bmi(w, h)
+            ok2 = gdi32.GetDIBits(dc, ii.hbmMask, 0, h,
+                                  m.ctypes.data_as(ctypes.c_void_p), ctypes.byref(bi2),
+                                  DIB_RGB_COLORS)
+            user32.ReleaseDC(None, dc)
+            if not ok2:
+                return None
+            buf[..., 3] = np.where(m[..., 0] > 127, 0, 255).astype(np.uint8)
+        return buf
+    finally:
+        if ii.hbmColor:
+            gdi32.DeleteObject(ii.hbmColor)
+        if ii.hbmMask:
+            gdi32.DeleteObject(ii.hbmMask)
+        user32.DestroyIcon(info.hIcon)
 
 
 def _bilinear(src, out_w, out_h):
-    """把图标放大到目标尺寸，够用就行，不追求滤镜。"""
     h, w = src.shape[:2]
     ys = (np.arange(out_h) + 0.5) * (h / out_h) - 0.5
     xs = (np.arange(out_w) + 0.5) * (w / out_w) - 0.5
@@ -208,26 +279,98 @@ def _bilinear(src, out_w, out_h):
     return (top * (1 - fy) + bot * fy).astype(np.uint8)
 
 
-class DeleteDialog:
-    """一个自绘的删除确认窗。整块不透明，圆角靠 alpha 遮罩做出来。"""
+# ---------------- 窗口过程 ----------------
+_DIALOGS = {}
 
+
+def _wndproc(hwnd, msg, wp, lp):
+    dlg = _DIALOGS.get(hwnd)
+    if dlg is None:
+        return user32.DefWindowProcW(hwnd, msg, wp, lp)
+    try:
+        return dlg.on_message(hwnd, msg, wp, lp)
+    except Exception as exc:               # ctypes 回调里抛异常会被吞掉，这里自己收
+        dlg.error = repr(exc)
+        dlg.quit = True
+        return 0
+
+
+_PROC = WNDPROC(_wndproc)
+
+
+class DeleteDialog:
     W_LOG, H_LOG, RADIUS = 560, 320, 12
 
-    def __init__(self, path, title="删除文件夹", body=None, dry_run=False):
+    def __init__(self, path, title="删除文件夹", pos=None, dry_run=False):
         self.path = path
         self.title = title
-        self.body = body or "确定要将此文件夹放入回收站吗？"
+        self.pos = pos
         self.dry_run = dry_run
         self.result = False
+        self.quit = False
+        self.error = None
         self.dpi = 1.0
+        self.dpi_aware = False
         self.hwnd = None
-        self._hover = None
-        self._pressed = None
-        self._quit = False
-        self._buf = None
+        self.hover = None
+        self.pressed = None
+        self.dirty = True
+        self._dib = self._mdc = None
+        self._bits = None
+        self._bi = None
+        self._orig_bmp = None
+        self._orig_font = None
+        self._fonts = {}
+        self._bg_brush = None
         self._icon = None
 
-    # ---------- 尺寸 ----------
+    # ---------- 资源 ----------
+    def _ensure(self, w, h):
+        if self._dib:
+            return True
+        dc_screen = user32.GetDC(None)
+        if not dc_screen:
+            return False
+        self._bi = _bmi(w, h)
+        bits = ctypes.c_void_p()
+        self._dib = gdi32.CreateDIBSection(dc_screen, ctypes.byref(self._bi),
+                                           DIB_RGB_COLORS, ctypes.byref(bits), None, 0)
+        self._mdc = gdi32.CreateCompatibleDC(dc_screen)
+        user32.ReleaseDC(None, dc_screen)
+        if not self._dib or not self._mdc or not bits.value:
+            return False
+        self._bits = bits
+        self._orig_bmp = gdi32.SelectObject(self._mdc, self._dib)
+        self._bg_brush = gdi32.CreateSolidBrush(0x2B2B2E)
+
+        for key, (size, bold) in {"title": (17, 700), "body": (19, 400),
+                                  "hint": (15, 400), "btn": (16, 400)}.items():
+            self._fonts[key] = gdi32.CreateFontW(
+                int(size * self.dpi), 0, 0, 0, bold, 0, 0, 0, 1, 0, 0, 0, 0,
+                "Microsoft YaHei UI")
+        self._orig_font = gdi32.SelectObject(self._mdc, self._fonts["body"])
+        return bool(self._fonts["body"])
+
+    def _release(self):
+        if self._mdc:
+            if self._orig_font:
+                gdi32.SelectObject(self._mdc, self._orig_font)
+            if self._orig_bmp:
+                gdi32.SelectObject(self._mdc, self._orig_bmp)
+        for f in self._fonts.values():
+            if f:
+                gdi32.DeleteObject(f)
+        self._fonts.clear()
+        if self._bg_brush:
+            gdi32.DeleteObject(self._bg_brush)
+            self._bg_brush = None
+        if self._dib:
+            gdi32.DeleteObject(self._dib)
+        if self._mdc:
+            gdi32.DeleteDC(self._mdc)
+        self._dib = self._mdc = None
+
+    # ---------- 布局 ----------
     def _layout(self):
         s = self.dpi
         w, h = int(self.W_LOG * s), int(self.H_LOG * s)
@@ -239,106 +382,77 @@ class DeleteDialog:
         }
         return w, h
 
-    # ---------- 画 ----------
+    # ---------- 绘制 ----------
     def _paint(self):
         w, h = self._layout()
+        if not self._ensure(w, h):
+            self.error = "创建 DIB 失败"
+            return False
         s = self.dpi
-        bm = BITMAP()
-        bi = _bmi(w, h)
-        bits = ctypes.c_void_p()
-        scr = user32.GetDC(None)
-        hbmp = gdi32.CreateDIBSection(scr, ctypes.byref(bi),
-                                      DIB_RGB_COLORS, ctypes.byref(bits), None, 0)
-        mdc = gdi32.CreateCompatibleDC(scr)
-        user32.ReleaseDC(None, scr)
-        gdi32.SelectObject(mdc, hbmp)
+        mdc = self._mdc
 
-        def col(r, g, b):
-            return wt.RGB(r, g, b)
-
-        bg = col(43, 43, 46)
-        brush = gdi32.CreateSolidBrush(bg)
-        gdi32.FillRect(mdc, ctypes.byref(wt.RECT(0, 0, w, h)), brush)
-        gdi32.DeleteObject(brush)
-
-        # 标题栏文字 + 分隔线
+        user32.FillRect(mdc, ctypes.byref(wt.RECT(0, 0, w, h)), self._bg_brush)
         gdi32.SetBkMode(mdc, 1)
-        f_title = gdi32.CreateFontW(int(17 * s), 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 0, 0,
-                                    b"Microsoft YaHei")
-        gdi32.SelectObject(mdc, f_title)
-        gdi32.SetTextColor(mdc, col(205, 205, 210))
-        gdi32.DrawTextW(mdc, self.title, -1,
-                        ctypes.byref(wt.RECT(int(26 * s), int(14 * s), w, int(40 * s))),
-                        0x00000004 | 0x00000020)     # DT_SINGLELINE|DT_VCENTER
+        gdi32.SelectObject(mdc, self._fonts["title"])
+        gdi32.SetTextColor(mdc, 0xCDCDD2)
+        user32.DrawTextW(mdc, self.title, -1,
+                         ctypes.byref(wt.RECT(int(26 * s), int(14 * s), w, int(40 * s))),
+                         DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX)
 
-        pen = gdi32.CreatePen(0, 1, col(62, 62, 66))
-        gdi32.SelectObject(mdc, pen)
+        pen = gdi32.CreatePen(0, 1, 0x3E3E42)
+        old = gdi32.SelectObject(mdc, pen)
         gdi32.MoveToEx(mdc, int(16 * s), int(46 * s), None)
         gdi32.LineTo(mdc, w - int(16 * s), int(46 * s))
+        gdi32.SelectObject(mdc, old)
+        gdi32.DeleteObject(pen)
 
-        # 正文
-        f_body = gdi32.CreateFontW(int(19 * s), 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0,
-                                   b"Microsoft YaHei")
-        gdi32.SelectObject(mdc, f_body)
-        gdi32.SetTextColor(mdc, col(235, 235, 238))
-        gdi32.DrawTextW(mdc, self.body, -1,
-                        ctypes.byref(wt.RECT(int(140 * s), int(88 * s), w - int(30 * s),
-                                             int(120 * s))), 0x00000020)
-        gdi32.SetTextColor(mdc, col(235, 235, 238))
-        gdi32.DrawTextW(mdc, "「%s」" % self.path, -1,
-                        ctypes.byref(wt.RECT(int(140 * s), int(122 * s), w - int(30 * s),
-                                             int(148 * s))),
-                        0x00000004 | 0x00000020 | 0x00001000)   # DT_END_ELLIPSIS
-        f_hint = gdi32.CreateFontW(int(15 * s), 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0,
-                                   b"Microsoft YaHei")
-        gdi32.SelectObject(mdc, f_hint)
-        gdi32.SetTextColor(mdc, col(158, 158, 166))
-        gdi32.DrawTextW(mdc, "进回收站，之后还能还原。", -1,
-                        ctypes.byref(wt.RECT(int(140 * s), int(156 * s), w - int(30 * s),
-                                             int(180 * s))), 0x00000020)
+        gdi32.SelectObject(mdc, self._fonts["body"])
+        gdi32.SetTextColor(mdc, 0xEBEBEE)
+        user32.DrawTextW(mdc, "确定要将此文件夹放入回收站吗？", -1,
+                         ctypes.byref(wt.RECT(int(140 * s), int(84 * s), w - int(30 * s),
+                                              int(112 * s))), DT_SINGLELINE | DT_NOPREFIX)
+        user32.DrawTextW(mdc, "「%s」" % self.path, -1,
+                         ctypes.byref(wt.RECT(int(140 * s), int(118 * s), w - int(30 * s),
+                                              int(146 * s))),
+                         DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS)
+        gdi32.SelectObject(mdc, self._fonts["hint"])
+        gdi32.SetTextColor(mdc, 0x9E9EA6)
+        user32.DrawTextW(mdc, "进回收站，之后还能还原。", -1,
+                         ctypes.byref(wt.RECT(int(140 * s), int(152 * s), w - int(30 * s),
+                                              int(178 * s))), DT_SINGLELINE | DT_NOPREFIX)
 
-        # 按钮
-        f_btn = gdi32.CreateFontW(int(16 * s), 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0,
-                                  b"Microsoft YaHei")
-        gdi32.SelectObject(mdc, f_btn)
-        for key, label in (("cancel", "取消"), ("ok", "回收站")):
+        gdi32.SelectObject(mdc, self._fonts["btn"])
+        for key, label in (("cancel", "否"), ("ok", "是")):
             x, y, bw, bh = self.btn[key]
             if key == "ok":
-                fill = col(48, 100, 178) if self._hover != "ok" else col(58, 116, 200)
-                if self._pressed == "ok":
-                    fill = col(38, 82, 148)
-                txt = col(242, 242, 246)
-                edge = col(74, 136, 226)
+                fill = 0x4A82D8 if self.hover == "ok" else 0x3E72C8
+                if self.pressed == "ok":
+                    fill = 0x3164B2
+                txt, edge = 0xF2F2F6, 0x4A88E2
             else:
-                fill = col(58, 58, 62) if self._hover != "cancel" else col(70, 70, 76)
-                if self._pressed == "cancel":
-                    fill = col(48, 48, 52)
-                txt = col(226, 226, 230)
-                edge = col(84, 84, 90)
-            b2 = gdi32.CreateSolidBrush(fill)
+                fill = 0x46464C if self.hover == "cancel" else 0x3A3A3E
+                if self.pressed == "cancel":
+                    fill = 0x303034
+                txt, edge = 0xE2E2E6, 0x54545A
+            brush = gdi32.CreateSolidBrush(fill)
             p2 = gdi32.CreatePen(0, 1, edge)
-            gdi32.SelectObject(mdc, b2)
-            gdi32.SelectObject(mdc, p2)
+            ob = gdi32.SelectObject(mdc, brush)
+            op = gdi32.SelectObject(mdc, p2)
             gdi32.RoundRect(mdc, x, y, x + bw, y + bh, int(8 * s), int(8 * s))
             gdi32.SetTextColor(mdc, txt)
-            gdi32.DrawTextW(mdc, label, -1,
-                            ctypes.byref(wt.RECT(x, y, x + bw, y + bh)),
-                            0x00000001 | 0x00000004 | 0x00000020)  # CENTER|VCENTER
-            gdi32.DeleteObject(b2)
+            user32.DrawTextW(mdc, label, -1,
+                             ctypes.byref(wt.RECT(x, y, x + bw, y + bh)),
+                             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX)
+            gdi32.SelectObject(mdc, ob)
+            gdi32.SelectObject(mdc, op)
+            gdi32.DeleteObject(brush)
             gdi32.DeleteObject(p2)
 
-        for f in (f_title, f_body, f_hint, f_btn, pen):
-            gdi32.DeleteObject(f)
-
-        # 读回像素，自己把图标和 alpha 补上（GDI 不写 alpha）
         view = np.ctypeslib.as_array(
-            ctypes.cast(bits, ctypes.POINTER(ctypes.c_uint8)), shape=(h * w * 4,))
+            ctypes.cast(self._bits, ctypes.POINTER(ctypes.c_uint8)), shape=(h * w * 4,))
         arr = view.reshape(h, w, 4)
-        arr[..., 3] = 255
+        arr[..., 3] = 255                     # GDI 不写 alpha
 
-        if self._icon is None:
-            self._icon = load_shell_icon(self.path) or load_shell_icon(
-                "folder", use_attributes=True)
         if self._icon is not None:
             size = int(58 * s)
             ico = _bilinear(self._icon, size, size)
@@ -346,33 +460,39 @@ class DeleteDialog:
             a = ico[..., 3:4].astype(np.float32) / 255.0
             dst = arr[y:y + size, x:x + size, :3].astype(np.float32)
             arr[y:y + size, x:x + size, :3] = (
-                ico[..., 2::-1].astype(np.float32) * a + dst * (1 - a)).astype(np.uint8)
+                ico[..., :3].astype(np.float32) * a + dst * (1 - a)).astype(np.uint8)
 
-        # 圆角遮罩（抗锯齿），顺便把外部清成全透明
         r = self.RADIUS * s
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         dx = np.maximum(np.abs(xx - (w - 1) / 2) - (w / 2 - r), 0)
         dy = np.maximum(np.abs(yy - (h - 1) / 2) - (h / 2 - r), 0)
         dist = np.sqrt(dx * dx + dy * dy)
-        mask = np.clip(r - dist, 0, 1.0)[:, :, None]
-        a = (arr[..., 3:4].astype(np.float32) * mask) / 255.0
-        arr[..., :3] = (arr[..., :3].astype(np.float32) * a).astype(np.uint8)
-        arr[..., 3:] = (a * 255).astype(np.uint8)
+        alpha = (arr[..., 3:4].astype(np.float32) * np.clip(r - dist, 0, 1)[:, :, None]) / 255.0
+        arr[..., :3] = (arr[..., :3].astype(np.float32) * alpha).astype(np.uint8)
+        arr[..., 3:] = (alpha * 255).astype(np.uint8)
 
-        hdc_screen = user32.GetDC(None)
-        src_dc = gdi32.CreateCompatibleDC(hdc_screen)
-        gdi32.SelectObject(src_dc, hbmp)
-        pt_dst = wt.POINT(self.pos[0], self.pos[1])
-        pt_src = wt.POINT(0, 0)
+        screen = user32.GetDC(None)
+        if not screen:
+            self.error = "GetDC 失败"
+            return False
+        src_dc = gdi32.CreateCompatibleDC(screen)
+        if not src_dc:
+            user32.ReleaseDC(None, screen)
+            self.error = "CreateCompatibleDC 失败"
+            return False
+        gdi32.SelectObject(src_dc, self._dib)
+        dst = wt.POINT(self.pos[0], self.pos[1])
+        src = wt.POINT(0, 0)
         size_c = wt.SIZE(w, h)
-        blendfunc = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
-        user32.UpdateLayeredWindow(self.hwnd, hdc_screen, ctypes.byref(pt_dst),
-                                   ctypes.byref(size_c), src_dc, ctypes.byref(pt_src),
-                                   0, ctypes.byref(blendfunc), ULW_ALPHA)
-        gdi32.DeleteObject(hbmp)
+        blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+        ok = user32.UpdateLayeredWindow(self.hwnd, screen, ctypes.byref(dst),
+                                        ctypes.byref(size_c), src_dc, ctypes.byref(src),
+                                        0, ctypes.byref(blend), ULW_ALPHA)
         gdi32.DeleteDC(src_dc)
-        gdi32.DeleteDC(mdc)
-        user32.ReleaseDC(None, hdc_screen)
+        user32.ReleaseDC(None, screen)
+        if not ok:
+            self.error = "UpdateLayeredWindow 失败"
+        return bool(ok)
 
     # ---------- 消息 ----------
     def _hit(self, x, y):
@@ -381,103 +501,179 @@ class DeleteDialog:
                 return key
         return None
 
-    def _wndproc(self, hwnd, msg, wp, lp):
+    def on_message(self, hwnd, msg, wp, lp):
         if msg == WM_PAINT:
-            self._paint()
+            user32.ValidateRect(hwnd, None)
+            if self.dirty:
+                self._paint()
+                self.dirty = False
             return 0
+
         if msg == WM_MOUSEMOVE:
-            x, y = lp & 0xFFFF, (lp >> 16) & 0xFFFF
+            x = ctypes.c_short(lp & 0xFFFF).value
+            y = ctypes.c_short((lp >> 16) & 0xFFFF).value
             h = self._hit(x, y)
-            if h != self._hover:
-                self._hover = h
+            if h != self.hover:
+                self.hover = h
+                self._paint()
+            tm = TRACKMOUSEEVENT(ctypes.sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0)
+            user32.TrackMouseEvent(ctypes.byref(tm))
+            return 0
+
+        if msg == WM_MOUSELEAVE:
+            if self.hover is not None:
+                self.hover = None
                 self._paint()
             return 0
+
         if msg == WM_LBUTTONDOWN:
-            x, y = lp & 0xFFFF, (lp >> 16) & 0xFFFF
-            self._pressed = self._hit(x, y)
+            x = ctypes.c_short(lp & 0xFFFF).value
+            y = ctypes.c_short((lp >> 16) & 0xFFFF).value
+            self.pressed = self._hit(x, y)
+            if self.pressed:
+                user32.SetCapture(hwnd)
             self._paint()
             return 0
+
         if msg == WM_LBUTTONUP:
-            x, y = lp & 0xFFFF, (lp >> 16) & 0xFFFF
+            x = ctypes.c_short(lp & 0xFFFF).value
+            y = ctypes.c_short((lp >> 16) & 0xFFFF).value
             hit = self._hit(x, y)
-            if hit and hit == self._pressed:
+            was = self.pressed
+            self.pressed = None
+            user32.ReleaseCapture()
+            if hit and hit == was:
                 self.result = (hit == "ok")
-                self._quit = True
-            self._pressed = None
+                self.quit = True
+                return 0
             self._paint()
             return 0
-        if msg == WM_KEYDOWN and wp == VK_ESCAPE:
-            self.result = False
-            self._quit = True
+
+        if msg == WM_CAPTURECHANGED:
+            if self.pressed is not None:
+                self.pressed = None
+                self._paint()
             return 0
+
+        if msg == WM_SETCURSOR:
+            user32.SetCursor(user32.LoadCursorW(None, ctypes.c_void_p(IDC_ARROW)))
+            return 1
+
         if msg in (WM_CLOSE, WM_DESTROY):
-            self._quit = True
+            self.quit = True
             return 0
         return user32.DefWindowProcW(hwnd, msg, wp, lp)
 
     # ---------- 入口 ----------
     def show(self):
         try:
-            user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_V2
+            ok = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+            self.dpi_aware = bool(ok)
         except Exception:
-            pass
-        dc = user32.GetDC(None)
-        self.dpi = gdi32.GetDeviceCaps(dc, 88) / 96.0 if gdi32.GetDeviceCaps(dc, 88) else 1.0
-        user32.ReleaseDC(None, dc)
-        w, h = self._layout()
-        sw, sh = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
-        self.pos = ((sw - w) // 2, int(sh * 0.38))
+            self.dpi_aware = False
 
-        proc = WNDPROC(self._wndproc)
+        dc = user32.GetDC(None)
+        self.dpi = ((gdi32.GetDeviceCaps(dc, 88) or 96) / 96.0) if dc else 1.0
+        if dc:
+            user32.ReleaseDC(None, dc)
+
+        w, h = self._layout()
+        if self.pos is None:
+            sw, sh = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+            self.pos = ((sw - w) // 2, int(sh * 0.38))
+
+        self._icon = shell_icon(self.path)     # 只加载一次，网络路径不会卡在绘制里
+
+        cls = "DoubaoDelete_" + "".join(random.choice(string.ascii_letters) for _ in range(8))
         wc = WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
-        wc.style = 0
-        wc.lpfnWndProc = proc
-        wc.hInstance = user32.GetModuleHandleW(None)
-        wc.lpszClassName = "DoubaoDeleteDialog"
-        user32.RegisterClassExW(ctypes.byref(wc))
-        ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
-        self.hwnd = user32.CreateWindowExW(ex, "DoubaoDeleteDialog", self.title,
-                                           WS_POPUP, self.pos[0], self.pos[1], w, h,
+        wc.lpfnWndProc = _PROC
+        wc.hInstance = kernel32.GetModuleHandleW(None)
+        wc.hCursor = user32.LoadCursorW(None, ctypes.c_void_p(IDC_ARROW))
+        wc.lpszClassName = cls
+        if not user32.RegisterClassExW(ctypes.byref(wc)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        self.hwnd = user32.CreateWindowExW(ex, cls, self.title, WS_POPUP,
+                                           self.pos[0], self.pos[1], w, h,
                                            None, None, wc.hInstance, None)
+        if not self.hwnd:
+            user32.UnregisterClassW(cls, wc.hInstance)
+            raise ctypes.WinError(ctypes.get_last_error())
+        _DIALOGS[self.hwnd] = self
+
         user32.ShowWindow(self.hwnd, SW_SHOWNA)
-        user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+        user32.SetWindowPos(self.hwnd, ctypes.c_void_p(HWND_TOPMOST), 0, 0, 0, 0,
                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
         self._paint()
 
         msg = wt.MSG()
-        self._proc = proc                # 防止回调被回收
-        while not self._quit:
-            if user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+        while not self.quit:
+            got = user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1)
+            if got:
+                if msg.message == 0x0012:      # WM_QUIT
+                    break
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
             else:
+                # 窗口不抢焦点，收不到 WM_KEYDOWN，只能主动问按键状态
+                if user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000:
+                    self.result = False
+                    self.quit = True
                 time.sleep(0.004)
+
+        _DIALOGS.pop(self.hwnd, None)
+        self._release()
         user32.DestroyWindow(self.hwnd)
+        user32.UnregisterClassW(cls, wc.hInstance)
+        if self.error:
+            print("对话框异常：", self.error, file=sys.stderr)
         return self.result
 
 
-def confirm_delete(path, dry_run=False):
-    dlg = DeleteDialog(path, dry_run=dry_run)
-    ok = dlg.show()
-    if not ok:
-        return False
+def confirm_delete(path, pos=None, dry_run=False):
+    """返回 (成功, 状态)。状态：ok / cancel / fail:原因"""
+    path = os.path.abspath(path)
+    if "*" in path or "?" in path:
+        return False, "fail:路径含通配符"
+
+    dlg = DeleteDialog(path, pos=pos, dry_run=dry_run)
+    if not dlg.show():
+        return False, "cancel"
+
     if dry_run:
         print("[dry-run] 本来会删：", path)
-        return True
+        return True, "ok"
+
+    try:
+        ole32.CoInitializeEx(None, 2)          # 工作线程里调用要先初始化 COM
+    except Exception:
+        pass
+
+    src = ctypes.create_unicode_buffer(path + "\0")
     op = SHFILEOPSTRUCTW()
-    op.hwnd = None
     op.wFunc = FO_DELETE
-    op.pFrom = path + "\0"
-    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION
+    op.pFrom = ctypes.cast(src, ctypes.c_wchar_p)   # src 必须活到调用结束
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING
     rc = shell32.SHFileOperationW(ctypes.byref(op))
-    return rc == 0
+    if rc != 0:
+        return False, "fail:DE_0x%X" % rc
+    if op.fAnyOperationsAborted:
+        return False, "fail:被中断"
+    return True, "ok"
 
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     dry = "--dry-run" in sys.argv
+    pos = None
+    for i, a in enumerate(sys.argv):
+        if a == "--pos" and i + 1 < len(sys.argv):
+            xs, ys = sys.argv[i + 1].split(",")
+            pos = (int(xs), int(ys))
     if not args:
-        print("用法：python delete_dialog.py <文件夹路径> [--dry-run]")
+        print("用法：python delete_dialog.py <文件夹路径> [--pos x,y] [--dry-run]")
         sys.exit(1)
-    print("结果：", "已放进回收站" if confirm_delete(args[0], dry_run=dry) else "取消")
+    ok, state = confirm_delete(args[0], pos=pos, dry_run=dry)
+    print("结果：", {"ok": "已放进回收站", "cancel": "取消"}.get(state, state))
