@@ -224,8 +224,8 @@ class NativeDeleteDialog:
         self._static("「%s」" % self.path, 108, 58, 430, 24, 15)
         self._static("进回收站，之后还能还原。", 108, 86, 430, 22, 13, gray=True)
 
-        self._button("取消", self.CLIENT_W - 200, self.CLIENT_H - 60, 88, 34, ID_CANCEL)
-        self._button("回收站", self.CLIENT_W - 100, self.CLIENT_H - 60, 88, 34, ID_OK, default=True)
+        self._button("否", self.CLIENT_W - 200, self.CLIENT_H - 60, 88, 34, ID_CANCEL)
+        self._button("是", self.CLIENT_W - 100, self.CLIENT_H - 60, 88, 34, ID_OK, default=True)
 
         user32.SetForegroundWindow(self.hwnd)
         user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE)

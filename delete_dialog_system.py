@@ -149,9 +149,9 @@ def task_dialog(path):
 
     buttons = (TASKDIALOG_BUTTON * 2)()
     buttons[0].nButtonID = 1001
-    buttons[0].pszButtonText = "回收站"
+    buttons[0].pszButtonText = "是"
     buttons[1].nButtonID = 1002
-    buttons[1].pszButtonText = "取消"
+    buttons[1].pszButtonText = "否"
 
     cfg = TASKDIALOGCONFIG()
     cfg.cbSize = ctypes.sizeof(TASKDIALOGCONFIG)
