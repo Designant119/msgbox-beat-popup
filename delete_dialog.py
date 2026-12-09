@@ -94,6 +94,10 @@ def activate_theme():
 
 # ---------------- TaskDialog ----------------
 TDF_ALLOW_DIALOG_CANCELLATION = 0x0008
+TDCBF_YES_BUTTON = 0x0002
+TDCBF_NO_BUTTON = 0x0004
+IDYES = 6
+IDNO = 7
 TDF_USE_HICON_MAIN = 0x0002      # 不设这个，hMainIcon 会被当字符串指针读，直接崩
 
 
@@ -171,25 +175,19 @@ def task_dialog(path):
         if not icon:
             return None
 
-        buttons = (TASKDIALOG_BUTTON * 2)()
-        buttons[0].nButtonID = 1001
-        buttons[0].pszButtonText = "是"
-        buttons[1].nButtonID = 1002
-        buttons[1].pszButtonText = "否"
-
         cfg = TASKDIALOGCONFIG()
         cfg.cbSize = ctypes.sizeof(TASKDIALOGCONFIG)
         cfg.hwndParent = None
         cfg.hInstance = None
         cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_HICON_MAIN
-        cfg.dwCommonButtons = 0
+        cfg.dwCommonButtons = TDCBF_YES_BUTTON | TDCBF_NO_BUTTON   # 按钮也交给系统
         cfg.pszWindowTitle = "删除文件夹"
         cfg.hMainIcon = icon
         cfg.pszMainInstruction = "确定要将此文件夹放入回收站吗？"
         cfg.pszContent = "「%s」\n\n进回收站，之后还能还原。" % path
-        cfg.cButtons = 2
-        cfg.pButtons = ctypes.cast(buttons, ctypes.POINTER(TASKDIALOG_BUTTON))
-        cfg.nDefaultButton = 1002          # 默认停在「否」，回车不会误删
+        cfg.cButtons = 0                   # 不用自定义按钮，就没有「自己写文案」这回事
+        cfg.pButtons = None
+        cfg.nDefaultButton = IDNO          # 默认停在「否」，回车不会误删
 
         fn.argtypes = [ctypes.POINTER(TASKDIALOGCONFIG), ctypes.POINTER(ctypes.c_int),
                        ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
@@ -198,7 +196,7 @@ def task_dialog(path):
         hr = fn(ctypes.byref(cfg), ctypes.byref(pressed), None, None)
         if hr != 0:
             return None
-        return pressed.value == 1001
+        return pressed.value == IDYES
     finally:
         if icon:
             user32.DestroyIcon(icon)
