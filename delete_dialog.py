@@ -185,6 +185,11 @@ gdi32.CreatePen.argtypes = [ctypes.c_int, ctypes.c_int, wt.DWORD]
 gdi32.GetDeviceCaps.restype = ctypes.c_int
 
 
+def cref(r, g, b):
+    """COLORREF 是 0x00BBGGRR，直接拿 RGB 十六进制填进去会红蓝互换。"""
+    return (b << 16) | (g << 8) | r
+
+
 def _bmi(w, h):
     bi = BITMAPINFO()
     hdr = bi.bmiHeader
@@ -341,7 +346,7 @@ class DeleteDialog:
             return False
         self._bits = bits
         self._orig_bmp = gdi32.SelectObject(self._mdc, self._dib)
-        self._bg_brush = gdi32.CreateSolidBrush(0x2B2B2E)
+        self._bg_brush = gdi32.CreateSolidBrush(cref(0x2B, 0x2B, 0x2E))
 
         for key, (size, bold) in {"title": (17, 700), "body": (19, 400),
                                   "hint": (15, 400), "btn": (16, 400)}.items():
@@ -394,12 +399,12 @@ class DeleteDialog:
         user32.FillRect(mdc, ctypes.byref(wt.RECT(0, 0, w, h)), self._bg_brush)
         gdi32.SetBkMode(mdc, 1)
         gdi32.SelectObject(mdc, self._fonts["title"])
-        gdi32.SetTextColor(mdc, 0xCDCDD2)
+        gdi32.SetTextColor(mdc, cref(0xCD, 0xCD, 0xD2))
         user32.DrawTextW(mdc, self.title, -1,
                          ctypes.byref(wt.RECT(int(26 * s), int(14 * s), w, int(40 * s))),
                          DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX)
 
-        pen = gdi32.CreatePen(0, 1, 0x3E3E42)
+        pen = gdi32.CreatePen(0, 1, cref(0x3E, 0x3E, 0x42))
         old = gdi32.SelectObject(mdc, pen)
         gdi32.MoveToEx(mdc, int(16 * s), int(46 * s), None)
         gdi32.LineTo(mdc, w - int(16 * s), int(46 * s))
@@ -407,7 +412,7 @@ class DeleteDialog:
         gdi32.DeleteObject(pen)
 
         gdi32.SelectObject(mdc, self._fonts["body"])
-        gdi32.SetTextColor(mdc, 0xEBEBEE)
+        gdi32.SetTextColor(mdc, cref(0xEB, 0xEB, 0xEE))
         user32.DrawTextW(mdc, "确定要将此文件夹放入回收站吗？", -1,
                          ctypes.byref(wt.RECT(int(140 * s), int(84 * s), w - int(30 * s),
                                               int(112 * s))), DT_SINGLELINE | DT_NOPREFIX)
@@ -416,7 +421,7 @@ class DeleteDialog:
                                               int(146 * s))),
                          DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS)
         gdi32.SelectObject(mdc, self._fonts["hint"])
-        gdi32.SetTextColor(mdc, 0x9E9EA6)
+        gdi32.SetTextColor(mdc, cref(0x9E, 0x9E, 0xA6))
         user32.DrawTextW(mdc, "进回收站，之后还能还原。", -1,
                          ctypes.byref(wt.RECT(int(140 * s), int(152 * s), w - int(30 * s),
                                               int(178 * s))), DT_SINGLELINE | DT_NOPREFIX)
@@ -425,15 +430,15 @@ class DeleteDialog:
         for key, label in (("cancel", "否"), ("ok", "是")):
             x, y, bw, bh = self.btn[key]
             if key == "ok":
-                fill = 0x4A82D8 if self.hover == "ok" else 0x3E72C8
+                fill = cref(0x4A, 0x82, 0xD8) if self.hover == "ok" else cref(0x3E, 0x72, 0xC8)
                 if self.pressed == "ok":
-                    fill = 0x3164B2
-                txt, edge = 0xF2F2F6, 0x4A88E2
+                    fill = cref(0x31, 0x64, 0xB2)
+                txt, edge = cref(0xF2, 0xF2, 0xF6), cref(0x4A, 0x88, 0xE2)
             else:
-                fill = 0x46464C if self.hover == "cancel" else 0x3A3A3E
+                fill = cref(0x46, 0x46, 0x4C) if self.hover == "cancel" else cref(0x3A, 0x3A, 0x3E)
                 if self.pressed == "cancel":
-                    fill = 0x303034
-                txt, edge = 0xE2E2E6, 0x54545A
+                    fill = cref(0x30, 0x30, 0x34)
+                txt, edge = cref(0xE2, 0xE2, 0xE6), cref(0x54, 0x54, 0x5A)
             brush = gdi32.CreateSolidBrush(fill)
             p2 = gdi32.CreatePen(0, 1, edge)
             ob = gdi32.SelectObject(mdc, brush)
