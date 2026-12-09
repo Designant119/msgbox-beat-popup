@@ -35,6 +35,18 @@ try:
 except OSError:
     comctl32 = None
 
+user32.GetSysColorBrush.restype = ctypes.c_void_p
+user32.GetSysColorBrush.argtypes = [ctypes.c_int]
+user32.GetSysColor.restype = wt.DWORD
+user32.SetTimer.restype = ctypes.c_size_t
+user32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
+user32.KillTimer.argtypes = [wt.HWND, ctypes.c_size_t]
+user32.SetFocus.argtypes = [wt.HWND]
+user32.GetDlgItem.restype = wt.HWND
+user32.GetDlgItem.argtypes = [wt.HWND, ctypes.c_int]
+user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+user32.AdjustWindowRectEx.argtypes = [ctypes.POINTER(wt.RECT), wt.DWORD, wt.BOOL, wt.DWORD]
+
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 
@@ -263,6 +275,8 @@ WM_CLOSE = 0x0010
 WM_DESTROY = 0x0002
 WM_KEYDOWN = 0x0100
 WM_CTLCOLORSTATIC = 0x0138
+WM_ENTERSIZEMOVE = 0x0231
+WM_EXITSIZEMOVE = 0x0232
 VK_ESCAPE = 0x1B
 VK_RETURN = 0x0D
 COLOR_3DFACE = 15
@@ -305,13 +319,20 @@ class MovingDialog:
         self.hwnd = None
         self.dpi = 1.0
         self._icon = None
-        self._face = None
         self.t0 = None
+        self.paused = False
 
     def _px(self, v):
         return int(v * self.dpi)
 
     def show(self):
+        try:
+            user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))   # 每显示器 DPI 感知
+        except Exception:
+            try:
+                user32.SetProcessDPIAware()
+            except Exception:
+                pass
         dc = user32.GetDC(None)
         self.dpi = ((gdi32.GetDeviceCaps(dc, 88) or 96) / 96.0) if dc else 1.0
         if dc:
@@ -355,7 +376,8 @@ class MovingDialog:
         user32.SetFocus(user32.GetDlgItem(self.hwnd, ID_NO))
 
         self.t0 = time.monotonic()
-        user32.SetTimer(self.hwnd, TIMER_ID, FRAME_MS, None)
+        if not user32.SetTimer(self.hwnd, TIMER_ID, FRAME_MS, None):
+            self.error = "SetTimer 失败，窗口不会动"
 
         msg = wt.MSG()
         while not self.quit and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -391,8 +413,29 @@ class MovingDialog:
         self._child("BUTTON", "是", 250, 132, 88, 30, WS_TABSTOP | BS_PUSHBUTTON, ID_YES)
         self._child("BUTTON", "否", 350, 132, 88, 30, WS_TABSTOP | BS_DEFPUSHBUTTON, ID_NO)
 
+    def _pause(self):
+        user32.KillTimer(self.hwnd, TIMER_ID)
+        self.paused = True
+
+    def _resume_from_here(self):
+        r = wt.RECT()
+        if user32.GetWindowRect(self.hwnd, ctypes.byref(r)):
+            self.motion = dict(self.motion)
+            self.motion["start"] = (r.left, r.top)  # 从被拖到的地方接着走
+        self.t0 = time.monotonic()
+        self.paused = False
+        user32.SetTimer(self.hwnd, TIMER_ID, FRAME_MS, None)
+
     def on_message(self, hwnd, msg, wp, lp):
+        if msg == WM_ENTERSIZEMOVE:                 # 开始拖标题栏
+            self._pause()
+            return 0
+        if msg == WM_EXITSIZEMOVE:                  # 松手
+            self._resume_from_here()
+            return 0
         if msg == WM_TIMER and wp == TIMER_ID:
+            if self.paused:                     # 拖动期间队列里可能还留着旧定时器消息
+                return 0
             x, y = motion_pos(self.motion["start"], self.motion["end"],
                               self.motion["speed"], self.motion.get("bounce", False),
                               time.monotonic() - self.t0)
