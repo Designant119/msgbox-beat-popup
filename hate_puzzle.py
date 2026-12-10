@@ -41,23 +41,26 @@ FPS = 60
 # —— 下面全是 level35 里的真数值，单位是 1920x1080 的 UI 单位 ——
 # Gate 挂在 Canvas 上 (0,-70)，下面所有子节点都相对它，pivot 都是左下角
 GATE_POS = (0.0, -70.0)
+# 实机反推：B站实录里门框外沿占屏宽 21%，碎片离门心 360-530 单位；
+# 按 level35 的 2103 宽铺满会大出 1.4 倍，所以整棵 Gate 子树在屏幕上缩到 0.68。
+GSCALE = 0.68
 # Gate/_Targets/1..6：六块残片该落的位置（左下角坐标 + 尺寸）
 TARGETS = {
-    1: (-121.6, 376.4, 362.0, 125.0),
-    2: (-237.0, 171.0, 216.0, 330.0),
-    3: (-39.8, 49.9, 280.0, 320.0),
-    4: (-237.0, -24.7, 293.0, 239.0),
-    5: (-7.0, -190.9, 247.0, 354.0),
-    6: (-238.0, -190.99, 236.0, 164.0),
+    1: (-82.7, 186.0, 246.2, 85.0),
+    2: (-161.2, 46.3, 146.9, 224.4),
+    3: (-27.1, -36.1, 190.4, 217.6),
+    4: (-161.2, -86.8, 199.2, 162.5),
+    5: (-4.8, -199.8, 168.0, 240.7),
+    6: (-161.8, -199.9, 160.5, 111.5),
 }
 # Gate/Pieces/1..6：六块残片一开始散在哪
 PIECES = {
-    1: (-885.0, -406.0, 362.0, 125.0),
-    2: (608.0, 324.0, 216.0, 330.0),
-    3: (-799.0, 310.0, 280.0, 320.0),
-    4: (-884.0, -52.0, 293.0, 239.0),
-    5: (635.0, -89.0, 247.0, 354.0),
-    6: (560.0, -455.0, 236.0, 164.0),
+    1: (-601.8, -346.1, 246.2, 85.0),
+    2: (413.4, 150.3, 146.9, 224.4),
+    3: (-543.3, 140.8, 190.4, 217.6),
+    4: (-601.1, -105.4, 199.2, 162.5),
+    5: (431.8, -130.5, 168.0, 240.7),
+    6: (380.8, -379.4, 160.5, 111.5),
 }
 SNAP_DIST = 40.0                    # 吸附半径：prefab 里 Chapter9PuzzlePiece 的字段值就是 40
 POP_SHOW_TIME = 2.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
@@ -136,6 +139,15 @@ def _lift(img):
     return Image.merge("RGBA", (r.point(tbl), g.point(tbl), b.point(tbl), a))
 
 
+def _thin_frame(img):
+    """Gate_F 的门框在原图里 47px 宽，铺满 2103 单位后比实机粗一倍多。
+    实机门框是细白线（640 宽录像里 4-5px）。把 alpha 做 gamma 2.0 压一遍，
+    只剩最亮的核心，边缘渐变被削掉，框自然变细。"""
+    r, g, b, a = img.split()
+    tbl = [min(255, int(255 * (v / 255.0) ** 2.0)) for v in range(256)]
+    return Image.merge("RGBA", (r, g, b, a.point(tbl)))
+
+
 def _fit(img, box_w, box_h):
     k = min(box_w / img.width, box_h / img.height)
     return img.resize((max(1, int(img.width * k)), max(1, int(img.height * k))), Image.LANCZOS)
@@ -182,7 +194,7 @@ class Assets:
         self.face = self._load("Face.png")
         self.popup_bg = self._load("PopupBG1.png")
         self.popup_bg0 = self._load("PopupBG0.png")
-        self.gate = self._load("Gate_F.png")
+        self.gate = _thin_frame(self._load("Gate_F.png"))
         self.gate_light = self._load("Gate_F_Light.png")
         self.btn_bg = self._load("PopupButtonBG.png")
         self.btn_line = self._load("PopupButtonBGLine.png")
@@ -558,15 +570,16 @@ def draw_gate(canvas, st, t):
     """整扇门：Gate_F 铺屏，拼完后 HL 亮起来。"""
     a = st.a
     if a.gate:
-        _paste_unity(canvas, a.gate, (-1051.5, -680.5), (2103.0, 1221.0))
+        _paste_unity(canvas, a.gate, (-1051.5 * GSCALE, GATE_POS[1] - 610.5 * GSCALE),
+                     (2103.0 * GSCALE, 1221.0 * GSCALE))
     if st.gate_ready and a.gate_light:
         k = st.gate_pop
         pulse = 0.55 + 0.45 * math.sin(t * 2.2)
         lit = 1.0 if st.gate_hover else 0.45 + 0.35 * pulse
-        img = _fit(a.gate_light, 938 * S, 1248.5 * S)
+        img = _fit(a.gate_light, 938 * S * GSCALE, 1248.5 * S * GSCALE)
         img = img.copy()
         img.putalpha(img.getchannel("A").point(lambda v: int(v * k * lit)))
-        px, py = U(-3.8, 90.24)
+        px, py = U(-3.8 * GSCALE, GATE_POS[1] + 160.24 * GSCALE)
         canvas.alpha_composite(img, (int(px - img.width / 2), int(py - img.height / 2)))
 
 
@@ -582,14 +595,14 @@ def render(st, t=0.0):
     by0 = min(TARGETS[i][1] for i in TARGETS)
     bx1 = max(TARGETS[i][0] + TARGETS[i][2] for i in TARGETS)
     by1 = max(TARGETS[i][1] + TARGETS[i][3] for i in TARGETS)
-    if st.gate_ready:
+    if st.gate_ready and st.phase != "final":
         px0, py0 = U(bx0, by1)
         ImageDraw.Draw(canvas).rectangle(
             [px0, py0, px0 + (bx1 - bx0) * S, py0 + (by1 - by0) * S], fill=(0, 0, 0))
 
     for i in range(1, 7):
         p = st.pieces[i]
-        if p.placed:
+        if p.placed and st.phase != "final":
             x, y, w, h = TARGETS[i]
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
             draw_piece(canvas, a, i, (x, y), (w * k, h * k))
@@ -611,8 +624,8 @@ def render(st, t=0.0):
         # 门开之后门框里是青蓝色的光，取自实机帧 (178,236,245)。
         k = min(1.0, st.final_t * 2.6) ** 2
         if k > 0:
-            x0, y0 = U(-238, 500)
-            x1, y1 = U(238, -193)
+            x0, y0 = U(-167, GATE_POS[1] + 277)
+            x1, y1 = U(167, GATE_POS[1] - 277)
             glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
             ImageDraw.Draw(glow).rectangle([x0, y0, x1, y1], fill=(200, 242, 250, int(255 * k)))
             canvas = Image.alpha_composite(canvas, glow.filter(ImageFilter.GaussianBlur(4)))
