@@ -11,11 +11,23 @@ Windows 原生 MessageBox 卡点弹窗。一首歌放多久，屏幕就炸多久
 1. 六块残片散在下面，点一块就响 `SelectPieceSE`
 2. 拖到自己的凹槽附近松手，吸附，响 `PlacePieceSE`，同时把曲绘揭一层出来
 3. 放错不罚，残片自己回托盘，不弹任何提示
-4. 最后一块落位响 `PlaceLastPieceSE`，0.45 秒后弹「内容警告」窗，响 `ShowPopupSE`
-5. 窗里标题「内容警告」，正文「接下来的内容包含可能令人不适的图像/声音内容。」，
+4. 最后一块落位响 `PlaceLastPieceSE`，拼图压暗，门浮出来
+5. 点门才弹「内容警告」窗（原版是 `Gate` 上的按钮调 `ShowPopup`，不是自动弹），响 `ShowPopupSE`
+6. 窗里标题「内容警告」，正文「接下来的内容包含可能令人不适的图像/声音内容。」，
    按钮「同意并继续」/「不同意并退出」，默认停在后者
-6. 点同意：故障音 + RGB 错位 + 粒子，糊出故障字和曲绘，之后环境音循环
-7. 点不同意：关窗退出
+7. 点同意走 `ConfirmNextStage`：故障音 + RGB 错位 + 粒子，糊出故障字和曲绘，之后环境音循环
+8. 点不同意走 `ClosePopup`：淡出 0.25 秒，遮罩收掉，人留在拼图界面，门还能再点
+
+### 这几条是怎么验出来的
+
+用 [REA](https://github.com/morluto/rea)（`rea inspect-il2cpp-metadata`）把
+`global-metadata.dat` 加 `libil2cpp.so` 链起来，8.8 万个方法里 74921 个拿到了代码地址，
+拼图那三个类的方法全有名字有地址；再用场景里 `Button` 的 UnityEvent 反查绑定：
+
+- `Gate` → `Chapter9PuzzlePopupControl.ShowPopup`（所以是点门才弹）
+- `Yes` → `Chapter9PuzzleControl.ConfirmNextStage`
+- `No` → `Chapter9PuzzlePopupControl.ClosePopup`，它最后只调 `CanvasGroup.set_blocksRaycasts(false)`
+- `Chapter9PuzzlePiece.TryEndDrag` 里，距离超了吸附半径就直接把位置写回托盘原位，没有任何音效和提示
 
 文案、按钮文字、六个音效、弹窗底板、按钮底板、按钮描边、拼图遮罩、剪影、故障字、曲绘，
 全部是游戏里的原件，一个字没编。

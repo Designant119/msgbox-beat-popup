@@ -6,17 +6,18 @@
 1. 六块残片散在下面，点一块 → `SelectPieceSE`
 2. 拖到它对应的凹槽附近松手 → 吸附 → `PlacePieceSE`，揭一层剪影
 3. 放错地方不罚，残片自己飘回原位
-4. 最后一块落位 → `PlaceLastPieceSE`，0.45 秒后弹「内容警告」窗（`ShowPopupSE`）
-5. 窗：标题「内容警告」，正文「接下来的内容包含可能令人不适的图像/声音内容。」，
+4. 最后一块落位 → `PlaceLastPieceSE`，拼图压暗，门浮出来
+5. 点门 → 弹「内容警告」窗（`ShowPopupSE`），不是自动弹的
+6. 窗：标题「内容警告」，正文「接下来的内容包含可能令人不适的图像/声音内容。」，
    两个按钮「同意并继续」/「不同意并退出」，默认停在「不同意并退出」
-6. 同意 → `ConfirmGlitchSE` + 故障 + 粒子糊出「ハテ」+ 曲绘，然后 `CompleteAmbient` 循环
-7. 不同意 → 关窗退出
+7. 同意 → `ConfirmGlitchSE` + 故障 + 粒子糊出「ハテ」+ 曲绘，然后 `CompleteAmbient` 循环
+8. 不同意 → 只关窗，回拼图界面，门还能再点（原版 `ClosePopup` 就干这个）
 
 文案不是我编的：`global-metadata.dat` 里就是这么写的（简中/繁中/日文三份都在）。
 按钮文案同理，「同意并继续」「不同意并退出」都是元数据里的原字符串。
 
 跑法：
-    python hate_puzzle.py                      Windows：真窗，可以真拖
+    python hate_puzzle.py                      Windows 走原生分层窗，别的系统走 tk 窗，都能真拖
     python hate_puzzle.py --preview 输出目录     任何系统：把整段过程渲成帧
 """
 
@@ -24,7 +25,9 @@ import ctypes
 import math
 import os
 import random
+import shutil
 import struct
+import subprocess
 import sys
 import time
 
@@ -111,6 +114,8 @@ class Assets:
         self._cover_scaled = None
         self._cover_plate = None
         self._piece_cache = {}
+        self._slot_cache = {}
+        self._sil_cache = {}
         self._btn_cache = {}
 
     def button_face(self, w, h, hover=False):
@@ -140,18 +145,44 @@ class Assets:
 
 
 # ---------------------------------------------------------------- 音效
-def play_se(name, loop=False):
-    if sys.platform != "win32":
-        return
+_PLAYER = None
+
+
+def _player():
+    global _PLAYER
+    if _PLAYER is None:
+        _PLAYER = "ffplay" if shutil.which("ffplay") else ("aplay" if shutil.which("aplay") else "")
+    return _PLAYER
+
+
+def play_se(name, loop=False, volume=0.85):
+    """Win 上走 winsound，别的系统借 ffplay/aplay 顶着，出声失败就算了。"""
     path = os.path.join(ASSET_DIR, name)
     if not os.path.exists(path):
         return
+    if sys.platform == "win32":
+        try:
+            import winsound
+            flags = winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT
+            if loop:
+                flags |= winsound.SND_LOOP
+            winsound.PlaySound(path, flags)
+        except Exception:
+            pass
+        return
+    p = _player()
+    if not p:
+        return
     try:
-        import winsound
-        flags = winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT
-        if loop:
-            flags |= winsound.SND_LOOP
-        winsound.PlaySound(path, flags)
+        if p == "ffplay":
+            cmd = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet",
+                   "-volume", str(int(volume * 100))]
+            if loop:
+                cmd += ["-stream_loop", "-1"]
+            cmd.append(path)
+        else:
+            cmd = ["aplay", "-q", path]
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
         pass
 
@@ -193,7 +224,10 @@ class State:
         self.t0 = time.time()
         self.msg = "把残片拖进凹槽"
         self.shake = 0.0
-        self.ready_at = None
+        # 原版里弹窗不是拼完自动弹的：拼完最后一块，门亮起来，玩家点门才弹
+        self.gate_ready = False
+        self.gate_hover = False
+        self.gate_pop = 0.0
         self.popup_at = None
 
     # --- 布局
@@ -230,6 +264,16 @@ class State:
                 return idx
         return None
 
+    # 门：拼完之后才出现，点了才弹窗
+    def gate_rect(self):
+        return (CANVAS_W / 2, 296, 156, 272)
+
+    def gate_at(self, x, y):
+        if not self.gate_ready:
+            return False
+        cx, cy, w, h = self.gate_rect()
+        return abs(x - cx) <= w / 2 + 12 and abs(y - cy) <= h / 2 + 12
+
     # --- 输入
     def on_down(self, x, y):
         self.pointer = (x, y)
@@ -238,9 +282,18 @@ class State:
             if hit == "yes":
                 self.start_glitch()
             elif hit == "no":
-                self.phase = "exit"
+                # 原版 ClosePopup 只关窗：遮罩收掉，人还在拼图界面
+                self.phase = "play"
+                self.hover_btn = None
+                self.flash = 0.12
             return
         if self.phase != "play":
+            return
+        if self.gate_at(x, y):
+            self.phase = "confirm"
+            self.popup_at = time.time()
+            self.flash = 0.4
+            play_se(SE_POPUP)
             return
         idx = self.piece_at(x, y)
         if idx is not None:
@@ -253,6 +306,7 @@ class State:
         if self.phase == "confirm":
             self.hover_btn = self.button_at(x, y)
             return
+        self.gate_hover = self.gate_at(x, y)
         self.hover_slot = None
         if self.drag is not None or self.phase != "play":
             return
@@ -283,7 +337,8 @@ class State:
             self.msg = ""
             if not self.tray:
                 play_se(SE_LAST)
-                self.ready_at = time.time() + 0.45
+                self.gate_ready = True
+                self.gate_pop = 0.0
             else:
                 play_se(SE_PLACE)
         else:
@@ -298,12 +353,8 @@ class State:
             self.flash = max(0.0, self.flash - dt * 2.2)
         if self.shake > 0:
             self.shake = max(0.0, self.shake - dt)
-        if self.ready_at and self.phase == "play" and time.time() >= self.ready_at:
-            self.ready_at = None
-            self.phase = "confirm"
-            self.popup_at = time.time()
-            self.flash = 0.5
-            play_se(SE_POPUP)
+        if self.gate_ready and self.gate_pop < 1.0:
+            self.gate_pop = min(1.0, self.gate_pop + dt * 1.6)
         if self.phase in ("glitch", "done"):
             self.glitch = max(0.0, self.glitch - dt * 0.55)
             self.reveal = min(1.0, self.reveal + dt * 0.9)
@@ -345,7 +396,12 @@ class State:
 
 
 # ---------------------------------------------------------------- 绘制
+_BG_CACHE = {}
+
+
 def make_background(size):
+    if size in _BG_CACHE:
+        return _BG_CACHE[size].copy()
     w, h = size
     img = Image.new("RGB", (w, h), BG)
     grad = Image.new("L", (1, h))
@@ -356,7 +412,9 @@ def make_background(size):
     noise = Image.new("L", (w // 2, h // 2))
     noise.putdata([rnd.randint(0, 255) for _ in range((w // 2) * (h // 2))])
     noise = noise.resize((w, h), Image.BILINEAR)
-    return ImageChops.add(img, Image.merge("RGB", (noise.point(lambda v: v // 22),) * 3)).convert("RGBA")
+    out = ImageChops.add(img, Image.merge("RGB", (noise.point(lambda v: v // 22),) * 3)).convert("RGBA")
+    _BG_CACHE[size] = out
+    return out.copy()
 
 
 def _art_fragment(assets, idx, size):
@@ -411,11 +469,15 @@ def draw_slot(canvas, assets, idx, box, highlight=False):
     if src is None:
         return
     cx, cy, w, h = box
-    scaled = _fit(src, int(w), int(h))
-    edge = scaled.getchannel("A").point(lambda v: 255 if v > 60 else 0)
-    edge = edge.filter(ImageFilter.FIND_EDGES).filter(ImageFilter.GaussianBlur(0.7))
+    key = (idx, int(w), int(h))
+    if key not in assets._slot_cache:
+        scaled = _fit(src, int(w), int(h))
+        edge = scaled.getchannel("A").point(lambda v: 255 if v > 60 else 0)
+        edge = edge.filter(ImageFilter.FIND_EDGES).filter(ImageFilter.GaussianBlur(0.7))
+        assets._slot_cache[key] = edge
+    edge = assets._slot_cache[key]
     color = (150, 210, 255, 235) if highlight else (104, 118, 146, 120)
-    line = Image.new("RGBA", scaled.size, color)
+    line = Image.new("RGBA", edge.size, color)
     line.putalpha(edge.point(lambda v: int(v * (1.0 if highlight else 0.5))))
     canvas.alpha_composite(line, (int(cx - line.width / 2), int(cy - line.height / 2)))
 
@@ -438,12 +500,46 @@ def draw_reveal(canvas, st):
         sil = a.silhouettes[s.idx]
         if sil is None:
             continue
-        s2 = sil.resize((mw, mh), Image.LANCZOS)
-        amt = s2.getchannel("A").point(lambda v, k=s.pop: int(v * 0.5 * k))
+        if s.idx not in a._sil_cache:
+            a._sil_cache[s.idx] = sil.resize((mw, mh), Image.LANCZOS).getchannel("A")
+        amt = a._sil_cache[s.idx].point(lambda v, k=s.pop: int(v * 0.5 * k))
         frag = a._cover_plate.copy()
         frag.putalpha(amt)
         layer = Image.alpha_composite(layer, frag)
     canvas.alpha_composite(layer, (mx, my))
+
+
+def draw_gate(canvas, st, t):
+    """拼完之后浮出来的门，点它才弹窗。"""
+    cx, cy, w, h = st.gate_rect()
+    k = st.gate_pop
+    pulse = 0.5 + 0.5 * math.sin(t * 2.4)
+    lit = 1.0 if st.gate_hover else 0.34 + 0.22 * pulse
+    w *= 0.92 + 0.08 * k
+    h *= 0.92 + 0.08 * k
+
+    # 拼好的图压暗，把注意力让给门
+    scrim = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    d0 = ImageDraw.Draw(scrim)
+    a = int(150 * k)
+    d0.rectangle([MOSAIC[0] - 6, MOSAIC[1] - 6, MOSAIC[0] + MOSAIC[2] + 6, MOSAIC[1] + MOSAIC[3] + 6],
+                 fill=(4, 5, 8, a))
+    canvas.alpha_composite(scrim)
+
+    x0, y0, x1, y1 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
+    glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    dg = ImageDraw.Draw(glow)
+    dg.rectangle([x0, y0, x1, y1], fill=(150, 200, 255, int(26 + 40 * lit * k)))
+    glow = glow.filter(ImageFilter.GaussianBlur(26))
+    canvas.alpha_composite(glow)
+
+    d = ImageDraw.Draw(canvas)
+    line = (200, 226, 255, int(120 + 120 * lit))
+    d.rectangle([x0, y0, x1, y1], outline=line, width=2)
+    d.line([(cx, y0 + 6), (cx, y1 - 6)], fill=(255, 255, 255, int(90 + 130 * lit)), width=2)
+    d.arc([x0 + 40, cy - 30, x1 - 40, cy + 30], 200, 340, fill=(190, 214, 255, int(90 * lit)), width=2)
+    if st.gate_hover:
+        d.text((cx - 30, y1 + 14), "点击 · 开", font=st.a.font_s, fill=(210, 226, 255))
 
 
 def draw_mosaic_frame(canvas):
@@ -471,6 +567,9 @@ def render(st, t=0.0):
             draw_piece(canvas, a, s.idx, (cx + shake_x, cy), (w * k, h * k))
         else:
             draw_slot(canvas, a, s.idx, s.box, highlight=(st.hover_slot is s))
+
+    if st.gate_ready:
+        draw_gate(canvas, st, t)
 
     for idx, pos, size in st.tray_layout():
         if st.drag == idx:
@@ -500,8 +599,9 @@ def draw_hud(canvas, st):
     d.text((44, 34), "CHAPTER 9 / PHASE 2", font=a.font_s, fill=(128, 140, 165))
     d.text((CANVAS_W - 132, 30), "009", font=a.font_l, fill=(38, 44, 58))
     d.text((44, 58), "残片 · 拼合", font=a.font_l, fill=INK)
-    if st.msg:
-        d.text((44, 100), st.msg, font=a.font_s, fill=(150, 162, 188))
+    tip = st.msg or ("门开了，点它" if st.gate_ready and st.phase == "play" else "")
+    if tip:
+        d.text((44, 100), tip, font=a.font_s, fill=(150, 162, 188))
     total = len(st.slots)
     done = sum(1 for s in st.slots if s.placed)
     for i in range(total):
@@ -724,6 +824,59 @@ class Win32Shell:
             self.u.DispatchMessageW(msg)
 
 
+# ---------------------------------------------------------------- 本地真窗口（tk）
+class TkShell:
+    """不是 Windows 也能真跑：tkinter 开窗，鼠标事件真进 State。"""
+
+    def __init__(self, state):
+        self.st = state
+        self.root = None
+
+    @staticmethod
+    def _ppm(img):
+        return b"P6\n%d %d\n255\n" % (img.width, img.height) + img.tobytes()
+
+    def run(self):
+        import tkinter as tk
+
+        st = self.st
+        root = tk.Tk()
+        self.root = root
+        root.title("ハテ")
+        root.overrideredirect(True)
+        root.geometry(f"{CANVAS_W}x{CANVAS_H}+60+60")
+        root.configure(bg="#08090c")
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        canvas = tk.Canvas(root, width=CANVAS_W, height=CANVAS_H, highlightthickness=0, bd=0,
+                           bg="#08090c")
+        canvas.pack(fill="both", expand=True)
+        item = canvas.create_image(0, 0, anchor="nw")
+        self._photo = None
+
+        canvas.bind("<Motion>", lambda e: st.on_move(e.x, e.y))
+        canvas.bind("<ButtonPress-1>", lambda e: st.on_down(e.x, e.y))
+        canvas.bind("<ButtonRelease-1>", lambda e: st.on_up(e.x, e.y))
+        root.bind("<Escape>", lambda e: root.destroy())
+        canvas.focus_set()
+
+        def tick():
+            if not root.winfo_exists():
+                return
+            st.update(1.0 / FPS)
+            if st.phase == "exit":
+                root.destroy()
+                return
+            img = render(st, time.time() - st.t0).convert("RGB")
+            self._photo = tk.PhotoImage(data=self._ppm(img), format="PPM")
+            canvas.itemconfig(item, image=self._photo)
+            root.after(max(1, int(1000 / FPS)), tick)
+
+        tick()
+        root.mainloop()
+
 # ---------------------------------------------------------------- 预览
 def preview(out_dir, fps=30, seconds=11.0):
     """没有 Windows 也能看：按固定时间表把流程走一遍，存 PNG 帧。"""
@@ -736,8 +889,9 @@ def preview(out_dir, fps=30, seconds=11.0):
     for i in range(6):
         plan.append((i, t, t + 0.62))
         t += 0.78
-    popup_t = plan[-1][2] + 0.45
-    yes_t = popup_t + 1.10
+    gate_t = plan[-1][2] + 0.85        # 拼完，门浮出来，等一下再点
+    popup_t = gate_t
+    yes_t = gate_t + 1.15
 
     total = int(fps * seconds)
     for f in range(total):
@@ -755,6 +909,11 @@ def preview(out_dir, fps=30, seconds=11.0):
                                   a0[1] + (tgt[1] - a0[1]) * k)
             elif st.drag == idx and now >= t1:
                 st.on_up(st.slots[idx].box[0], st.slots[idx].box[1])
+        if st.gate_ready and st.phase == "play" and now >= gate_t:
+            cx, cy = st.gate_rect()[:2]
+            st.pointer = (cx, cy)
+            st.gate_hover = True
+            st.on_down(cx, cy)
         if st.phase == "confirm":
             st.hover_btn = "yes" if now >= yes_t - 0.25 else None
             if now >= yes_t:
@@ -772,7 +931,11 @@ def main(argv):
         out = argv[i + 1] if len(argv) > i + 1 else "preview_frames"
         preview(out)
         return 0
-    Win32Shell(State(Assets())).run()
+    state = State(Assets())
+    if sys.platform == "win32":
+        Win32Shell(state).run()
+    else:
+        TkShell(state).run()
     return 0
 
 
