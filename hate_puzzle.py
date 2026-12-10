@@ -59,7 +59,9 @@ PIECES = {
     5: (635.0, -89.0, 247.0, 354.0),
     6: (560.0, -455.0, 236.0, 164.0),
 }
-SNAP_DIST = 95.0                    # 吸附半径（原版是 Chapter9PuzzlePiece 的字段）
+SNAP_DIST = 40.0                    # 吸附半径：prefab 里 Chapter9PuzzlePiece 的字段值就是 40
+POP_SHOW_TIME = 2.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
+POP_HIDE_TIME = 0.25                # ClosePopup 里等的就是 0.25 秒
 
 # 弹窗（PopupCanvas/Window）里的真实坐标
 POP_BG1 = (0.0, 23.0, 1920.0, 595.0)
@@ -290,7 +292,8 @@ class State:
         self.a = assets
         self.phase = "play"
         self.pop_in = 0.0
-        self.final_t = 0.0            # play / confirm / glitch / done
+        self.final_t = 0.0
+        self.close_t = 0.0            # play / confirm / glitch / done
         self.pieces = {i: Piece(i) for i in range(1, 7)}
         self.drag = None
         self.grab = (0.0, 0.0)         # 鼠标到残片中心的偏移
@@ -337,7 +340,8 @@ class State:
             if hit == "yes":
                 self.start_final()
             elif hit == "no":
-                self.phase = "play"        # 原版 ClosePopup 只关窗
+                self.phase = "closing"     # 原版 ClosePopup：淡出 0.25 秒，只关窗
+                self.close_t = 0.0
                 self.hover_btn = None
             return
         if self.phase != "play":
@@ -399,7 +403,11 @@ class State:
                     p.pos[0] += (p.home[0] - p.pos[0]) * k
                     p.pos[1] += (p.home[1] - p.pos[1]) * k
         if self.phase == "confirm":
-            self.pop_in = min(1.0, self.pop_in + dt)
+            self.pop_in = min(POP_SHOW_TIME, self.pop_in + dt)
+        if self.phase == "closing":
+            self.close_t = min(POP_HIDE_TIME, self.close_t + dt)
+            if self.close_t >= POP_HIDE_TIME:
+                self.phase = "play"
         if self.phase == "final":
             self.final_t = min(1.0, self.final_t + dt)
             if self.final_t >= 1.0:
@@ -441,6 +449,8 @@ class State:
         return {"no": (left, bottom, w / 2, h), "yes": (left + w / 2, bottom, w / 2, h)}
 
     def button_at(self, x, y):
+        if self.pop_in < POP_SHOW_TIME:      # 动画没走完，按钮不响应（原版靠动画事件开射线）
+            return None
         for key, (bx, by, bw, bh) in self.button_rects().items():
             if bx <= x <= bx + bw and by <= y <= by + bh:
                 return key
@@ -585,7 +595,7 @@ def render(st, t=0.0):
         canvas = Image.alpha_composite(
             canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(180 * min(1, st.flash)))))
 
-    if st.phase == "confirm":
+    if st.phase in ("confirm", "closing"):
         canvas = render_popup(canvas, st)
     if st.phase == "final":
         # Final 层的 CanvasGroup 起始是 0，我还没证到它在什么时候被点亮，先不画曲绘
@@ -599,7 +609,9 @@ def render_popup(canvas, st):
     """警告窗：底板、位置、按钮宽度全按 PopupCanvas/Window 的数值。"""
     a = st.a
     # PopupCanvas/BG 的 CanvasGroup 是 0，弹窗没有全屏黑底，只靠 BG0 + BG1 压暗
-    k = min(1.0, max(0.0, st.pop_in / 0.18))
+    k = min(1.0, max(0.0, st.pop_in / POP_SHOW_TIME))
+    if st.phase == "closing":
+        k = 1.0 - min(1.0, st.close_t / POP_HIDE_TIME)
 
     # BG0：1x994 竖条，横向拉满，纵向居中（PopupCanvas/BG0 的锚点就是这么设的）
     if a.popup_bg0:
@@ -900,7 +912,7 @@ def preview(out_dir, fps=30, seconds=11.0):
         plan.append((i, t, t + 0.7))
         t += 0.85
     gate_t = plan[-1][2] + 0.9
-    yes_t = gate_t + 1.2
+    yes_t = gate_t + POP_SHOW_TIME + 0.15
 
     total = int(fps * seconds)
     for f in range(total):
@@ -974,16 +986,28 @@ def selftest():
     st.update(1 / 60)
     check("点门弹窗", st.phase == "confirm")
 
-    # 4. 「否」关窗回拼图，不退出
+    # 4. PopupShow 要播 2.5 秒，这段时间按钮点不动
     bx, by = POP_BTN[0], POP_BTN[1]
-    st.on_down(bx - 110, by)          # 左半「否」
+    for _ in range(60):
+        st.update(1 / 60)
+    st.on_down(bx - 110, by)
     st.update(1 / 60)
+    check("动画没走完按钮不响应", st.phase == "confirm")
+
+    for _ in range(120):
+        st.update(1 / 60)
+
+    # 5. 「否」关窗回拼图，不退出
+    st.on_down(bx - 110, by)          # 左半「否」
+    for _ in range(30):
+        st.update(1 / 60)
     check("点否只关窗", st.phase == "play")
     check("关窗后门还能点", st.gate_ready)
 
-    # 5. 再点门，「是」进故障
+    # 6. 再点门，「是」进故障
     st.on_down(0, 100)
-    st.update(1 / 60)
+    for _ in range(160):
+        st.update(1 / 60)
     st.on_down(bx + 110, by)          # 右半「是」
     st.update(1 / 60)
     check("点是进 Final", st.phase == "final")
