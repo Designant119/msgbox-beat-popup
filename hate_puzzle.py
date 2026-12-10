@@ -127,6 +127,15 @@ def _cover(img, box_w, box_h):
     return im.crop((l, t, l + box_w, t + box_h))
 
 
+def _lift(img):
+    """残片贴图原图中间是纯黑，真机上却是一块浅灰玻璃。
+    按实机取色（B站实录帧：碎片中心 RGB 116、已拼位 178）反推映射：
+    黑 0 -> 178，白 255 不动；未拼整体 alpha 0.65 正好落回 116。"""
+    r, g, b, a = img.split()
+    tbl = [min(255, int(178 + v * 0.302)) for v in range(256)]
+    return Image.merge("RGBA", (r.point(tbl), g.point(tbl), b.point(tbl), a))
+
+
 def _fit(img, box_w, box_h):
     k = min(box_w / img.width, box_h / img.height)
     return img.resize((max(1, int(img.width * k)), max(1, int(img.height * k))), Image.LANCZOS)
@@ -166,7 +175,7 @@ def _wrap(text, font, max_w):
 class Assets:
     def __init__(self, root=ASSET_DIR):
         self.root = root
-        self.pieces = [self._load(f"P{i}.png") for i in range(1, 7)]
+        self.pieces = [_lift(im) for im in (self._load(f"P{i}.png") for i in range(1, 7))]
         self.silhouettes = [self._load(f"C{i}.png") for i in range(1, 7)]
         self.glyph = self._load("Hate.png")
         self.cover = self._load("曲绘.png")
@@ -409,7 +418,7 @@ class State:
             if self.close_t >= POP_HIDE_TIME:
                 self.phase = "play"
         if self.phase == "final":
-            self.final_t = min(1.0, self.final_t + dt)
+            self.final_t = min(1.0, self.final_t + dt / 1.6)
             if self.final_t >= 1.0:
                 self.start_glitch()
         if self.flash > 0:
@@ -588,7 +597,7 @@ def render(st, t=0.0):
         p = st.pieces[i]
         if p.placed:
             continue
-        draw_piece(canvas, a, i, p.pos, p.size, alpha=0.96 if st.drag == i else 0.88,
+        draw_piece(canvas, a, i, p.pos, p.size, alpha=0.96 if st.drag == i else 0.65,
                    lift=(st.drag == i or st.hover_piece == i))
 
     if st.flash > 0:
@@ -598,10 +607,21 @@ def render(st, t=0.0):
     if st.phase in ("confirm", "closing"):
         canvas = render_popup(canvas, st)
     if st.phase == "final":
-        # Final 层的 CanvasGroup 起始是 0，我还没证到它在什么时候被点亮，先不画曲绘
-        k = min(1.0, st.final_t) ** 2
+        # Final 层的 CanvasGroup 起始是 0，我还没证到它在什么时候被点亮，先不画曲绘。
+        # 门开之后门框里是青蓝色的光，取自实机帧 (178,236,245)。
+        k = min(1.0, st.final_t * 2.6) ** 2
+        if k > 0:
+            x0, y0 = U(-238, 500)
+            x1, y1 = U(238, -193)
+            glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            ImageDraw.Draw(glow).rectangle([x0, y0, x1, y1], fill=(200, 242, 250, int(255 * k)))
+            canvas = Image.alpha_composite(canvas, glow.filter(ImageFilter.GaussianBlur(4)))
+            frame = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            ImageDraw.Draw(frame).rectangle([x0 - 5, y0 - 5, x1 + 5, y1 + 5],
+                                            outline=(255, 255, 255, int(255 * k)), width=9)
+            canvas = Image.alpha_composite(canvas, frame.filter(ImageFilter.GaussianBlur(2)))
         canvas = Image.alpha_composite(
-            canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(150 * k))))
+            canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(70 * k))))
     return canvas.convert("RGB")
 
 
@@ -1011,7 +1031,7 @@ def selftest():
     st.on_down(bx + 110, by)          # 右半「是」
     st.update(1 / 60)
     check("点是进 Final", st.phase == "final")
-    for _ in range(90):
+    for _ in range(120):
         st.update(1 / 60)
     check("Final 之后进故障", st.phase in ("glitch", "done"), st.phase)
 
