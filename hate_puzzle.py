@@ -168,6 +168,7 @@ class Assets:
         self.silhouettes = [self._load(f"C{i}.png") for i in range(1, 7)]
         self.glyph = self._load("Hate.png")
         self.cover = self._load("曲绘.png")
+        self.face = self._load("Face.png")
         self.popup_bg = self._load("PopupBG1.png")
         self.popup_bg0 = self._load("PopupBG0.png")
         self.gate = self._load("Gate_F.png")
@@ -183,6 +184,21 @@ class Assets:
         self._slot_cache = {}
         self._sil_cache = {}
         self._btn_cache = {}
+        self._outline = None
+
+    def outline(self, w, h):
+        """六张 C 取最大值 = 角色完整剪影，缓存一份。"""
+        if self._outline is None:
+            acc = None
+            for c in self.silhouettes:
+                if c is None:
+                    continue
+                m = c.convert("L")
+                acc = m if acc is None else ImageChops.lighter(acc, m)
+            self._outline = acc
+        if self._outline is None:
+            return None
+        return self._outline.resize((w, h), Image.LANCZOS)
 
     def button_face(self, w, h, hover=False):
         """458x140 的按钮底板就是一整条，两个按钮各占一半，原样贴。"""
@@ -475,35 +491,36 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0)
 
 
 def draw_face(canvas, st, t):
-    """拼上的那块玻璃透出背后的人：用碎片自身的形状当遮罩，位置就用 _Targets。"""
+    """人像按 C1..C6 的 alpha 分块浮现：C 六张叠起来正好是角色剪影。"""
     a = st.a
-    if a.cover is None:
+    if a.face is None:
         return
     done = [p for p in st.pieces.values() if p.placed and p.pop > 0]
     if not done:
         return
     FW, FH = 505.0, 713.8
-    FX, FY = 4.0 - FW / 2, 71.0 - FH / 2     # 左下角
-    face = _fit(a.cover, FW * S, FH * S)
+    FX, FY = 4.0 - FW / 2, 71.0 - FH / 2
+    pw, ph = max(1, int(FW * S)), max(1, int(FH * S))
+    # C 是 1024x1024 的遮罩，人像必须铺满同一块矩形，不能按比例缩，否则错位
+    plate = a.face.resize((pw, ph), Image.LANCZOS).convert("RGBA")
+
+    mask = Image.new("L", (pw, ph), 0)
     for p in done:
-        x, y, w, h = TARGETS[p.idx]
-        u0 = max(0.0, (x - FX) / FW)
-        v0 = max(0.0, (y - FY) / FH)
-        u1 = min(1.0, (x + w - FX) / FW)
-        v1 = min(1.0, (y + h - FY) / FH)
-        if u1 <= u0 or v1 <= v0:
+        c = a.silhouettes[p.idx - 1]
+        if c is None:
             continue
-        box = (int(u0 * face.width), int((1 - v1) * face.height),
-               int(u1 * face.width), int((1 - v0) * face.height))
-        if box[2] <= box[0] or box[3] <= box[1]:
-            continue
-        frag = face.crop(box).resize((max(1, int(w * S)), max(1, int(h * S))), Image.LANCZOS)
-        mask = a.pieces[p.idx - 1]
-        if mask is not None:
-            m = mask.resize(frag.size, Image.LANCZOS).getchannel("A")
-            frag.putalpha(m.point(lambda v, k=p.pop: int(v * k)))
-        px, py = U(x, y)
-        canvas.alpha_composite(frag, (int(px), int(py - frag.height)))
+        m = c.convert("L").resize((pw, ph), Image.LANCZOS)
+        m = m.point(lambda v, k=p.pop: int(v * k))
+        mask = ImageChops.lighter(mask, m)
+    if mask.getextrema()[1] == 0:
+        return
+    # 再乘一层总剪影：六张 C 叠起来就是角色轮廓，这样边缘永远是人形不是矩形
+    outline = a.outline(pw, ph)
+    if outline is not None:
+        mask = ImageChops.multiply(mask, outline)
+    plate.putalpha(mask)
+    px, py = U(FX, FY + FH)
+    canvas.alpha_composite(plate, (int(px), int(py)))
 
 
 def draw_gate(canvas, st, t):

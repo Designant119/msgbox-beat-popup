@@ -10,7 +10,8 @@ Windows 原生 MessageBox 卡点弹窗。一首歌放多久，屏幕就炸多久
 画布按 1280×720 建，所有坐标、尺寸、锚点直接取自 `level35` 里 `Gate` / `_Targets` / `Pieces` / `PopupCanvas` 的 RectTransform 值（Unity 1920×1080 乘 2/3）：
 
 1. 六块残片散在四周，孤零零一块门框立在中间，点残片响 `SelectPieceSE`
-2. 拖到自己的凹槽附近松手，吸附，响 `PlacePieceSE`，那块玻璃背后的曲绘随之透出来
+2. 拖到自己的凹槽附近松手，吸附，响 `PlacePieceSE`，角色按 `C1..C6` 的遮罩一点点浮现
+   （这六张是 Alpha8，叠起来正好是角色剪影，不是按碎片形状切的）
 3. 放错不罚，残片自己滑回原位，不弹任何提示、不出声
 4. 最后一块落位响 `PlaceLastPieceSE`，门框亮度拉满并开始脉动
 5. 点门才弹窗（原版 `Gate` 上的按钮绑 `ShowPopup`，不是自动弹），响 `ShowPopupSE`
