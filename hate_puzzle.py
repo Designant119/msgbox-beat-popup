@@ -34,18 +34,59 @@ import time
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 # ============ 可调参数 ============
-CANVAS_W, CANVAS_H = 1080, 680
-MOSAIC = (210, 118, 660, 336)        # 拼图区 x, y, w, h
-GRID_COLS, GRID_ROWS = 3, 2
-TRAY_Y = 572
-SNAP_DIST = 92
-PIECE_SCALE = 0.94
+S = 2.0 / 3.0                       # 1920x1080 场景按 2/3 缩，画布 1280x720
+CANVAS_W, CANVAS_H = int(1920 * S), int(1080 * S)
 FPS = 60
-BG = (8, 9, 12)
+
+# —— 下面全是 level35 里的真数值，单位是 1920x1080 的 UI 单位 ——
+# Gate 挂在 Canvas 上 (0,-70)，下面所有子节点都相对它，pivot 都是左下角
+GATE_POS = (0.0, -70.0)
+# Gate/_Targets/1..6：六块残片该落的位置（左下角坐标 + 尺寸）
+TARGETS = {
+    1: (-121.6, 376.4, 362.0, 125.0),
+    2: (-237.0, 171.0, 216.0, 330.0),
+    3: (-39.8, 49.9, 280.0, 320.0),
+    4: (-237.0, -24.7, 293.0, 239.0),
+    5: (-7.0, -190.9, 247.0, 354.0),
+    6: (-238.0, -190.99, 236.0, 164.0),
+}
+# Gate/Pieces/1..6：六块残片一开始散在哪
+PIECES = {
+    1: (-885.0, -406.0, 362.0, 125.0),
+    2: (608.0, 324.0, 216.0, 330.0),
+    3: (-799.0, 310.0, 280.0, 320.0),
+    4: (-884.0, -52.0, 293.0, 239.0),
+    5: (635.0, -89.0, 247.0, 354.0),
+    6: (560.0, -455.0, 236.0, 164.0),
+}
+SNAP_DIST = 95.0                    # 吸附半径（原版是 Chapter9PuzzlePiece 的字段）
+
+# 弹窗（PopupCanvas/Window）里的真实坐标
+POP_BG1 = (0.0, 23.0, 1920.0, 595.0)
+POP_TITLE = (0.0, 222.0)
+POP_C1 = (0.0, 40.0)
+POP_C2 = (0.0, -40.0)
+POP_BTN = (0.0, -186.0, 458.0, 140.0)      # 整条按钮底板，左右各 229
+BG = (0, 0, 0)
 INK = (232, 236, 244)
 RED = (255, 42, 52)
 BLUE = (46, 96, 255)
-# ==================================
+
+
+def to_unity(px, py):
+    """画布像素 → Unity 中心坐标。"""
+    return px / S - 960.0, 540.0 - py / S
+
+
+def U(x, y):
+    """Unity 中心原点 → 画布左上角像素。"""
+    return (960.0 + x) * S, (540.0 - y) * S
+
+
+def GS(x, y):
+    """Gate 下的子节点坐标（相对 Gate 原点）→ 像素。"""
+    return U(GATE_POS[0] + x, GATE_POS[1] + y)
+
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSET_DIR = os.path.join(HERE, "assets", "hate")
@@ -57,11 +98,31 @@ SE_POPUP = "拼图弹出确认窗口音效.wav"
 SE_GLITCH = "拼图点击继续故障音.wav"
 SE_AMBIENT = "拼图完成后环境音循环.wav"
 
-# 元数据里的原文
-TXT_TITLE = "内容警告"
-TXT_BODY = "接下来的内容包含可能令人不适的图像/声音内容。"
-TXT_YES = "同意并继续"
-TXT_NO = "不同意并退出"
+# 弹窗原文（level35 里 Window 下三个 Text 组件里躺着的字）
+TXT_TITLE = "警告"
+TXT_C1 = "迈出这一步，就再也不能反悔了。"
+TXT_C2 = "要继续吗？"
+TXT_WT = "内容警告"
+TXT_W1 = "接下来的内容包含可能令人不适的图像/声音内容。"
+TXT_W2 = "你可以选择点击「是」后将其放置3分钟，仍可跳过内容且不影响接下来的游戏进程。"
+TXT_W3 = "点击「是」后游戏将继续。"
+TXT_YES = "是"
+TXT_NO = "否"
+
+# 屏幕下方那组 Warnings 的原文
+WARN_TITLE = "内容警告"
+WARN_1 = "接下来的内容包含可能令人不适的图像/声音内容。"
+WARN_2 = "你可以选择点击「是」后将其放置3分钟，仍可跳过内容且不影响接下来的游戏进程。"
+WARN_3 = "点击「是」后游戏将继续。"
+
+
+def _cover(img, box_w, box_h):
+    """铺满并居中裁切，不拉伸。"""
+    k = max(box_w / img.width, box_h / img.height)
+    im = img.resize((max(1, int(img.width * k)), max(1, int(img.height * k))), Image.LANCZOS)
+    l = (im.width - box_w) // 2
+    t = (im.height - box_h) // 2
+    return im.crop((l, t, l + box_w, t + box_h))
 
 
 def _fit(img, box_w, box_h):
@@ -108,9 +169,14 @@ class Assets:
         self.glyph = self._load("Hate.png")
         self.cover = self._load("曲绘.png")
         self.popup_bg = self._load("PopupBG1.png")
+        self.popup_bg0 = self._load("PopupBG0.png")
+        self.gate = self._load("Gate_F.png")
+        self.gate_light = self._load("Gate_F_Light.png")
         self.btn_bg = self._load("PopupButtonBG.png")
-        self.font_s, self.font_m = _font(15), _font(19)
-        self.font_l, self.font_xl = _font(30, bold=True), _font(46, bold=True)
+        self.btn_line = self._load("PopupButtonBGLine.png")
+        self.font_s, self.font_m = _font(16), _font(21)
+        self.font_xs = _font(13)
+        self.font_l, self.font_xl = _font(26, bold=True), _font(30, bold=True)
         self._cover_scaled = None
         self._cover_plate = None
         self._piece_cache = {}
@@ -119,23 +185,17 @@ class Assets:
         self._btn_cache = {}
 
     def button_face(self, w, h, hover=False):
-        """把 458x140 的按钮底板对半镜像拼成一整条，去掉中间那道缝。"""
+        """458x140 的按钮底板就是一整条，两个按钮各占一半，原样贴。"""
         key = (w, h, hover)
         if key in self._btn_cache:
             return self._btn_cache[key]
         if self.btn_bg is None:
             face = Image.new("RGBA", (w, h), (232, 236, 244, 255))
         else:
-            # 底板 458x140，中间 225~232 是那道竖缝，只取到 224 再镜像
-            cut = self.btn_bg.width * 224 // 458
-            half = self.btn_bg.crop((0, 0, cut, self.btn_bg.height))
-            half = half.resize((max(1, w // 2), h), Image.LANCZOS)
-            face = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            face.alpha_composite(half, (0, 0))
-            face.alpha_composite(half.transpose(Image.FLIP_LEFT_RIGHT), (w - half.width, 0))
-            if hover:
-                face = Image.composite(Image.new("RGBA", (w, h), (255, 240, 240, 255)),
-                                       face, face.getchannel("A").point(lambda v: 90 if v else 0))
+            face = _fit(self.btn_bg, w, h)
+            plate = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            plate.alpha_composite(face, ((w - face.width) // 2, (h - face.height) // 2))
+            face = plate
         self._btn_cache[key] = face
         return face
 
@@ -188,93 +248,71 @@ def play_se(name, loop=False, volume=0.85):
 
 
 # ---------------------------------------------------------------- 状态
-class Slot:
-    def __init__(self, idx, box):
+class Piece:
+    """一块残片。pos 是左下角，跟场景里 pivot=(0,0) 的写法一致。"""
+    def __init__(self, idx):
         self.idx = idx
-        self.box = box                  # (cx, cy, w, h)
+        x, y, w, h = PIECES[idx]
+        self.home = [x, y]
+        self.size = (w, h)
+        self.pos = [x, y]
         self.placed = False
         self.pop = 0.0
 
+    @property
+    def center(self):
+        return (self.pos[0] + self.size[0] / 2, self.pos[1] + self.size[1] / 2)
 
-SLOT_BOXES = []
+
+def target_center(idx):
+    x, y, w, h = TARGETS[idx]
+    return (x + w / 2, y + h / 2)
 
 
 class State:
     def __init__(self, assets):
         self.a = assets
-        self.phase = "play"             # play / confirm / glitch / done / exit
-        self.slots = []
-        mx, my, mw, mh = MOSAIC
-        cw, ch = mw / GRID_COLS, mh / GRID_ROWS
-        for i in range(6):
-            col, row = i % GRID_COLS, i // GRID_COLS
-            self.slots.append(Slot(i, (mx + cw * (col + 0.5), my + ch * (row + 0.5),
-                                       cw * PIECE_SCALE, ch * PIECE_SCALE)))
-        global SLOT_BOXES
-        SLOT_BOXES = [s.box for s in self.slots]
-        self.tray = list(range(6))
+        self.phase = "play"
+        self.pop_in = 0.0            # play / confirm / glitch / done
+        self.pieces = {i: Piece(i) for i in range(1, 7)}
         self.drag = None
-        self.pointer = (0, 0)
-        self.hover_slot = None
+        self.grab = (0.0, 0.0)         # 鼠标到残片中心的偏移
+        self.pointer = (0.0, 0.0)
+        self.hover_piece = None
         self.hover_btn = None
         self.flash = 0.0
         self.glitch = 0.0
         self.reveal = 0.0
         self.particles = []
         self.t0 = time.time()
-        self.msg = "把残片拖进凹槽"
-        self.shake = 0.0
-        # 原版里弹窗不是拼完自动弹的：拼完最后一块，门亮起来，玩家点门才弹
         self.gate_ready = False
-        self.gate_hover = False
         self.gate_pop = 0.0
-        self.popup_at = None
+        self.gate_hover = False
+        self.shake = 0.0
 
     # --- 布局
-    def tray_layout(self):
-        if not self.tray:
-            return []
-        raw = [self._tray_size(i) for i in self.tray]
-        gap = 22
-        total = sum(w for w, _ in raw) + gap * (len(raw) - 1)
-        scale = min(1.0, 900.0 / total) if total > 0 else 1.0
-        widths = [w * scale for w, _ in raw]
-        heights = [h * scale for _, h in raw]
-        total = sum(widths) + gap * (len(widths) - 1)
-        x = CANVAS_W / 2 - total / 2
-        out = []
-        for idx, w, h in zip(self.tray, widths, heights):
-            out.append((idx, (x + w / 2, TRAY_Y), (w, h)))
-            x += w + gap
-        return out
-
-    def tray_pos(self, idx):
-        for i, pos, _ in self.tray_layout():
-            if i == idx:
-                return pos
-        return None
-
-    def _tray_size(self, idx):
-        img = self.a.pieces[idx]
-        return _fit(img, 250, 92).size if img else (120, 90)
+    def placed_count(self):
+        return sum(1 for p in self.pieces.values() if p.placed)
 
     def piece_at(self, x, y):
-        for idx, (cx, cy), (w, h) in self.tray_layout():
-            if abs(x - cx) <= w / 2 and abs(y - cy) <= h / 2:
-                return idx
+        """x,y 是 Unity 坐标。"""
+        for i in range(6, 0, -1):
+            p = self.pieces[i]
+            if p.placed:
+                continue
+            px, py = p.pos
+            w, h = p.size
+            if px <= x <= px + w and py <= y <= py + h:
+                return i
         return None
 
-    # 门：拼完之后才出现，点了才弹窗
-    def gate_rect(self):
-        return (CANVAS_W / 2, 296, 156, 272)
-
     def gate_at(self, x, y):
-        if not self.gate_ready:
+        """拼完之后整扇门都能点（场景里 Button 就挂在 Gate 上）。"""
+        if not self.gate_ready or self.phase != "play":
             return False
-        cx, cy, w, h = self.gate_rect()
-        return abs(x - cx) <= w / 2 + 12 and abs(y - cy) <= h / 2 + 12
+        return -1000 < x < 1000 and -650 < y < 620
 
-    # --- 输入
+    # --- 输入（进来的都是 Unity 坐标）
     def on_down(self, x, y):
         self.pointer = (x, y)
         if self.phase == "confirm":
@@ -282,88 +320,82 @@ class State:
             if hit == "yes":
                 self.start_glitch()
             elif hit == "no":
-                # 原版 ClosePopup 只关窗：遮罩收掉，人还在拼图界面
-                self.phase = "play"
+                self.phase = "play"        # 原版 ClosePopup 只关窗
                 self.hover_btn = None
-                self.flash = 0.12
             return
         if self.phase != "play":
             return
         if self.gate_at(x, y):
             self.phase = "confirm"
-            self.popup_at = time.time()
-            self.flash = 0.4
+            self.pop_in = 0.0
+            self.flash = 0.35
             play_se(SE_POPUP)
             return
         idx = self.piece_at(x, y)
         if idx is not None:
+            p = self.pieces[idx]
+            cx, cy = p.center
             self.drag = idx
+            self.grab = (x - cx, y - cy)
             play_se(SE_SELECT)
-            self.msg = ""
 
     def on_move(self, x, y):
         self.pointer = (x, y)
         if self.phase == "confirm":
             self.hover_btn = self.button_at(x, y)
             return
-        self.gate_hover = self.gate_at(x, y)
-        self.hover_slot = None
-        if self.drag is not None or self.phase != "play":
+        if self.drag is not None:
+            p = self.pieces[self.drag]
+            p.pos = [x - self.grab[0] - p.size[0] / 2, y - self.grab[1] - p.size[1] / 2]
             return
-        for s in self.slots:
-            if s.placed:
-                continue
-            cx, cy, w, h = s.box
-            if abs(x - cx) < w / 2 and abs(y - cy) < h / 2:
-                self.hover_slot = s
-                break
+        self.hover_piece = self.piece_at(x, y)
+        self.gate_hover = self.gate_at(x, y)
 
     def on_up(self, x, y):
         if self.drag is None:
             return
         idx, self.drag = self.drag, None
-        best, bestd = None, 1e9
-        for s in self.slots:
-            if s.placed:
-                continue
-            d = math.hypot(x - s.box[0], y - s.box[1])
-            if d < bestd:
-                best, bestd = s, d
-        if best and bestd < SNAP_DIST and best.idx == idx:
-            best.placed = True
-            best.pop = 0.0
-            if idx in self.tray:
-                self.tray.remove(idx)
-            self.msg = ""
-            if not self.tray:
+        p = self.pieces[idx]
+        cx, cy = p.center
+        tx, ty = target_center(idx)
+        if math.hypot(cx - tx, cy - ty) < SNAP_DIST:
+            p.placed = True
+            p.pop = 0.0
+            p.pos = list(TARGETS[idx][:2])
+            if self.placed_count() == 6:
                 play_se(SE_LAST)
                 self.gate_ready = True
                 self.gate_pop = 0.0
             else:
                 play_se(SE_PLACE)
         else:
-            self.shake = 0.22       # 放错不罚，残片回托盘
+            pass          # 放错静默回位，原版就是这样
 
     # --- 更新
     def update(self, dt):
-        for s in self.slots:
-            if s.placed and s.pop < 1.0:
-                s.pop = min(1.0, s.pop + dt * 6.0)
+        for p in self.pieces.values():
+            if p.placed and p.pop < 1.0:
+                p.pop = min(1.0, p.pop + dt * 6.0)
+            if not p.placed and self.drag != p.idx:
+                if abs(p.pos[0] - p.home[0]) > 0.4 or abs(p.pos[1] - p.home[1]) > 0.4:
+                    k = min(1.0, dt * 9.0)
+                    p.pos[0] += (p.home[0] - p.pos[0]) * k
+                    p.pos[1] += (p.home[1] - p.pos[1]) * k
+        if self.phase == "confirm":
+            self.pop_in = min(1.0, self.pop_in + dt)
         if self.flash > 0:
             self.flash = max(0.0, self.flash - dt * 2.2)
-        if self.shake > 0:
-            self.shake = max(0.0, self.shake - dt)
         if self.gate_ready and self.gate_pop < 1.0:
             self.gate_pop = min(1.0, self.gate_pop + dt * 1.6)
         if self.phase in ("glitch", "done"):
             self.glitch = max(0.0, self.glitch - dt * 0.55)
             self.reveal = min(1.0, self.reveal + dt * 0.9)
-            for p in self.particles:
-                p[0] += p[2] * dt
-                p[1] += p[3] * dt
-                p[3] += 120 * dt
-                p[4] -= dt
-            self.particles = [p for p in self.particles if p[4] > 0]
+            for q in self.particles:
+                q[0] += q[2] * dt
+                q[1] += q[3] * dt
+                q[3] += 140 * dt
+                q[4] -= dt
+            self.particles = [q for q in self.particles if q[4] > 0]
 
     def start_glitch(self):
         self.phase = "glitch"
@@ -371,22 +403,16 @@ class State:
         self.flash = 0.6
         play_se(SE_GLITCH)
         rnd = random.Random(7)
-        for _ in range(140):
-            self.particles.append([rnd.uniform(240, 840), rnd.uniform(280, 430),
-                                   rnd.uniform(-170, 170), rnd.uniform(-280, -40),
-                                   rnd.uniform(0.6, 1.9)])
+        for _ in range(160):
+            self.particles.append([rnd.uniform(-420, 420), rnd.uniform(-120, 260),
+                                   rnd.uniform(-200, 200), rnd.uniform(-300, -60),
+                                   rnd.uniform(0.6, 2.0)])
 
-    # --- 弹窗
-    def panel_rect(self):
-        w, h = 900, 344
-        return (CANVAS_W - w) // 2, (CANVAS_H - h) // 2 + 6, w, h
-
+    # --- 弹窗按钮（Unity 坐标）
     def button_rects(self):
-        px, py, pw, ph = self.panel_rect()
-        bw, bh, gap = 300, 84, 36
-        y = py + ph - bh - 34
-        return {"no": (px + pw / 2 - bw - gap / 2, y, bw, bh),
-                "yes": (px + pw / 2 + gap / 2, y, bw, bh)}
+        x, y, w, h = POP_BTN
+        left, bottom = x - w / 2, y - h / 2
+        return {"no": (left, bottom, w / 2, h), "yes": (left + w / 2, bottom, w / 2, h)}
 
     def button_at(self, x, y):
         for key, (bx, by, bw, bh) in self.button_rects().items():
@@ -396,253 +422,217 @@ class State:
 
 
 # ---------------------------------------------------------------- 绘制
-_BG_CACHE = {}
+def _paste_unity(canvas, img, left_bottom, size=None):
+    """按 Unity 左下角坐标贴图。"""
+    px, py = U(left_bottom[0], left_bottom[1])
+    if size:
+        w = max(1, int(size[0] * S))
+        h = max(1, int(size[1] * S))
+        img = img.resize((w, h), Image.LANCZOS)
+    return canvas.alpha_composite(img, (int(px), int(py - img.height)))
 
 
 def make_background(size):
-    if size in _BG_CACHE:
-        return _BG_CACHE[size].copy()
     w, h = size
-    img = Image.new("RGB", (w, h), BG)
-    grad = Image.new("L", (1, h))
-    for y in range(h):
-        grad.putpixel((0, y), int(26 * (1 - y / h) ** 2))
-    img = Image.composite(Image.new("RGB", (w, h), (20, 24, 38)), img, grad.resize((w, h)))
-    rnd = random.Random(3)
-    noise = Image.new("L", (w // 2, h // 2))
-    noise.putdata([rnd.randint(0, 255) for _ in range((w // 2) * (h // 2))])
-    noise = noise.resize((w, h), Image.BILINEAR)
-    out = ImageChops.add(img, Image.merge("RGB", (noise.point(lambda v: v // 22),) * 3)).convert("RGBA")
-    _BG_CACHE[size] = out
-    return out.copy()
+    img = Image.new("RGBA", (w, h), (5, 6, 9, 255))
+    return img
 
 
-def _art_fragment(assets, idx, size):
-    mx, my, mw, mh = MOSAIC
-    if assets.cover is None:
-        return None
-    if assets._cover_scaled is None:
-        assets._cover_scaled = _fit(assets.cover, mw, mh)
-    cx, cy, w, h = SLOT_BOXES[idx]
-    left = (cx - w / 2 - mx) / mw * assets._cover_scaled.width
-    top = (cy - h / 2 - my) / mh * assets._cover_scaled.height
-    box = (int(left), int(top),
-           int(left + w / mw * assets._cover_scaled.width),
-           int(top + h / mh * assets._cover_scaled.height))
-    return assets._cover_scaled.crop(box).resize((max(1, size[0]), max(1, size[1])), Image.LANCZOS)
+def _grow_alpha(im, n):
+    """把形状往外撑 n 像素，让拼合的缝变细；颜色沿用原图。"""
+    if n <= 0:
+        return im
+    w, h = im.size
+    big = Image.new("RGBA", (w + 2 * n, h + 2 * n), (0, 0, 0, 0))
+    big.paste(im, (n, n))
+    al = big.getchannel("A").filter(ImageFilter.MaxFilter(2 * n + 1))
+    rgb = big.copy()
+    rgb.putalpha(al)
+    return rgb
 
 
-def draw_piece(canvas, assets, idx, center, size, alpha=1.0, glow=True, bright=1.0):
-    src = assets.pieces[idx]
-    if src is None:
+def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0):
+    art = a.pieces[idx - 1]
+    if art is None:
         return
-    w, h = int(size[0]), int(size[1])
-    key = (idx, w, h)
-    if key not in assets._piece_cache:
-        scaled = _fit(src, w, h)
-        mask = scaled.getchannel("A")
-        rim = scaled.convert("L").point(lambda v: int((v / 255.0) ** 2 * 255))
-        base = Image.new("RGBA", scaled.size, (12, 16, 24, 255))
-        frag = _art_fragment(assets, idx, scaled.size)
-        fill = frag.convert("RGBA") if frag else Image.new("RGBA", scaled.size, (208, 220, 240, 255))
-        base = Image.composite(fill, base, mask)
-        white = Image.new("RGBA", scaled.size, (245, 248, 255, 255))
-        white.putalpha(rim)
-        base = Image.alpha_composite(base, white)
-        base.putalpha(mask)          # 只留残片形状，外面必须透掉
-        assets._piece_cache[key] = (base, mask)
-    base, mask = assets._piece_cache[key]
-    if bright < 1.0:
-        base = Image.alpha_composite(base, Image.new("RGBA", base.size, (0, 0, 0, int(255 * (1 - bright)))))
+    w = max(1, int(size[0] * S))
+    h = max(1, int(size[1] * S))
+    im = art.resize((w, h), Image.LANCZOS)
+    if grow:
+        im = _grow_alpha(im, grow)
+        w, h = im.size
     if alpha < 1.0:
-        base = base.copy()
-        base.putalpha(base.getchannel("A").point(lambda v: int(v * alpha)))
-    if glow:
-        halo = Image.new("RGBA", base.size, (130, 180, 255, 0))
-        halo.putalpha(mask.filter(ImageFilter.GaussianBlur(7)).point(lambda v: int(v * 0.5 * alpha)))
-        canvas.alpha_composite(halo, (int(center[0] - halo.width / 2), int(center[1] - halo.height / 2)))
-    canvas.alpha_composite(base, (int(center[0] - base.width / 2), int(center[1] - base.height / 2)))
+        im = im.copy()
+        im.putalpha(im.getchannel("A").point(lambda v: int(v * alpha)))
+    px, py = U(left_bottom[0], left_bottom[1])
+    if lift:                       # 拖着的时候给一点外发光，原版是靠 shader，这里用近似
+        glow = Image.new("RGBA", (w + 40, h + 40), (120, 180, 255, 0))
+        pad = Image.new("L", (w + 40, h + 40), 0)
+        pad.paste(im.getchannel("A"), (20, 20))
+        glow.putalpha(pad.filter(ImageFilter.GaussianBlur(10)).point(lambda v: int(v * 0.55)))
+        canvas.alpha_composite(glow, (int(px - 20), int(py - h - 20)))
+    canvas.alpha_composite(im, (int(px), int(py - h)))
 
 
-def draw_slot(canvas, assets, idx, box, highlight=False):
-    src = assets.pieces[idx]
-    if src is None:
-        return
-    cx, cy, w, h = box
-    key = (idx, int(w), int(h))
-    if key not in assets._slot_cache:
-        scaled = _fit(src, int(w), int(h))
-        edge = scaled.getchannel("A").point(lambda v: 255 if v > 60 else 0)
-        edge = edge.filter(ImageFilter.FIND_EDGES).filter(ImageFilter.GaussianBlur(0.7))
-        assets._slot_cache[key] = edge
-    edge = assets._slot_cache[key]
-    color = (150, 210, 255, 235) if highlight else (104, 118, 146, 120)
-    line = Image.new("RGBA", edge.size, color)
-    line.putalpha(edge.point(lambda v: int(v * (1.0 if highlight else 0.5))))
-    canvas.alpha_composite(line, (int(cx - line.width / 2), int(cy - line.height / 2)))
-
-
-def draw_reveal(canvas, st):
-    """拼上的区域用 C 剪影把真曲绘慢慢显出来。"""
+def draw_face(canvas, st, t):
+    """拼上的那块玻璃透出背后的人：用碎片自身的形状当遮罩，位置就用 _Targets。"""
     a = st.a
-    if a.cover is None or not any(s.placed for s in st.slots):
+    if a.cover is None:
         return
-    mx, my, mw, mh = MOSAIC
-    if a._cover_plate is None:
-        cov = _fit(a.cover, mw, mh)
-        plate = Image.new("RGBA", (mw, mh), (0, 0, 0, 0))
-        plate.alpha_composite(cov, ((mw - cov.width) // 2, (mh - cov.height) // 2))
-        a._cover_plate = plate
-    layer = Image.new("RGBA", (mw, mh), (0, 0, 0, 0))
-    for s in st.slots:
-        if not s.placed or s.pop <= 0:
+    done = [p for p in st.pieces.values() if p.placed and p.pop > 0]
+    if not done:
+        return
+    FW, FH = 505.0, 713.8
+    FX, FY = 4.0 - FW / 2, 71.0 - FH / 2     # 左下角
+    face = _fit(a.cover, FW * S, FH * S)
+    for p in done:
+        x, y, w, h = TARGETS[p.idx]
+        u0 = max(0.0, (x - FX) / FW)
+        v0 = max(0.0, (y - FY) / FH)
+        u1 = min(1.0, (x + w - FX) / FW)
+        v1 = min(1.0, (y + h - FY) / FH)
+        if u1 <= u0 or v1 <= v0:
             continue
-        sil = a.silhouettes[s.idx]
-        if sil is None:
+        box = (int(u0 * face.width), int((1 - v1) * face.height),
+               int(u1 * face.width), int((1 - v0) * face.height))
+        if box[2] <= box[0] or box[3] <= box[1]:
             continue
-        if s.idx not in a._sil_cache:
-            a._sil_cache[s.idx] = sil.resize((mw, mh), Image.LANCZOS).getchannel("A")
-        amt = a._sil_cache[s.idx].point(lambda v, k=s.pop: int(v * 0.5 * k))
-        frag = a._cover_plate.copy()
-        frag.putalpha(amt)
-        layer = Image.alpha_composite(layer, frag)
-    canvas.alpha_composite(layer, (mx, my))
+        frag = face.crop(box).resize((max(1, int(w * S)), max(1, int(h * S))), Image.LANCZOS)
+        mask = a.pieces[p.idx - 1]
+        if mask is not None:
+            m = mask.resize(frag.size, Image.LANCZOS).getchannel("A")
+            frag.putalpha(m.point(lambda v, k=p.pop: int(v * k)))
+        px, py = U(x, y)
+        canvas.alpha_composite(frag, (int(px), int(py - frag.height)))
 
 
 def draw_gate(canvas, st, t):
-    """拼完之后浮出来的门，点它才弹窗。"""
-    cx, cy, w, h = st.gate_rect()
-    k = st.gate_pop
-    pulse = 0.5 + 0.5 * math.sin(t * 2.4)
-    lit = 1.0 if st.gate_hover else 0.34 + 0.22 * pulse
-    w *= 0.92 + 0.08 * k
-    h *= 0.92 + 0.08 * k
-
-    # 拼好的图压暗，把注意力让给门
-    scrim = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    d0 = ImageDraw.Draw(scrim)
-    a = int(150 * k)
-    d0.rectangle([MOSAIC[0] - 6, MOSAIC[1] - 6, MOSAIC[0] + MOSAIC[2] + 6, MOSAIC[1] + MOSAIC[3] + 6],
-                 fill=(4, 5, 8, a))
-    canvas.alpha_composite(scrim)
-
-    x0, y0, x1, y1 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
-    glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    dg = ImageDraw.Draw(glow)
-    dg.rectangle([x0, y0, x1, y1], fill=(150, 200, 255, int(26 + 40 * lit * k)))
-    glow = glow.filter(ImageFilter.GaussianBlur(26))
-    canvas.alpha_composite(glow)
-
-    d = ImageDraw.Draw(canvas)
-    line = (200, 226, 255, int(120 + 120 * lit))
-    d.rectangle([x0, y0, x1, y1], outline=line, width=2)
-    d.line([(cx, y0 + 6), (cx, y1 - 6)], fill=(255, 255, 255, int(90 + 130 * lit)), width=2)
-    d.arc([x0 + 40, cy - 30, x1 - 40, cy + 30], 200, 340, fill=(190, 214, 255, int(90 * lit)), width=2)
-    if st.gate_hover:
-        d.text((cx - 30, y1 + 14), "点击 · 开", font=st.a.font_s, fill=(210, 226, 255))
-
-
-def draw_mosaic_frame(canvas):
-    mx, my, mw, mh = MOSAIC
-    d = ImageDraw.Draw(canvas)
-    c = (96, 108, 132, 140)
-    L = 22
-    for (x, y, dx, dy) in [(mx, my, 1, 1), (mx + mw, my, -1, 1),
-                           (mx, my + mh, 1, -1), (mx + mw, my + mh, -1, -1)]:
-        d.line([(x, y), (x + dx * L, y)], fill=c, width=1)
-        d.line([(x, y), (x, y + dy * L)], fill=c, width=1)
+    """整扇门：Gate_F 铺屏，拼完后 HL 亮起来。"""
+    a = st.a
+    if a.gate:
+        _paste_unity(canvas, a.gate, (-1051.5, -680.5), (2103.0, 1221.0))
+    if st.gate_ready and a.gate_light:
+        k = st.gate_pop
+        pulse = 0.55 + 0.45 * math.sin(t * 2.2)
+        lit = 1.0 if st.gate_hover else 0.45 + 0.35 * pulse
+        img = _fit(a.gate_light, 938 * S, 1248.5 * S)
+        img = img.copy()
+        img.putalpha(img.getchannel("A").point(lambda v: int(v * k * lit)))
+        px, py = U(-3.8, 90.24)
+        canvas.alpha_composite(img, (int(px - img.width / 2), int(py - img.height / 2)))
 
 
 def render(st, t=0.0):
     a = st.a
     canvas = make_background((CANVAS_W, CANVAS_H))
-    shake_x = int(math.sin(st.shake * 90) * 6 * st.shake / 0.22) if st.shake > 0 else 0
+    if st.phase in ("glitch", "done"):
+        return render_glitch(canvas, st, t).convert("RGB")
+    draw_gate(canvas, st, t)
 
-    draw_mosaic_frame(canvas)
-    draw_reveal(canvas, st)
-    for s in st.slots:
-        if s.placed:
-            cx, cy, w, h = s.box
-            k = 1.0 + 0.12 * (1 - s.pop) if s.pop < 1 else 1.0
-            draw_piece(canvas, a, s.idx, (cx + shake_x, cy), (w * k, h * k))
-        else:
-            draw_slot(canvas, a, s.idx, s.box, highlight=(st.hover_slot is s))
-
+    # 拼图区先铺黑：碎片之间的缝透出来是暗的，不是门框的白
+    bx0 = min(TARGETS[i][0] for i in TARGETS)
+    by0 = min(TARGETS[i][1] for i in TARGETS)
+    bx1 = max(TARGETS[i][0] + TARGETS[i][2] for i in TARGETS)
+    by1 = max(TARGETS[i][1] + TARGETS[i][3] for i in TARGETS)
     if st.gate_ready:
-        draw_gate(canvas, st, t)
+        px0, py0 = U(bx0, by1)
+        ImageDraw.Draw(canvas).rectangle(
+            [px0, py0, px0 + (bx1 - bx0) * S, py0 + (by1 - by0) * S], fill=(0, 0, 0))
 
-    for idx, pos, size in st.tray_layout():
-        if st.drag == idx:
+    for i in range(1, 7):
+        p = st.pieces[i]
+        if p.placed:
+            x, y, w, h = TARGETS[i]
+            k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
+            draw_piece(canvas, a, i, (x, y), (w * k, h * k))
+    draw_face(canvas, st, t)
+    for i in range(1, 7):
+        p = st.pieces[i]
+        if p.placed:
             continue
-        draw_piece(canvas, a, idx, pos, size, alpha=0.9, bright=0.55)
-
-    if st.drag is not None:
-        s = st.slots[st.drag]
-        draw_piece(canvas, a, st.drag, (st.pointer[0], st.pointer[1] - 10), (s.box[2], s.box[3]))
-
-    draw_hud(canvas, st)
+        draw_piece(canvas, a, i, p.pos, p.size, alpha=0.96 if st.drag == i else 0.88,
+                   lift=(st.drag == i or st.hover_piece == i))
 
     if st.flash > 0:
         canvas = Image.alpha_composite(
-            canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(220 * min(1, st.flash)))))
+            canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(180 * min(1, st.flash)))))
 
     if st.phase == "confirm":
         canvas = render_popup(canvas, st)
-    if st.phase in ("glitch", "done"):
-        canvas = render_glitch(canvas, st, t)
     return canvas.convert("RGB")
 
 
-def draw_hud(canvas, st):
-    d = ImageDraw.Draw(canvas)
-    a = st.a
-    d.text((44, 34), "CHAPTER 9 / PHASE 2", font=a.font_s, fill=(128, 140, 165))
-    d.text((CANVAS_W - 132, 30), "009", font=a.font_l, fill=(38, 44, 58))
-    d.text((44, 58), "残片 · 拼合", font=a.font_l, fill=INK)
-    tip = st.msg or ("门开了，点它" if st.gate_ready and st.phase == "play" else "")
-    if tip:
-        d.text((44, 100), tip, font=a.font_s, fill=(150, 162, 188))
-    total = len(st.slots)
-    done = sum(1 for s in st.slots if s.placed)
-    for i in range(total):
-        x = CANVAS_W - 44 - (total - i) * 14
-        d.ellipse([x, 92, x + 7, 99], fill=(150, 210, 255) if i < done else (54, 60, 78))
-    d.text((44, CANVAS_H - 34), "ESC 关闭", font=a.font_s, fill=(70, 78, 96))
-
-
 def render_popup(canvas, st):
-    """内容警告窗：底板和按钮都用的游戏原图。"""
+    """警告窗：底板、位置、按钮宽度全按 PopupCanvas/Window 的数值。"""
     a = st.a
-    canvas = Image.alpha_composite(canvas, Image.new("RGBA", canvas.size, (0, 0, 0, 176)))
-    px, py, pw, ph = st.panel_rect()
+    k = min(1.0, max(0.0, st.pop_in / 0.18))
+    canvas = Image.alpha_composite(
+        canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(228 * k))))
+
+    # BG0：1x994 竖条，横向拉满，纵向居中（PopupCanvas/BG0 的锚点就是这么设的）
+    if a.popup_bg0:
+        b0 = a.popup_bg0.resize((CANVAS_W, max(1, int(994 * S))), Image.BILINEAR)
+        canvas.alpha_composite(b0, (0, (CANVAS_H - b0.height) // 2))
+
+    # BG1：1920x595，挂在 y+23
+    bx, by, bw, bh = POP_BG1
+    pw, ph = bw * S, bh * S
+    px, py = U(bx, by)
+    left, top = int(px - pw / 2), int(py - ph / 2 + (1 - k) * 26)
     if a.popup_bg:
-        panel = _fit(a.popup_bg, pw - 8, ph - 8)
-        plate = Image.new("RGBA", (pw, ph), (9, 11, 17, 242))
-        plate.alpha_composite(panel, ((pw - panel.width) // 2, (ph - panel.height) // 2))
+        plate = a.popup_bg.resize((int(pw), int(ph)), Image.LANCZOS)
+        # 上下边缘羽化，别留硬边
+        ph2 = plate.height
+        band = max(1, ph2 // 5)
+        fade = Image.new("L", (1, ph2), 255)
+        for i in range(band):
+            v = int(255 * i / band)
+            fade.putpixel((0, i), v)
+            fade.putpixel((0, ph2 - 1 - i), v)
+        fade = fade.resize(plate.size, Image.BILINEAR)
+        plate.putalpha(ImageChops.multiply(plate.getchannel("A"), fade))
     else:
-        plate = Image.new("RGBA", (pw, ph), (16, 18, 26, 235))
-    canvas.alpha_composite(plate, (px, py))
+        plate = Image.new("RGBA", (int(pw), int(ph)), (10, 12, 18, 245))
+    canvas.alpha_composite(plate, (left, top))
 
     d = ImageDraw.Draw(canvas)
-    d.line([(px + 34, py + 96), (px + pw - 34, py + 96)], fill=(120, 140, 180, 110), width=1)
-    d.text((px + 34, py + 30), TXT_TITLE, font=a.font_xl, fill=(238, 242, 250))
-    d.text((px + pw - 260, py + 46), "CONTENT WARNING", font=a.font_s, fill=(96, 110, 140))
-    y = py + 124
-    for line in _wrap(TXT_BODY, a.font_m, pw - 84):
-        d.text((px + 40, y), line, font=a.font_m, fill=(196, 206, 226))
-        y += 31
 
-    for key, label in (("no", TXT_NO), ("yes", TXT_YES)):
-        bx, by, bw, bh = st.button_rects()[key]
-        hover = st.hover_btn == key
-        face = a.button_face(int(bw), int(bh), hover)
-        canvas.alpha_composite(face, (int(bx), int(by)))
-        tw = a.font_m.getlength(label)
-        d.text((bx + (bw - tw) / 2, by + bh / 2 - 13), label, font=a.font_m,
-               fill=(214, 32, 44) if hover else (24, 27, 36))
-        if (st.hover_btn or "no") == key:      # 默认停在「不同意并退出」
-            d.line([(bx + bw * 0.28, by + bh - 9), (bx + bw * 0.72, by + bh - 9)],
-                   fill=(214, 32, 44, 220), width=2)
+    def put(txt, xy, font, fill):
+        w = font.getlength(txt)
+        cx, cy = U(xy[0], xy[1])
+        d.text((cx - w / 2, cy - font.size * 0.62), txt, font=font, fill=fill)
+
+    put(TXT_TITLE, POP_TITLE, a.font_xl, (242, 245, 252))
+    put(TXT_C1, POP_C1, a.font_m, (216, 224, 238))
+    put(TXT_C2, POP_C2, a.font_m, (238, 242, 250))
+
+    # 底部三条警告（Warnings 组挂在 Window 下，底锚 y=90~170）
+    small = a.font_xs
+    for txt, uy, col in ((TXT_WT, -352, (198, 204, 216)),
+                         (TXT_W1, -382, (146, 152, 166)),
+                         (TXT_W2, -407, (146, 152, 166)),
+                         (TXT_W3, -432, (146, 152, 166))):
+        fw = small.getlength(txt)
+        cx, cy = U(0, uy)
+        d.text((cx - fw / 2, cy - small.size * 0.62), txt, font=small, fill=col)
+
+    # 按钮：458x140 整条，左半「否」右半「是」
+    x, y, w, h = POP_BTN
+    lx, ly = U(x - w / 2, y + h / 2)
+    face = a.button_face(int(w * S), int(h * S))
+    canvas.alpha_composite(face, (int(lx), int(ly)))
+    if a.btn_line:
+        line = a.btn_line.resize((int(1920 * S), max(1, int(79 * S))), Image.LANCZOS)
+        canvas.alpha_composite(line, (0, int(U(0, y - 39.5)[1])))
+    for key, label, side in (("no", TXT_NO, 0), ("yes", TXT_YES, 1)):
+        if st.hover_btn == key:
+            hl = Image.new("RGBA", (int(w * S / 2), int(h * S)), (255, 190, 190, 70))
+            canvas.alpha_composite(hl, (int(lx + side * w * S / 2), int(ly)))
+        f = a.font_l
+        tw = f.getlength(label)
+        cx = lx + w * S / 4 + side * w * S / 2
+        d.text((cx - tw / 2, ly + h * S / 2 - f.size * 0.62), label, font=f,
+               fill=(186, 24, 36) if st.hover_btn == key else (22, 25, 34))
     return canvas
 
 
@@ -650,53 +640,48 @@ def render_glitch(canvas, st, t):
     a = st.a
     g = st.glitch
     if a.cover:
-        cov = _fit(a.cover, CANVAS_W - 260, CANVAS_H - 240)
-        alpha = int(255 * (0.25 + 0.75 * st.reveal))
+        cov = _cover(a.cover, CANVAS_W, CANVAS_H)
+        alpha = int(255 * (0.2 + 0.8 * st.reveal))
+        cov = cov.copy()
         cov.putalpha(cov.getchannel("A").point(lambda v: int(v * alpha / 255)))
-        canvas = Image.alpha_composite(canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(150 * (1 - st.reveal)))))
-        canvas.alpha_composite(cov, ((CANVAS_W - cov.width) // 2, (CANVAS_H - cov.height) // 2 - 10))
+        canvas = Image.alpha_composite(canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(160 * (1 - st.reveal)))))
+        canvas.alpha_composite(cov, (0, 0))
 
     if a.glyph:
-        gl = _fit(a.glyph, 620, 200)
-        amp = int(14 * g) + 2
+        gl = _fit(a.glyph, CANVAS_W * 0.56, CANVAS_H * 0.32)
+        amp = int(16 * g) + 2
         rnd = random.Random(int(t * 30))
         dx, dy = rnd.randint(-amp, amp), rnd.randint(-amp // 2, amp // 2)
         scrim = Image.new("L", (CANVAS_W, CANVAS_H), 0)
-        ImageDraw.Draw(scrim).ellipse([CANVAS_W / 2 - 400, CANVAS_H / 2 - 120,
-                                       CANVAS_W / 2 + 400, CANVAS_H / 2 + 150], fill=150)
+        ImageDraw.Draw(scrim).ellipse([CANVAS_W / 2 - 420, CANVAS_H / 2 - 130,
+                                       CANVAS_W / 2 + 420, CANVAS_H / 2 + 150], fill=155)
         scrim = scrim.filter(ImageFilter.GaussianBlur(70))
         canvas = Image.alpha_composite(canvas, Image.merge(
             "RGBA", (Image.new("L", canvas.size, 0),) * 3 + (scrim,)))
-        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        for img, col, ox, oy in [(gl, BLUE + (255,), dx * 2, dy),
-                                 (gl, RED + (255,), -dx * 2, -dy),
-                                 (gl, (240, 244, 255, 255), 0, 0)]:
-            tint = Image.new("RGBA", img.size, col)
-            tint.putalpha(img.getchannel("A"))
-            layer.alpha_composite(tint, (int((CANVAS_W - img.width) / 2 + ox),
-                                        int(CANVAS_H / 2 - img.height / 2 + 46 + oy)))
-        canvas = Image.alpha_composite(canvas, layer)
+        for col, ox, oy in ((BLUE + (255,), dx * 2, dy), (RED + (255,), -dx * 2, -dy),
+                            ((240, 244, 255, 255), 0, 0)):
+            tint = Image.new("RGBA", gl.size, col)
+            tint.putalpha(gl.getchannel("A"))
+            canvas.alpha_composite(tint, (int((CANVAS_W - gl.width) / 2 + ox),
+                                          int(CANVAS_H / 2 - gl.height / 2 + 40 + oy)))
 
+    d = ImageDraw.Draw(canvas)
     for x, y, vx, vy, life in st.particles:
-        s = max(1, int(3 * min(1, life)))
+        px, py = U(x, y)
+        s2 = max(1, int(4 * min(1, life)))
         c = RED if (int(x + y) % 3) else BLUE
-        ImageDraw.Draw(canvas).rectangle([x, y, x + s, y + s], fill=c + (200,))
+        d.rectangle([px, py, px + s2, py + s2], fill=c + (200,))
 
     if g > 0.05:
         rnd = random.Random(int(t * 24))
-        for _ in range(int(6 * g)):
-            y = rnd.randint(0, CANVAS_H - 8)
-            h = rnd.randint(1, 5)
-            strip = canvas.crop((0, y, CANVAS_W, y + h))
-            canvas.paste(strip, (rnd.randint(-30, 30), y))
-
-    if st.phase == "done":
-        d = ImageDraw.Draw(canvas)
-        d.text((CANVAS_W / 2 - 78, CANVAS_H - 108), "已解锁 · ハテ", font=st.a.font_m, fill=(236, 240, 250))
+        for _ in range(int(7 * g)):
+            yy = rnd.randint(0, CANVAS_H - 8)
+            hh = rnd.randint(1, 6)
+            strip = canvas.crop((0, yy, CANVAS_W, yy + hh))
+            canvas.paste(strip, (rnd.randint(-34, 34), yy))
     return canvas
 
 
-# ---------------------------------------------------------------- Windows 外壳
 class Win32Shell:
     WS_POPUP = 0x80000000
     WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST = 0x00080000, 0x00000080, 0x00000008
@@ -774,18 +759,15 @@ class Win32Shell:
 
         def proc(hwnd, msg, wp, lp):
             if msg == self.WM_MOUSEMOVE:
-                st.on_move(*xy(lp))
+                st.on_move(*to_unity(*xy(lp)))
             elif msg == self.WM_LBUTTONDOWN:
-                st.on_down(*xy(lp))
+                st.on_down(*to_unity(*xy(lp)))
             elif msg == self.WM_LBUTTONUP:
-                st.on_up(*xy(lp))
+                st.on_up(*to_unity(*xy(lp)))
             elif msg == self.WM_KEYDOWN and wp == 0x1B:
                 self.u.DestroyWindow(hwnd)
             elif msg == self.WM_TIMER:
                 st.update(1.0 / FPS)
-                if st.phase == "exit":
-                    self.u.DestroyWindow(hwnd)
-                    return 0
                 self._present(render(st, time.time() - st.t0))
             elif msg == self.WM_DESTROY:
                 self.u.PostQuitMessage(0)
@@ -856,9 +838,9 @@ class TkShell:
         item = canvas.create_image(0, 0, anchor="nw")
         self._photo = None
 
-        canvas.bind("<Motion>", lambda e: st.on_move(e.x, e.y))
-        canvas.bind("<ButtonPress-1>", lambda e: st.on_down(e.x, e.y))
-        canvas.bind("<ButtonRelease-1>", lambda e: st.on_up(e.x, e.y))
+        canvas.bind("<Motion>", lambda e: st.on_move(*to_unity(e.x, e.y)))
+        canvas.bind("<ButtonPress-1>", lambda e: st.on_down(*to_unity(e.x, e.y)))
+        canvas.bind("<ButtonRelease-1>", lambda e: st.on_up(*to_unity(e.x, e.y)))
         root.bind("<Escape>", lambda e: root.destroy())
         canvas.focus_set()
 
@@ -866,9 +848,6 @@ class TkShell:
             if not root.winfo_exists():
                 return
             st.update(1.0 / FPS)
-            if st.phase == "exit":
-                root.destroy()
-                return
             img = render(st, time.time() - st.t0).convert("RGB")
             self._photo = tk.PhotoImage(data=self._ppm(img), format="PPM")
             canvas.itemconfig(item, image=self._photo)
@@ -883,46 +862,41 @@ def preview(out_dir, fps=30, seconds=11.0):
     os.makedirs(out_dir, exist_ok=True)
     st = State(Assets())
 
-    # 每块：按下时刻、松手时刻；中间指针从托盘线性拖到对应凹槽
     plan = []
-    t = 0.7
-    for i in range(6):
-        plan.append((i, t, t + 0.62))
-        t += 0.78
-    gate_t = plan[-1][2] + 0.85        # 拼完，门浮出来，等一下再点
-    popup_t = gate_t
-    yes_t = gate_t + 1.15
+    t = 0.8
+    for i in range(1, 7):
+        plan.append((i, t, t + 0.7))
+        t += 0.85
+    gate_t = plan[-1][2] + 0.9
+    yes_t = gate_t + 1.2
 
     total = int(fps * seconds)
     for f in range(total):
         now = f / fps
         for idx, t0, t1 in plan:
+            p = st.pieces[idx]
             if t0 <= now < t1:
-                a0 = st.tray_pos(idx) or (CANVAS_W / 2, TRAY_Y)
-                tgt = st.slots[idx].box
-                k = (now - t0) / (t1 - t0)
-                k = min(1.0, k * 1.15)
-                if st.drag is None and not st.slots[idx].placed:
-                    st.on_down(*a0)
+                sx, sy = p.home[0] + p.size[0] / 2, p.home[1] + p.size[1] / 2
+                tx, ty = target_center(idx)
+                k = min(1.0, (now - t0) / (t1 - t0) * 1.1)
+                if st.drag is None and not p.placed:
+                    st.on_down(sx, sy)
                 if st.drag == idx:
-                    st.pointer = (a0[0] + (tgt[0] - a0[0]) * k,
-                                  a0[1] + (tgt[1] - a0[1]) * k)
+                    st.on_move(sx + (tx - sx) * k, sy + (ty - sy) * k)
             elif st.drag == idx and now >= t1:
-                st.on_up(st.slots[idx].box[0], st.slots[idx].box[1])
+                st.on_up(*target_center(idx))
         if st.gate_ready and st.phase == "play" and now >= gate_t:
-            cx, cy = st.gate_rect()[:2]
-            st.pointer = (cx, cy)
             st.gate_hover = True
-            st.on_down(cx, cy)
+            st.on_down(0.0, 100.0)
         if st.phase == "confirm":
-            st.hover_btn = "yes" if now >= yes_t - 0.25 else None
+            st.hover_btn = "yes" if now >= yes_t - 0.3 else None
             if now >= yes_t:
                 st.start_glitch()
         if st.phase == "glitch" and now > yes_t + 2.2:
             st.phase = "done"
         st.update(1.0 / fps)
         render(st, now).save(os.path.join(out_dir, f"f{f:05d}.png"))
-    print("帧数", total, "弹窗", round(popup_t, 2), "同意", round(yes_t, 2))
+    print("帧数", total, "弹窗", round(gate_t, 2), "同意", round(yes_t, 2))
 
 
 def main(argv):
