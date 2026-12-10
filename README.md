@@ -21,6 +21,16 @@ Windows 原生 MessageBox 卡点弹窗。一首歌放多久，屏幕就炸多久
 7. 点「是」走 `ConfirmNextStage`：故障音 + RGB 错位 + 粒子，糊出故障字和整屏曲绘，之后环境音循环
 8. 点「否」走 `ClosePopup`：窗关掉，人留在拼图界面，门还能再点，程序不退出
 
+### 怎么玩
+
+```
+python hate_puzzle.py            # 开窗，直接拖
+python hate_puzzle.py --selftest # 不开窗，把鼠标事件喂给状态机，跑一遍全流程
+```
+
+无边框置顶窗口，`Esc` 退出。六块残片从画外拖进门里，松手离槽够近就吸附，不够近自己滑回去；
+拼满门才亮，点门弹警告窗，「否」关窗接着拼，「是」进故障段。
+
 ### 这几条是怎么验出来的
 
 用 [REA](https://github.com/morluto/rea)（`rea inspect-il2cpp-metadata`）把

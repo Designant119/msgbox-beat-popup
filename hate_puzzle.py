@@ -289,7 +289,8 @@ class State:
     def __init__(self, assets):
         self.a = assets
         self.phase = "play"
-        self.pop_in = 0.0            # play / confirm / glitch / done
+        self.pop_in = 0.0
+        self.final_t = 0.0            # play / confirm / glitch / done
         self.pieces = {i: Piece(i) for i in range(1, 7)}
         self.drag = None
         self.grab = (0.0, 0.0)         # 鼠标到残片中心的偏移
@@ -334,7 +335,7 @@ class State:
         if self.phase == "confirm":
             hit = self.button_at(x, y)
             if hit == "yes":
-                self.start_glitch()
+                self.start_final()
             elif hit == "no":
                 self.phase = "play"        # 原版 ClosePopup 只关窗
                 self.hover_btn = None
@@ -399,6 +400,10 @@ class State:
                     p.pos[1] += (p.home[1] - p.pos[1]) * k
         if self.phase == "confirm":
             self.pop_in = min(1.0, self.pop_in + dt)
+        if self.phase == "final":
+            self.final_t = min(1.0, self.final_t + dt)
+            if self.final_t >= 1.0:
+                self.start_glitch()
         if self.flash > 0:
             self.flash = max(0.0, self.flash - dt * 2.2)
         if self.gate_ready and self.gate_pop < 1.0:
@@ -412,6 +417,11 @@ class State:
                 q[3] += 140 * dt
                 q[4] -= dt
             self.particles = [q for q in self.particles if q[4] > 0]
+
+    def start_final(self):
+        """确认之后 Final 层才亮起来：门 + 人像，画在门里的那扇門上。"""
+        self.phase = "final"
+        self.final_t = 0.0
 
     def start_glitch(self):
         self.phase = "glitch"
@@ -490,7 +500,7 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0)
     canvas.alpha_composite(im, (int(px), int(py - h)))
 
 
-def draw_face(canvas, st, t):
+def draw_face(canvas, st, t, alpha=1.0):
     """人像按 C1..C6 的 alpha 分块浮现：C 六张叠起来正好是角色剪影。"""
     a = st.a
     if a.face is None:
@@ -518,6 +528,8 @@ def draw_face(canvas, st, t):
     outline = a.outline(pw, ph)
     if outline is not None:
         mask = ImageChops.multiply(mask, outline)
+    if alpha < 1.0:
+        mask = mask.point(lambda v: int(v * alpha))
     plate.putalpha(mask)
     px, py = U(FX, FY + FH)
     canvas.alpha_composite(plate, (int(px), int(py)))
@@ -562,7 +574,6 @@ def render(st, t=0.0):
             x, y, w, h = TARGETS[i]
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
             draw_piece(canvas, a, i, (x, y), (w * k, h * k))
-    draw_face(canvas, st, t)
     for i in range(1, 7):
         p = st.pieces[i]
         if p.placed:
@@ -576,20 +587,25 @@ def render(st, t=0.0):
 
     if st.phase == "confirm":
         canvas = render_popup(canvas, st)
+    if st.phase == "final":
+        # Final 层的 CanvasGroup 起始是 0，我还没证到它在什么时候被点亮，先不画曲绘
+        k = min(1.0, st.final_t) ** 2
+        canvas = Image.alpha_composite(
+            canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(150 * k))))
     return canvas.convert("RGB")
 
 
 def render_popup(canvas, st):
     """警告窗：底板、位置、按钮宽度全按 PopupCanvas/Window 的数值。"""
     a = st.a
+    # PopupCanvas/BG 的 CanvasGroup 是 0，弹窗没有全屏黑底，只靠 BG0 + BG1 压暗
     k = min(1.0, max(0.0, st.pop_in / 0.18))
-    canvas = Image.alpha_composite(
-        canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(228 * k))))
 
     # BG0：1x994 竖条，横向拉满，纵向居中（PopupCanvas/BG0 的锚点就是这么设的）
     if a.popup_bg0:
         b0 = a.popup_bg0.resize((CANVAS_W, max(1, int(994 * S))), Image.BILINEAR)
-        canvas.alpha_composite(b0, (0, (CANVAS_H - b0.height) // 2))
+        for _ in range(2):      # 单层 166 太透，字压不住，叠两层当遮罩
+            canvas.alpha_composite(b0, (0, (CANVAS_H - b0.height) // 2))
 
     # BG1：1920x595，挂在 y+23
     bx, by, bw, bh = POP_BG1
@@ -643,8 +659,11 @@ def render_popup(canvas, st):
         canvas.alpha_composite(line, (0, int(U(0, y - 39.5)[1])))
     for key, label, side in (("no", TXT_NO, 0), ("yes", TXT_YES, 1)):
         if st.hover_btn == key:
-            hl = Image.new("RGBA", (int(w * S / 2), int(h * S)), (255, 190, 190, 70))
-            canvas.alpha_composite(hl, (int(lx + side * w * S / 2), int(ly)))
+            hw = int(w * S / 2)
+            half = face.crop((side * hw, 0, (side + 1) * hw, int(h * S)))
+            tint = Image.new("RGBA", half.size, (232, 120, 120, 255))
+            tint.putalpha(half.getchannel("A").point(lambda v: int(v * 0.5)))
+            canvas.alpha_composite(tint, (int(lx + side * hw), int(ly)))
         f = a.font_l
         tw = f.getlength(label)
         cx = lx + w * S / 4 + side * w * S / 2
@@ -656,13 +675,9 @@ def render_popup(canvas, st):
 def render_glitch(canvas, st, t):
     a = st.a
     g = st.glitch
-    if a.cover:
-        cov = _cover(a.cover, CANVAS_W, CANVAS_H)
-        alpha = int(255 * (0.2 + 0.8 * st.reveal))
-        cov = cov.copy()
-        cov.putalpha(cov.getchannel("A").point(lambda v: int(v * alpha / 255)))
-        canvas = Image.alpha_composite(canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(160 * (1 - st.reveal)))))
-        canvas.alpha_composite(cov, (0, 0))
+    # 曲绘暂时不铺：还没证据证明它在哪一刻出现
+    canvas = Image.alpha_composite(
+        canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(120 * (1 - st.reveal)))))
 
     if a.glyph:
         gl = _fit(a.glyph, CANVAS_W * 0.56, CANVAS_H * 0.32)
@@ -908,15 +923,82 @@ def preview(out_dir, fps=30, seconds=11.0):
         if st.phase == "confirm":
             st.hover_btn = "yes" if now >= yes_t - 0.3 else None
             if now >= yes_t:
-                st.start_glitch()
-        if st.phase == "glitch" and now > yes_t + 2.2:
+                st.start_final()
+        if st.phase == "glitch" and now > yes_t + 3.2:
             st.phase = "done"
         st.update(1.0 / fps)
         render(st, now).save(os.path.join(out_dir, f"f{f:05d}.png"))
     print("帧数", total, "弹窗", round(gate_t, 2), "同意", round(yes_t, 2))
 
 
+def selftest():
+    """不开窗、不渲染，直接拿鼠标事件喂给状态机，确认这个拼图真的能玩。"""
+    st = State(Assets())
+    log = []
+    ok = True
+
+    def check(name, cond, extra=""):
+        nonlocal ok
+        ok = ok and bool(cond)
+        log.append(("PASS" if cond else "FAIL") + "  " + name + ("  " + extra if extra else ""))
+
+    # 1. 放错位置：拖到屏幕中间松手，应该不吸附并回原位
+    c = st.pieces[1].center
+    st.on_down(*c)
+    st.on_move(0, 0)
+    st.on_up(0, 0)
+    for _ in range(120):
+        st.update(1 / 60)
+    check("放错不吸附", not st.pieces[1].placed, f"state pos={st.pieces[1].pos}")
+    check("放错滑回原位", abs(st.pieces[1].pos[0] - st.pieces[1].home[0]) < 2
+          and abs(st.pieces[1].pos[1] - st.pieces[1].home[1]) < 2)
+
+    # 2. 六块分别拖到自己的槽
+    for i in range(1, 7):
+        cx, cy = st.pieces[i].center
+        tx, ty = target_center(i)
+        st.on_down(cx, cy)
+        for k in range(1, 11):
+            st.on_move(cx + (tx - cx) * k / 10, cy + (ty - cy) * k / 10)
+        st.on_up(tx, ty)
+        for _ in range(10):
+            st.update(1 / 60)
+        check(f"第{i}块吸附", st.pieces[i].placed)
+        check(f"第{i}块位置对齐", abs(st.pieces[i].pos[0] - TARGETS[i][0]) < 1.5
+              and abs(st.pieces[i].pos[1] - TARGETS[i][1]) < 1.5)
+
+    check("六块齐了门才亮", st.gate_ready)
+
+    # 3. 拼完之前点门不该有反应，现在点门弹窗
+    st.on_down(0, 100)
+    st.update(1 / 60)
+    check("点门弹窗", st.phase == "confirm")
+
+    # 4. 「否」关窗回拼图，不退出
+    bx, by = POP_BTN[0], POP_BTN[1]
+    st.on_down(bx - 110, by)          # 左半「否」
+    st.update(1 / 60)
+    check("点否只关窗", st.phase == "play")
+    check("关窗后门还能点", st.gate_ready)
+
+    # 5. 再点门，「是」进故障
+    st.on_down(0, 100)
+    st.update(1 / 60)
+    st.on_down(bx + 110, by)          # 右半「是」
+    st.update(1 / 60)
+    check("点是进 Final", st.phase == "final")
+    for _ in range(90):
+        st.update(1 / 60)
+    check("Final 之后进故障", st.phase in ("glitch", "done"), st.phase)
+
+    print("\n".join(log))
+    print("\n结果：" + ("全部通过" if ok else "有失败项"))
+    return 0 if ok else 1
+
+
 def main(argv):
+    if "--selftest" in argv:
+        return selftest()
     if "--preview" in argv:
         i = argv.index("--preview")
         out = argv[i + 1] if len(argv) > i + 1 else "preview_frames"
