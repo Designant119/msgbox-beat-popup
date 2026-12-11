@@ -113,6 +113,7 @@ TXT_W2 = "你可以选择点击「是」后将其放置3分钟，仍可跳过内
 TXT_W3 = "点击「是」后游戏将继续。"
 TXT_YES = "是"
 TXT_NO = "否"
+GLYPH_TEXTS = [TXT_TITLE, TXT_C1, TXT_C2, TXT_WT, TXT_W1, TXT_W2, TXT_W3, TXT_YES, TXT_NO]
 
 # 屏幕下方那组 Warnings 的原文
 WARN_TITLE = "内容警告"
@@ -208,6 +209,21 @@ class Assets:
         self._sil_cache = {}
         self._btn_cache = {}
         self._outline = None
+        self._glyphs = None
+
+    def glyphs(self):
+        """崩坏用的文字碎片：弹窗每条文案各做一张白字图。"""
+        if self._glyphs is None:
+            out = []
+            for i, k in enumerate(GLYPH_TEXTS):
+                f = self.font_m if i < 3 else (self.font_xs if i < 7 else self.font_l)
+                w = int(f.getlength(k)) + 12
+                h = int(f.size * 1.45) + 8
+                img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                ImageDraw.Draw(img).text((6, 4), k, font=f, fill=(255, 255, 255, 255))
+                out.append(img)
+            self._glyphs = out
+        return self._glyphs
 
     def outline(self, w, h):
         """六张 C 取最大值 = 角色完整剪影，缓存一份。"""
@@ -315,6 +331,7 @@ class State:
         self.pop_in = 0.0
         self.final_t = 0.0
         self.glitch_t = 0.0
+        self.black_t = 0.0
         self.close_t = 0.0            # play / confirm / glitch / done
         self.pieces = {i: Piece(i) for i in range(1, 7)}
         self.drag = None
@@ -432,7 +449,7 @@ class State:
             if self.close_t >= POP_HIDE_TIME:
                 self.phase = "play"
         if self.phase == "final":
-            self.final_t = min(1.0, self.final_t + dt / 0.45)
+            self.final_t = min(1.0, self.final_t + dt / 0.25)
             if self.final_t >= 1.0:
                 self.start_glitch()
         if self.flash > 0:
@@ -442,13 +459,16 @@ class State:
         if self.gate_ready and self.gate_lit < 1.0:
             # 实机：第六块落位后门自己烧起来，1.5 秒烧到最亮，不用点
             self.gate_lit = min(1.0, self.gate_lit + dt / 1.5)
-        if self.phase in ("glitch", "done"):
+        if self.phase in ("glitch", "blackout", "done"):
             self.glitch = max(0.0, self.glitch - dt * 0.55)
             self.reveal = min(1.0, self.reveal + dt * 0.9)
             if self.phase == "glitch":
                 self.glitch_t += dt
-                # 故障音 3.4 秒，放完就进歌
-                if self.glitch_t >= 3.4 and self.reveal >= 1.0:
+                if self.glitch_t >= 2.7:       # 实机 22.5→25.2，炸 2.7 秒
+                    self.start_blackout()
+            elif self.phase == "blackout":
+                self.black_t += dt
+                if self.black_t >= 2.8:        # 实机黑屏带白线约 2.8 秒
                     self.phase = "done"
             for q in self.particles:
                 q[0] += q[2] * dt
@@ -462,7 +482,12 @@ class State:
         self.phase = "final"
         self.final_t = 0.0
         self.glitch_t = 0.0
-        self.flash = 0.9
+        self.flash = 0.0
+
+    def start_blackout(self):
+        """炸完黑屏，中间一根白线慢慢拉长，然后交给主程序。"""
+        self.phase = "blackout"
+        self.black_t = 0.0
 
     def start_glitch(self):
         self.phase = "glitch"
@@ -605,8 +630,8 @@ def draw_gate(canvas, st, t):
 def render(st, t=0.0):
     a = st.a
     canvas = make_background((CANVAS_W, CANVAS_H))
-    if st.phase in ("glitch", "done"):
-        return render_glitch(canvas, st, t).convert("RGB")
+    if st.phase == "blackout":
+        return render_blackout(canvas, st, t).convert("RGB")
     draw_gate(canvas, st, t)
 
     # 拼图区先铺黑：碎片之间的缝透出来是暗的，不是门框的白
@@ -651,12 +676,11 @@ def render(st, t=0.0):
         canvas = Image.alpha_composite(
             canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(180 * min(1, st.flash)))))
 
-    if st.phase in ("confirm", "closing"):
+    if st.phase in ("confirm", "closing", "final", "glitch", "done"):
         canvas = render_popup(canvas, st)
-    if st.phase == "final":
-        k = min(1.0, st.final_t * 2.2) ** 2
-        canvas = Image.alpha_composite(
-            canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(120 * k))))
+    if st.phase in ("glitch", "done"):
+        return render_glitch(canvas, st, t).convert("RGB")
+    # 实机点「是」之后没有白闪，画面停零点几秒就直接开炸
     return canvas.convert("RGB")
 
 
@@ -742,44 +766,62 @@ def render_popup(canvas, st):
 
 
 def render_glitch(canvas, st, t):
+    """实机 22.5-25.2：弹窗文案被撕成碎片铺满屏，红为主，末段糊成红带。"""
     a = st.a
-    g = st.glitch
-    # 曲绘暂时不铺：还没证据证明它在哪一刻出现
+    k = min(1.0, st.glitch_t / 2.7)          # 0→1 随崩坏推进
+    # 底压暗，后面那层门/手只剩一点
     canvas = Image.alpha_composite(
-        canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(120 * (1 - st.reveal)))))
+        canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(55 + 135 * k))))
+    rnd = random.Random(int(t * 20))
+    pool = a.glyphs()
+    n = int(10 + 105 * (k ** 1.35))          # 碎片越炸越多
+    for _ in range(n):
+        gl = pool[rnd.randrange(len(pool))]
+        sc = rnd.uniform(0.6, 3.4)
+        w = max(1, int(gl.width * sc))
+        h = max(1, int(gl.height * sc))
+        img = gl.resize((w, h), Image.NEAREST)
+        if rnd.random() < 0.42:              # 横向拉宽，实机那种擦痕
+            img = img.resize((int(w * 3.2), h), Image.BILINEAR)
+        img = img.rotate(rnd.uniform(-7, 7), expand=True, resample=Image.BICUBIC)
+        col = (238, 30, 46) if rnd.random() < 0.66 else (36, 226, 238)
+        al = int(255 * rnd.uniform(0.30, 0.95) * min(1.0, 0.35 + k * 1.2))
+        tint = Image.new("RGBA", img.size, col + (0,))
+        tint.putalpha(img.getchannel("A").point(lambda v, al=al: int(v * al / 255)))
+        canvas.alpha_composite(tint, (rnd.randint(-120, CANVAS_W - 40),
+                                      rnd.randint(-60, CANVAS_H - 20)))
+    if k > 0.62:                             # 末段整屏横向拉糊
+        q = (k - 0.62) / 0.38
+        canvas = canvas.resize((int(CANVAS_W * (1 + 0.12 * q)), CANVAS_H), Image.BILINEAR)
+        ox = int(CANVAS_W * 0.12 * q / 2)
+        canvas = canvas.crop((ox, 0, ox + CANVAS_W, CANVAS_H))
+        canvas = canvas.filter(ImageFilter.GaussianBlur(1.6 * q))
+    if k > 0.5:                              # 后期整屏泛红
+        canvas = Image.alpha_composite(canvas, Image.new(
+            "RGBA", canvas.size, (146, 6, 14, int(150 * (k - 0.5) / 0.5))))
+    for _ in range(int(2 + 9 * k)):          # 横向撕裂
+        yy = rnd.randint(0, CANVAS_H - 8)
+        hh = rnd.randint(3, 30)
+        strip = canvas.crop((0, yy, CANVAS_W, yy + hh))
+        strip = strip.resize((int(CANVAS_W * 1.3), hh), Image.BILINEAR)
+        strip = strip.crop((int(CANVAS_W * 0.15), 0, int(CANVAS_W * 0.15) + CANVAS_W, hh))
+        canvas.paste(strip, (0, yy))
+    dark = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    dd = ImageDraw.Draw(dark)
+    for yy in range(0, CANVAS_H, 3):         # 扫描线
+        dd.line([(0, yy), (CANVAS_W, yy)], fill=(0, 0, 0, 80))
+    return Image.alpha_composite(canvas, dark)
 
-    if a.glyph:
-        gl = _fit(a.glyph, CANVAS_W * 0.56, CANVAS_H * 0.32)
-        amp = int(16 * g) + 2
-        rnd = random.Random(int(t * 30))
-        dx, dy = rnd.randint(-amp, amp), rnd.randint(-amp // 2, amp // 2)
-        scrim = Image.new("L", (CANVAS_W, CANVAS_H), 0)
-        ImageDraw.Draw(scrim).ellipse([CANVAS_W / 2 - 420, CANVAS_H / 2 - 130,
-                                       CANVAS_W / 2 + 420, CANVAS_H / 2 + 150], fill=155)
-        scrim = scrim.filter(ImageFilter.GaussianBlur(70))
-        canvas = Image.alpha_composite(canvas, Image.merge(
-            "RGBA", (Image.new("L", canvas.size, 0),) * 3 + (scrim,)))
-        for col, ox, oy in ((BLUE + (255,), dx * 2, dy), (RED + (255,), -dx * 2, -dy),
-                            ((240, 244, 255, 255), 0, 0)):
-            tint = Image.new("RGBA", gl.size, col)
-            tint.putalpha(gl.getchannel("A"))
-            canvas.alpha_composite(tint, (int((CANVAS_W - gl.width) / 2 + ox),
-                                          int(CANVAS_H / 2 - gl.height / 2 + 40 + oy)))
 
-    d = ImageDraw.Draw(canvas)
-    for x, y, vx, vy, life in st.particles:
-        px, py = U(x, y)
-        s2 = max(1, int(4 * min(1, life)))
-        c = RED if (int(x + y) % 3) else BLUE
-        d.rectangle([px, py, px + s2, py + s2], fill=c + (200,))
-
-    if g > 0.05:
-        rnd = random.Random(int(t * 24))
-        for _ in range(int(7 * g)):
-            yy = rnd.randint(0, CANVAS_H - 8)
-            hh = rnd.randint(1, 6)
-            strip = canvas.crop((0, yy, CANVAS_W, yy + hh))
-            canvas.paste(strip, (rnd.randint(-34, 34), yy))
+def render_blackout(canvas, st, t):
+    """实机 25.2-28.0：全黑，中间一根白线慢慢拉长。"""
+    canvas = Image.new("RGBA", canvas.size, (0, 0, 0, 255))
+    k = min(1.0, st.black_t / 2.8)
+    w = int(CANVAS_W * 0.62 * min(1.0, k * 2.0))
+    if w > 4:
+        ImageDraw.Draw(canvas).line(
+            [(CANVAS_W // 2 - w // 2, CANVAS_H // 2),
+             (CANVAS_W // 2 + w // 2, CANVAS_H // 2)], fill=(226, 228, 236, 255), width=2)
     return canvas
 
 
@@ -963,7 +1005,7 @@ class TkShell:
         root.mainloop()
 
 # ---------------------------------------------------------------- 预览
-def preview(out_dir, fps=30, seconds=11.0):
+def preview(out_dir, fps=30, seconds=16.0):
     """没有 Windows 也能看：按固定时间表把流程走一遍，存 PNG 帧。"""
     os.makedirs(out_dir, exist_ok=True)
     st = State(Assets())
@@ -998,8 +1040,6 @@ def preview(out_dir, fps=30, seconds=11.0):
             st.hover_btn = "yes" if now >= yes_t - 0.3 else None
             if now >= yes_t:
                 st.start_final()
-        if st.phase == "glitch" and now > yes_t + 3.2:
-            st.phase = "done"
         st.update(1.0 / fps)
         render(st, now).save(os.path.join(out_dir, f"f{f:05d}.png"))
     print("帧数", total, "弹窗", round(gate_t, 2), "同意", round(yes_t, 2))
