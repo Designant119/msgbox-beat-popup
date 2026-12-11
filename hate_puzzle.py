@@ -212,15 +212,17 @@ class Assets:
         self._glyphs = None
 
     def glyphs(self):
-        """崩坏用的文字碎片：弹窗每条文案各做一张白字图。"""
+        """崩坏用的碎字：实机是一片片单字/两三个字被扯断，不是整句。"""
         if self._glyphs is None:
             out = []
-            for i, k in enumerate(GLYPH_TEXTS):
-                f = self.font_m if i < 3 else (self.font_xs if i < 7 else self.font_l)
-                w = int(f.getlength(k)) + 12
-                h = int(f.size * 1.45) + 8
+            for ch in sorted(set("".join(GLYPH_TEXTS))):
+                if not ch.strip():
+                    continue
+                f = self.font_m
+                w = int(f.getlength(ch)) + 8
+                h = int(f.size * 1.35) + 6
                 img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-                ImageDraw.Draw(img).text((6, 4), k, font=f, fill=(255, 255, 255, 255))
+                ImageDraw.Draw(img).text((4, 3), ch, font=f, fill=(255, 255, 255, 255))
                 out.append(img)
             self._glyphs = out
         return self._glyphs
@@ -755,50 +757,55 @@ def render_popup(canvas, st):
 
 
 def render_glitch(canvas, st, t):
-    """实机 22.5-25.2：弹窗文案被撕成碎片铺满屏，红为主，末段糊成红带。"""
+    """实机 22.5-25.2：弹窗文案被横向扯断、糊成大片红青碎片，末段整屏红。"""
     a = st.a
-    k = min(1.0, st.glitch_t / 2.7)          # 0→1 随崩坏推进
-    # 底压暗，后面那层门/手只剩一点
+    k = min(1.0, st.glitch_t / 2.7)
+    # 弹窗本体压到很暗，只剩一点影子
     canvas = Image.alpha_composite(
-        canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(55 + 135 * k))))
-    rnd = random.Random(int(t * 20))
+        canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(80 + 85 * k))))
+    rnd = random.Random(int(t * 18))
     pool = a.glyphs()
-    n = int(10 + 105 * (k ** 1.35))          # 碎片越炸越多
+    n = int(14 + 78 * (k ** 1.2))
     for _ in range(n):
-        gl = pool[rnd.randrange(len(pool))]
-        sc = rnd.uniform(0.6, 3.4)
-        w = max(1, int(gl.width * sc))
-        h = max(1, int(gl.height * sc))
-        img = gl.resize((w, h), Image.NEAREST)
-        if rnd.random() < 0.42:              # 横向拉宽，实机那种擦痕
-            img = img.resize((int(w * 3.2), h), Image.BILINEAR)
-        img = img.rotate(rnd.uniform(-7, 7), expand=True, resample=Image.BICUBIC)
-        col = (238, 30, 46) if rnd.random() < 0.66 else (36, 226, 238)
-        al = int(255 * rnd.uniform(0.30, 0.95) * min(1.0, 0.35 + k * 1.2))
+        parts = [rnd.choice(pool) for _ in range(rnd.randint(1, 4))]
+        gl = Image.new("RGBA", (sum(p.width for p in parts), max(p.height for p in parts)),
+                       (0, 0, 0, 0))
+        xo = 0
+        for p_ in parts:
+            gl.alpha_composite(p_, (xo, 0))
+            xo += p_.width
+        sc = rnd.uniform(1.2, 4.0)
+        w = max(2, int(gl.width * sc))
+        h = max(2, int(gl.height * sc))
+        img = gl.resize((w, h), Image.BILINEAR)
+        img = img.resize((int(w * rnd.uniform(1.8, 4.2)), h), Image.BILINEAR)  # 横着扯
+        img = img.filter(ImageFilter.GaussianBlur(rnd.uniform(1.2, 3.2)))
+        if rnd.random() < 0.5:                       # 露出一半，像被截断
+            cut = rnd.randint(max(1, int(img.width * 0.2)), max(2, int(img.width * 0.6)))
+            img = img.crop((cut, 0, img.width, img.height)) if rnd.random() < 0.5 \
+                else img.crop((0, 0, max(2, img.width - cut), img.height))
+        col = (196, 16, 28) if rnd.random() < 0.82 else (62, 184, 214)
+        al = int(255 * rnd.uniform(0.28, 0.9) * min(1.0, 0.4 + k * 1.1))
         tint = Image.new("RGBA", img.size, col + (0,))
         tint.putalpha(img.getchannel("A").point(lambda v, al=al: int(v * al / 255)))
-        canvas.alpha_composite(tint, (rnd.randint(-120, CANVAS_W - 40),
-                                      rnd.randint(-60, CANVAS_H - 20)))
-    if k > 0.62:                             # 末段整屏横向拉糊
-        q = (k - 0.62) / 0.38
-        canvas = canvas.resize((int(CANVAS_W * (1 + 0.12 * q)), CANVAS_H), Image.BILINEAR)
-        ox = int(CANVAS_W * 0.12 * q / 2)
-        canvas = canvas.crop((ox, 0, ox + CANVAS_W, CANVAS_H))
-        canvas = canvas.filter(ImageFilter.GaussianBlur(1.6 * q))
-    if k > 0.5:                              # 后期整屏泛红
+        px = rnd.randint(-260, CANVAS_W - 60)
+        py = rnd.randint(-80, CANVAS_H - 30)
+        if 300 < px < 980 and 130 < py < 580 and rnd.random() < 0.8:
+            px = px - 760 if px < 640 else px + 760      # 中间留给弹窗本体
+        canvas.alpha_composite(tint, (px, py))
+    if k > 0.5:                                      # 整屏泛红
         canvas = Image.alpha_composite(canvas, Image.new(
-            "RGBA", canvas.size, (146, 6, 14, int(150 * (k - 0.5) / 0.5))))
-    for _ in range(int(2 + 9 * k)):          # 横向撕裂
-        yy = rnd.randint(0, CANVAS_H - 8)
-        hh = rnd.randint(3, 30)
+            "RGBA", canvas.size, (150, 8, 16, int(190 * (k - 0.5) / 0.5))))
+    rnd2 = random.Random(int(t * 12))
+    for _ in range(int(4 + 16 * k)):                 # 横向切片错位
+        yy = rnd2.randint(0, CANVAS_H - 24)
+        hh = rnd2.randint(6, 42)
         strip = canvas.crop((0, yy, CANVAS_W, yy + hh))
-        strip = strip.resize((int(CANVAS_W * 1.3), hh), Image.BILINEAR)
-        strip = strip.crop((int(CANVAS_W * 0.15), 0, int(CANVAS_W * 0.15) + CANVAS_W, hh))
-        canvas.paste(strip, (0, yy))
+        canvas.paste(strip, (rnd2.randint(-110, 110), yy))
     dark = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     dd = ImageDraw.Draw(dark)
-    for yy in range(0, CANVAS_H, 3):         # 扫描线
-        dd.line([(0, yy), (CANVAS_W, yy)], fill=(0, 0, 0, 80))
+    for yy in range(0, CANVAS_H, 3):
+        dd.line([(0, yy), (CANVAS_W, yy)], fill=(0, 0, 0, 70))
     return Image.alpha_composite(canvas, dark)
 
 
