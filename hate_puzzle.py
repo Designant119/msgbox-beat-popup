@@ -329,6 +329,7 @@ class State:
         self.t0 = time.time()
         self.gate_ready = False
         self.gate_pop = 0.0
+        self.gate_lit = 0.0
         self.gate_hover = False
         self.shake = 0.0
 
@@ -431,13 +432,16 @@ class State:
             if self.close_t >= POP_HIDE_TIME:
                 self.phase = "play"
         if self.phase == "final":
-            self.final_t = min(1.0, self.final_t + dt / 1.6)
+            self.final_t = min(1.0, self.final_t + dt / 0.45)
             if self.final_t >= 1.0:
                 self.start_glitch()
         if self.flash > 0:
             self.flash = max(0.0, self.flash - dt * 2.2)
         if self.gate_ready and self.gate_pop < 1.0:
             self.gate_pop = min(1.0, self.gate_pop + dt * 1.6)
+        if self.gate_ready and self.gate_lit < 1.0:
+            # 实机：第六块落位后门自己烧起来，1.5 秒烧到最亮，不用点
+            self.gate_lit = min(1.0, self.gate_lit + dt / 1.5)
         if self.phase in ("glitch", "done"):
             self.glitch = max(0.0, self.glitch - dt * 0.55)
             self.reveal = min(1.0, self.reveal + dt * 0.9)
@@ -454,10 +458,11 @@ class State:
             self.particles = [q for q in self.particles if q[4] > 0]
 
     def start_final(self):
-        """确认之后 Final 层才亮起来：门 + 人像，画在门里的那扇門上。"""
+        """点确认之后不重新开门——门早在拼完时就亮了。这里是崩坏前的白闪。"""
         self.phase = "final"
         self.final_t = 0.0
         self.glitch_t = 0.0
+        self.flash = 0.9
 
     def start_glitch(self):
         self.phase = "glitch"
@@ -627,6 +632,21 @@ def render(st, t=0.0):
         draw_piece(canvas, a, i, p.pos, p.size, alpha=0.96 if st.drag == i else 0.60,
                    lift=(st.drag == i or st.hover_piece == i))
 
+    if st.gate_ready and st.gate_lit > 0:
+        gw = 1800.0 * GSCALE
+        gh = gw * 1365.0 / 2048.0 * 1.18
+        k = st.gate_lit ** 1.35
+        ix, iy = 0.1175 * gw, 0.330 * gh
+        x0, y0 = U(-ix, GATE_POS[1] + iy)
+        x1, y1 = U(ix, GATE_POS[1] - iy)
+        glow_img = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        ImageDraw.Draw(glow_img).rectangle([x0, y0, x1, y1], fill=(196, 240, 250, int(255 * k)))
+        canvas.alpha_composite(glow_img.filter(ImageFilter.GaussianBlur(7)))
+        frame = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        ImageDraw.Draw(frame).rectangle([x0 - 4, y0 - 4, x1 + 4, y1 + 4],
+                                        outline=(255, 255, 255, int(255 * k)), width=8)
+        canvas.alpha_composite(frame.filter(ImageFilter.GaussianBlur(2)))
+
     if st.flash > 0:
         canvas = Image.alpha_composite(
             canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(180 * min(1, st.flash)))))
@@ -634,21 +654,9 @@ def render(st, t=0.0):
     if st.phase in ("confirm", "closing"):
         canvas = render_popup(canvas, st)
     if st.phase == "final":
-        # Final 层的 CanvasGroup 起始是 0，我还没证到它在什么时候被点亮，先不画曲绘。
-        # 门开之后门框里是青蓝色的光，取自实机帧 (178,236,245)。
-        k = min(1.0, st.final_t * 2.6) ** 2
-        if k > 0:
-            x0, y0 = U(-167, GATE_POS[1] + 277)
-            x1, y1 = U(167, GATE_POS[1] - 277)
-            glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-            ImageDraw.Draw(glow).rectangle([x0, y0, x1, y1], fill=(200, 242, 250, int(255 * k)))
-            canvas = Image.alpha_composite(canvas, glow.filter(ImageFilter.GaussianBlur(4)))
-            frame = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-            ImageDraw.Draw(frame).rectangle([x0 - 5, y0 - 5, x1 + 5, y1 + 5],
-                                            outline=(255, 255, 255, int(255 * k)), width=9)
-            canvas = Image.alpha_composite(canvas, frame.filter(ImageFilter.GaussianBlur(2)))
+        k = min(1.0, st.final_t * 2.2) ** 2
         canvas = Image.alpha_composite(
-            canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(70 * k))))
+            canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(120 * k))))
     return canvas.convert("RGB")
 
 
@@ -663,8 +671,10 @@ def render_popup(canvas, st):
     # BG0：1x994 竖条，横向拉满，纵向居中（PopupCanvas/BG0 的锚点就是这么设的）
     if a.popup_bg0:
         b0 = a.popup_bg0.resize((CANVAS_W, max(1, int(994 * S))), Image.BILINEAR)
-        for _ in range(2):      # 单层 166 太透，字压不住，叠两层当遮罩
-            canvas.alpha_composite(b0, (0, (CANVAS_H - b0.height) // 2))
+        # 实机弹窗后面门还亮着，这层不能按原 alpha 压满
+        b0 = b0.copy()
+        b0.putalpha(b0.getchannel("A").point(lambda v: int(v * 0.42)))
+        canvas.alpha_composite(b0, (0, (CANVAS_H - b0.height) // 2))
 
     # BG1：1920x595，挂在 y+23
     bx, by, bw, bh = POP_BG1
