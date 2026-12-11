@@ -482,7 +482,7 @@ class State:
                     self.start_blackout()
             elif self.phase == "blackout":
                 self.black_t += dt
-                if self.black_t >= 2.8:        # 实机黑屏带白线约 2.8 秒
+                if self.black_t >= 3.55:       # 原片这段共 6.3 秒，前 2.7 给崩坏，剩下 3.6 全黑带线
                     self.phase = "done"
             for q in self.particles:
                 q[0] += q[2] * dt
@@ -839,8 +839,33 @@ def _slice_shift(img, rnd, amp, chunks=None):
     return out
 
 
+_GLITCH_FRAMES = None
+
+
+def _glitch_frames():
+    """原片 22.3-28.6 秒抠出来的 153 帧，24.25fps，已去水印放大到 720p。"""
+    global _GLITCH_FRAMES
+    if _GLITCH_FRAMES is None:
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "hate", "glitch")
+        pat = os.path.join(d, "g%05d.jpg")
+        fs, i = [], 0
+        while os.path.exists(pat % i):
+            fs.append(pat % i)
+            i += 1
+        _GLITCH_FRAMES = fs
+    return _GLITCH_FRAMES
+
+
+def _frame_at(paths, idx):
+    idx = max(0, min(int(idx), len(paths) - 1))
+    return Image.open(paths[idx]).convert("RGBA")
+
+
 def render_glitch(canvas, st, t):
     """实机 22.5-25.2：弹窗文案被横向扯断、糊成大片红青碎片，末段整屏红。"""
+    fs = _glitch_frames()
+    if fs:
+        return _frame_at(fs, st.glitch_t * 24.25)
     a = st.a
     k = min(1.0, st.glitch_t / 2.7)
     # 弹窗本体压到很暗，只剩一点影子
@@ -938,6 +963,9 @@ def render_glitch(canvas, st, t):
 
 def render_blackout(canvas, st, t):
     """实机 25.2-28.0：全黑，中间一根白线慢慢拉长。"""
+    fs = _glitch_frames()
+    if fs:
+        return _frame_at(fs, 66 + st.black_t * 24.25)
     canvas = Image.new("RGBA", canvas.size, (0, 0, 0, 255))
     k = min(1.0, st.black_t / 2.8)
     w = int(CANVAS_W * 0.62 * min(1.0, k * 2.0))
@@ -1239,7 +1267,7 @@ def selftest():
     for _ in range(120):
         st.update(1 / 60)
     check("Final 之后进故障", st.phase in ("glitch", "done"), st.phase)
-    for _ in range(260):
+    for _ in range(420):
         st.update(1 / 60)
     check("故障放完转 done（该进歌了）", st.phase == "done", st.phase)
 
