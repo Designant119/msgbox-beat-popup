@@ -201,7 +201,7 @@ class Assets:
         self.btn_line = self._load("PopupButtonBGLine.png")
         self.font_s, self.font_m = _font(16), _font(21)
         self.font_xs = _font(13)
-        self.font_l, self.font_xl = _font(26, bold=True), _font(30, bold=True)
+        self.font_l, self.font_xl = _font(30, bold=True), _font(32, bold=True)
         self._cover_scaled = None
         self._cover_plate = None
         self._piece_cache = {}
@@ -248,6 +248,9 @@ class Assets:
             face = Image.new("RGBA", (w, h), (232, 236, 244, 255))
         else:
             face = _fit(self.btn_bg, w, h)
+            r_, g_, b_, a_ = face.split()
+            dim = lambda v: int(v * 0.20)
+            face = Image.merge("RGBA", (r_.point(dim), g_.point(dim), b_.point(dim), a_))
             plate = Image.new("RGBA", (w, h), (0, 0, 0, 0))
             plate.alpha_composite(face, ((w - face.width) // 2, (h - face.height) // 2))
             face = plate
@@ -667,10 +670,6 @@ def render(st, t=0.0):
         glow_img = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
         ImageDraw.Draw(glow_img).rectangle([x0, y0, x1, y1], fill=(196, 240, 250, int(255 * k)))
         canvas.alpha_composite(glow_img.filter(ImageFilter.GaussianBlur(7)))
-        frame = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        ImageDraw.Draw(frame).rectangle([x0 - 4, y0 - 4, x1 + 4, y1 + 4],
-                                        outline=(255, 255, 255, int(255 * k)), width=8)
-        canvas.alpha_composite(frame.filter(ImageFilter.GaussianBlur(2)))
 
     if st.flash > 0:
         canvas = Image.alpha_composite(
@@ -695,9 +694,6 @@ def render_popup(canvas, st):
     # BG0：1x994 竖条，横向拉满，纵向居中（PopupCanvas/BG0 的锚点就是这么设的）
     if a.popup_bg0:
         b0 = a.popup_bg0.resize((CANVAS_W, max(1, int(994 * S))), Image.BILINEAR)
-        # 实机弹窗后面门还亮着，这层不能按原 alpha 压满
-        b0 = b0.copy()
-        b0.putalpha(b0.getchannel("A").point(lambda v: int(v * 0.42)))
         canvas.alpha_composite(b0, (0, (CANVAS_H - b0.height) // 2))
 
     # BG1：1920x595，挂在 y+23
@@ -706,17 +702,9 @@ def render_popup(canvas, st):
     px, py = U(bx, by)
     left, top = int(px - pw / 2), int(py - ph / 2 + (1 - k) * 26)
     if a.popup_bg:
+        # 原图自带上下渐变，直接贴；这层格纹实机比原图显眼，提一点
         plate = a.popup_bg.resize((int(pw), int(ph)), Image.LANCZOS)
-        # 上下边缘羽化，别留硬边
-        ph2 = plate.height
-        band = max(1, ph2 // 5)
-        fade = Image.new("L", (1, ph2), 255)
-        for i in range(band):
-            v = int(255 * i / band)
-            fade.putpixel((0, i), v)
-            fade.putpixel((0, ph2 - 1 - i), v)
-        fade = fade.resize(plate.size, Image.BILINEAR)
-        plate.putalpha(ImageChops.multiply(plate.getchannel("A"), fade))
+        plate.putalpha(plate.getchannel("A").point(lambda v: min(255, int(v * 1.15))))
     else:
         plate = Image.new("RGBA", (int(pw), int(ph)), (10, 12, 18, 245))
     canvas.alpha_composite(plate, (left, top))
@@ -729,15 +717,15 @@ def render_popup(canvas, st):
         d.text((cx - w / 2, cy - font.size * 0.62), txt, font=font, fill=fill)
 
     put(TXT_TITLE, POP_TITLE, a.font_xl, (242, 245, 252))
-    put(TXT_C1, POP_C1, a.font_m, (216, 224, 238))
-    put(TXT_C2, POP_C2, a.font_m, (238, 242, 250))
+    put(TXT_C1, POP_C1, a.font_m, (150, 148, 154))
+    put(TXT_C2, POP_C2, a.font_m, (176, 174, 180))
 
     # 底部三条警告（Warnings 组挂在 Window 下，底锚 y=90~170）
     small = a.font_xs
-    for txt, uy, col in ((TXT_WT, -352, (198, 204, 216)),
-                         (TXT_W1, -382, (146, 152, 166)),
-                         (TXT_W2, -407, (146, 152, 166)),
-                         (TXT_W3, -432, (146, 152, 166))):
+    for txt, uy, col in ((TXT_WT, -370, (198, 204, 216)),
+                         (TXT_W1, -400, (146, 152, 166)),
+                         (TXT_W2, -425, (146, 152, 166)),
+                         (TXT_W3, -450, (146, 152, 166))):
         fw = small.getlength(txt)
         cx, cy = U(0, uy)
         d.text((cx - fw / 2, cy - small.size * 0.62), txt, font=small, fill=col)
@@ -748,8 +736,9 @@ def render_popup(canvas, st):
     face = a.button_face(int(w * S), int(h * S))
     canvas.alpha_composite(face, (int(lx), int(ly)))
     if a.btn_line:
-        line = a.btn_line.resize((int(1920 * S), max(1, int(79 * S))), Image.LANCZOS)
-        canvas.alpha_composite(line, (0, int(U(0, y - 39.5)[1])))
+        lw, lh = int(1920 * S), max(1, int(79 * S))
+        line = a.btn_line.resize((lw, lh), Image.LANCZOS)
+        canvas.alpha_composite(line, (0, int(U(0, y)[1] - lh / 2)))
     for key, label, side in (("no", TXT_NO, 0), ("yes", TXT_YES, 1)):
         if st.hover_btn == key:
             hw = int(w * S / 2)
