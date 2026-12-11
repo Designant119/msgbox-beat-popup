@@ -213,17 +213,15 @@ class Assets:
         self._glyphs = None
 
     def glyphs(self):
-        """崩坏用的碎字：实机是一片片单字/两三个字被扯断，不是整句。"""
+        """崩坏用的整句底稿：实机的乱码是整句被横向切片错位撕出来的。"""
         if self._glyphs is None:
             out = []
-            for ch in sorted(set("".join(GLYPH_TEXTS))):
-                if not ch.strip():
-                    continue
-                f = self.font_m
-                w = int(f.getlength(ch)) + 8
-                h = int(f.size * 1.35) + 6
+            for i, k in enumerate(GLYPH_TEXTS):
+                f = self.font_m if i < 3 else (self.font_xs if i < 7 else self.font_l)
+                w = int(f.getlength(k)) + 12
+                h = int(f.size * 1.5) + 8
                 img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-                ImageDraw.Draw(img).text((4, 3), ch, font=f, fill=(255, 255, 255, 255))
+                ImageDraw.Draw(img).text((6, 4), k, font=f, fill=(255, 255, 255, 255))
                 out.append(img)
             self._glyphs = out
         return self._glyphs
@@ -757,6 +755,19 @@ def render_popup(canvas, st):
     return canvas
 
 
+def _slice_shift(img, rnd, amp):
+    """把图按水平条带切开，每条独立左右挪：实机那种「告」被切成「↑彐」的效果。"""
+    w, h = img.size
+    out = Image.new("RGBA", (w + amp * 2, h), (0, 0, 0, 0))
+    y = 0
+    while y < h:
+        hh = min(h - y, rnd.randint(max(1, h // 14), max(2, h // 4)))
+        strip = img.crop((0, y, w, y + hh))
+        out.alpha_composite(strip, (amp + rnd.randint(-amp, amp), y))
+        y += hh
+    return out
+
+
 def render_glitch(canvas, st, t):
     """实机 22.5-25.2：弹窗文案被横向扯断、糊成大片红青碎片，末段整屏红。"""
     a = st.a
@@ -766,27 +777,21 @@ def render_glitch(canvas, st, t):
         canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(80 + 85 * k))))
     rnd = random.Random(int(t * 18))
     pool = a.glyphs()
-    n = int(14 + 78 * (k ** 1.2))
+    n = int(11 + 30 * (k ** 1.1))
     for _ in range(n):
-        parts = [rnd.choice(pool) for _ in range(rnd.randint(1, 4))]
-        gl = Image.new("RGBA", (sum(p.width for p in parts), max(p.height for p in parts)),
-                       (0, 0, 0, 0))
-        xo = 0
-        for p_ in parts:
-            gl.alpha_composite(p_, (xo, 0))
-            xo += p_.width
-        sc = rnd.uniform(1.2, 4.0)
+        gl = rnd.choice(pool)
+        sc = rnd.uniform(2.4, 6.2)
         w = max(2, int(gl.width * sc))
         h = max(2, int(gl.height * sc))
         img = gl.resize((w, h), Image.BILINEAR)
-        img = img.resize((int(w * rnd.uniform(1.8, 4.2)), h), Image.BILINEAR)  # 横着扯
-        img = img.filter(ImageFilter.GaussianBlur(rnd.uniform(1.2, 3.2)))
+        img = _slice_shift(img, rnd, max(6, int(w * 0.20)))     # 横向切片错位
+        img = img.filter(ImageFilter.GaussianBlur(rnd.uniform(1.4, 3.4)))
         if rnd.random() < 0.5:                       # 露出一半，像被截断
             cut = rnd.randint(max(1, int(img.width * 0.2)), max(2, int(img.width * 0.6)))
             img = img.crop((cut, 0, img.width, img.height)) if rnd.random() < 0.5 \
                 else img.crop((0, 0, max(2, img.width - cut), img.height))
         col = (196, 16, 28) if rnd.random() < 0.82 else (62, 184, 214)
-        al = int(255 * rnd.uniform(0.28, 0.9) * min(1.0, 0.4 + k * 1.1))
+        al = int(255 * rnd.uniform(0.8, 1.0) * min(1.0, 0.6 + k))
         tint = Image.new("RGBA", img.size, col + (0,))
         tint.putalpha(img.getchannel("A").point(lambda v, al=al: int(v * al / 255)))
         px = rnd.randint(-260, CANVAS_W - 60)
