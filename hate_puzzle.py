@@ -46,21 +46,21 @@ GATE_POS = (0.0, -70.0)
 GSCALE = 0.68
 # Gate/_Targets/1..6：六块残片该落的位置（左下角坐标 + 尺寸）
 TARGETS = {
-    1: (-82.7, 186.0, 246.2, 85.0),
-    2: (-161.2, 46.3, 146.9, 224.4),
-    3: (-27.1, -36.1, 190.4, 217.6),
-    4: (-161.2, -86.8, 199.2, 162.5),
-    5: (-4.8, -199.8, 168.0, 240.7),
-    6: (-161.8, -199.9, 160.5, 111.5),
+    1: (-70.8, 210.0, 210.7, 95.9),
+    2: (-138.0, 52.2, 125.7, 253.4),
+    3: (-23.2, -40.9, 163.0, 245.7),
+    4: (-138.0, -97.9, 170.5, 183.5),
+    5: (-4.1, -225.6, 143.8, 271.7),
+    6: (-138.5, -225.7, 137.4, 125.9),
 }
 # Gate/Pieces/1..6：六块残片一开始散在哪
 PIECES = {
-    1: (-601.8, -346.1, 246.2, 85.0),
-    2: (413.4, 150.3, 146.9, 224.4),
-    3: (-543.3, 140.8, 190.4, 217.6),
-    4: (-601.1, -105.4, 199.2, 162.5),
-    5: (431.8, -130.5, 168.0, 240.7),
-    6: (380.8, -379.4, 160.5, 111.5),
+    1: (-422.4, -390.8, 210.7, 95.9),
+    2: (290.2, 169.7, 125.7, 253.4),
+    3: (-381.4, 158.9, 163.0, 245.7),
+    4: (-421.9, -118.9, 170.5, 183.5),
+    5: (303.1, -147.3, 143.8, 271.7),
+    6: (267.3, -428.4, 137.4, 125.9),
 }
 SNAP_DIST = 40.0                    # 吸附半径：prefab 里 Chapter9PuzzlePiece 的字段值就是 40
 POP_SHOW_TIME = 2.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
@@ -144,7 +144,7 @@ def _thin_frame(img):
     实机门框是细白线（640 宽录像里 4-5px）。把 alpha 做 gamma 2.0 压一遍，
     只剩最亮的核心，边缘渐变被削掉，框自然变细。"""
     r, g, b, a = img.split()
-    tbl = [min(255, int(255 * (v / 255.0) ** 2.0)) for v in range(256)]
+    tbl = [min(255, int(255 * (v / 255.0) ** 1.45)) for v in range(256)]
     return Image.merge("RGBA", (r, g, b, a.point(tbl)))
 
 
@@ -490,9 +490,14 @@ def _paste_unity(canvas, img, left_bottom, size=None):
 
 
 def make_background(size):
+    """实机背景不是纯黑：门周围有一层很淡的雾，四角更沉。"""
     w, h = size
-    img = Image.new("RGBA", (w, h), (5, 6, 9, 255))
-    return img
+    img = Image.new("RGBA", (w, h), (3, 4, 7, 255))
+    fog = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(fog).ellipse([w * 0.10, h * -0.05, w * 0.90, h * 0.95], fill=44)
+    fog = fog.filter(ImageFilter.GaussianBlur(110))
+    haze = Image.new("RGBA", (w, h), (26, 29, 36, 255))
+    return Image.composite(haze, img, fog)
 
 
 def _grow_alpha(im, n):
@@ -570,8 +575,9 @@ def draw_gate(canvas, st, t):
     """整扇门：Gate_F 铺屏，拼完后 HL 亮起来。"""
     a = st.a
     if a.gate:
-        _paste_unity(canvas, a.gate, (-1051.5 * GSCALE, GATE_POS[1] - 610.5 * GSCALE),
-                     (2103.0 * GSCALE, 1221.0 * GSCALE))
+        gw = 1800.0 * GSCALE
+        gh = gw * 1365.0 / 2048.0 * 1.18
+        _paste_unity(canvas, a.gate, (-gw / 2, GATE_POS[1] - gh / 2), (gw, gh))
     if st.gate_ready and a.gate_light:
         k = st.gate_pop
         pulse = 0.55 + 0.45 * math.sin(t * 2.2)
@@ -610,7 +616,7 @@ def render(st, t=0.0):
         p = st.pieces[i]
         if p.placed:
             continue
-        draw_piece(canvas, a, i, p.pos, p.size, alpha=0.96 if st.drag == i else 0.65,
+        draw_piece(canvas, a, i, p.pos, p.size, alpha=0.96 if st.drag == i else 0.60,
                    lift=(st.drag == i or st.hover_piece == i))
 
     if st.flash > 0:
