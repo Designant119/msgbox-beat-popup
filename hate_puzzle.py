@@ -772,12 +772,13 @@ def _glitch_pool():
     """游戏里是直接拿 TMP 字体表的字符，这里按它覆盖的 Unicode 段等价铺出来。"""
     global _GLITCH_POOL
     if _GLITCH_POOL is None:
-        out = [chr(c) for c in range(0x21, 0x7F)]
-        out += [chr(c) for c in range(0x370, 0x400)]      # 希腊
-        out += [chr(c) for c in range(0x400, 0x460)]      # 西里尔（俄语）
-        out += [chr(c) for c in range(0x3041, 0x3100)]    # 平假名/片假名
-        out += [chr(c) for c in range(0xAC00, 0xAC00 + 140)]
-        out += [chr(c) for c in range(0x4E00, 0x4E00 + 320)]
+        # 权重照字体表实况：中文是绝对主体，假名/韩文只是零头，俄语按西里尔整段给
+        out = [chr(c) for c in range(0x21, 0x7F)]              # 94   ASCII
+        out += [chr(c) for c in range(0x4E00, 0x4E00 + 2400)]  # 2400 中文
+        out += [chr(c) for c in range(0x400, 0x460)]           # 96   西里尔
+        out += [chr(c) for c in range(0x3041, 0x3071)]         # 48   平假名
+        out += [chr(c) for c in range(0x30A1, 0x30D1)]         # 48   片假名
+        out += [chr(c) for c in range(0xAC00, 0xAC00 + 80)]    # 80   韩文
         out += list("─│┌┐└┘├┤┬┴┼═║╒╓╔╕╖╗╘╙╚╛╜╝╞╟╠╡╢╣╤╥╦╧╨╩╪╫╬")
         _GLITCH_POOL = out
     return _GLITCH_POOL
@@ -796,11 +797,40 @@ def _glitch_text(s, rnd, pool):
     return "".join(out)
 
 
-def _slice_shift(img, rnd, amp):
-    """把图按水平条带切开，每条独立左右挪：实机那种「告」被切成「↑彐」的效果。"""
+def _ghost_word(rnd):
+    """弹窗外飘的「警告」：白字心，红蓝各偏几像素，再横切错位撕成「網上彐」那样。"""
+    txt = TXT_TITLE
+    sc = rnd.uniform(2.8, 5.6)
+    f = _font(max(12, int(26 * sc)))
+    tw = max(8, int(f.getlength(txt)) + 220)
+    th = max(8, int(f.size * 1.6) + 90)
+    img = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    ox, oy = 110, 45
+    d.text((ox - 8, oy + 3), txt, font=f, fill=(46, 96, 255, 245))    # 蓝，偏左上
+    d.text((ox + 8, oy - 2), txt, font=f, fill=(238, 18, 30, 245))    # 红，偏右下
+    d.text((ox, oy), txt, font=f, fill=(255, 255, 255, 255))          # 白字心
+    amp = rnd.randint(40, 105)
+    img = _slice_shift(img, rnd, amp, chunks=rnd.randint(2, 4))
+    return img
+
+
+def _slice_shift(img, rnd, amp, chunks=None):
+    """把图按水平条带切开，每条独立左右挪：实机那种「告」被切成「↑彐」的效果。
+
+    chunks 给了就只切固定的几条（飘字用，切得少、挪得狠，才撕得开）。
+    """
     w, h = img.size
     out = Image.new("RGBA", (w + amp * 2, h), (0, 0, 0, 0))
     y = 0
+    if chunks:
+        step = max(2, h // chunks)
+        while y < h:
+            hh = min(h - y, step + rnd.randint(-3, 3))
+            strip = img.crop((0, y, w, y + hh))
+            out.alpha_composite(strip, (amp + rnd.randint(-amp, amp), y))
+            y += hh
+        return out
     while y < h:
         hh = min(h - y, rnd.randint(max(1, h // 14), max(2, h // 4)))
         strip = img.crop((0, y, w, y + hh))
@@ -817,31 +847,56 @@ def render_glitch(canvas, st, t):
     canvas = Image.alpha_composite(
         canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(80 + 150 * k))))
     rnd = random.Random(int(t * 18))
-    pool = a.glyphs()
-    n = int(10 + 16 * k)
+    # 弹窗本体：文字全换成乱码，底板盖掉原来的真字
+    if k > 0.06:
+        sc = min(1.0, k * 1.8)
+        bx, by, bw, bh = POP_BG1
+        pw, ph = int(bw * S), int(bh * S)
+        bpx, bpy = U(bx, by)
+        bl, bt = int(bpx - pw / 2), int(bpy - ph / 2)
+        canvas.alpha_composite(Image.new("RGBA", (pw, ph), (8, 8, 11, 210)), (bl, bt))
+        canvas.alpha_composite(Image.new(
+            "RGBA", (CANVAS_W, 150), (8, 8, 11, 210)), (0, CANVAS_H - 150))
+        dg = ImageDraw.Draw(canvas)
+
+        def _T(txt):
+            if sc <= 0.02:
+                return txt
+            r = random.Random(hash((txt, int(t * 5))))
+            return _glitch_text(txt, r, _glitch_pool()) if r.random() < sc else txt
+
+        def _put(txt, xy, font, fill):
+            w = font.getlength(txt)
+            cx, cy = U(xy[0], xy[1])
+            dg.text((cx - w / 2, cy - font.size * 0.62), txt, font=font, fill=fill)
+
+        _put(_T(TXT_TITLE), POP_TITLE, a.font_xl, (242, 245, 252))
+        _put(_T(TXT_C1), POP_C1, a.font_m, (212, 202, 202))
+        _put(_T(TXT_C2), POP_C2, a.font_m, (232, 224, 224))
+        for txt, uy, col in ((TXT_WT, -370, (196, 190, 190)),
+                             (TXT_W1, -400, (150, 144, 144)),
+                             (TXT_W2, -425, (150, 144, 144)),
+                             (TXT_W3, -450, (150, 144, 144))):
+            _put(_T(txt), (0, uy), a.font_xs, col)
+        bx2, by2, bw2, bh2 = POP_BTN
+        cxb = U(bx2, by2)[0]
+        dg.text((cxb - bw2 * S / 4 - a.font_l.getlength(_T(TXT_NO)) / 2,
+                 U(bx2, by2)[1] - a.font_l.size * 0.62),
+                _T(TXT_NO), font=a.font_l, fill=(22, 25, 34))
+        dg.text((cxb + bw2 * S / 4 - a.font_l.getlength(_T(TXT_YES)) / 2,
+                 U(bx2, by2)[1] - a.font_l.size * 0.62),
+                _T(TXT_YES), font=a.font_l, fill=(22, 25, 34))
+    n = max(3, int(7 - 4 * k))                       # 飘字是「警告」撕的，白字红蓝边，不是乱码
     for _ in range(n):
-        txt = _glitch_text(rnd.choice(GLYPH_TEXTS), rnd, _glitch_pool())
-        sc = rnd.uniform(2.2, 5.2)
-        f = _font(max(8, int(12 * sc)))
-        tw = max(4, int(f.getlength(txt)) + 12)
-        th = max(4, int(f.size * 1.5) + 8)
-        img = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
-        ImageDraw.Draw(img).text((6, 4), txt, font=f, fill=(255, 255, 255, 255))
-        img = _slice_shift(img, rnd, max(6, int(tw * 0.18)))    # 横向切片错位
-        img = img.filter(ImageFilter.GaussianBlur(rnd.uniform(1.2, 3.0)))
-        if rnd.random() < 0.5:                       # 露出一半，像被截断
-            cut = rnd.randint(max(1, int(img.width * 0.2)), max(2, int(img.width * 0.6)))
-            img = img.crop((cut, 0, img.width, img.height)) if rnd.random() < 0.5 \
-                else img.crop((0, 0, max(2, img.width - cut), img.height))
-        col = (196, 16, 28) if rnd.random() < 0.82 else (62, 184, 214)
-        al = int(255 * rnd.uniform(0.8, 1.0) * min(1.0, 0.6 + k))
-        tint = Image.new("RGBA", img.size, col + (0,))
-        tint.putalpha(img.getchannel("A").point(lambda v, al=al: int(v * al / 255)))
-        px = rnd.randint(-260, CANVAS_W - 60)
-        py = rnd.randint(-80, CANVAS_H - 30)
-        if 300 < px < 980 and 130 < py < 580 and rnd.random() < 0.8:
-            px = px - 760 if px < 640 else px + 760      # 中间留给弹窗本体
-        canvas.alpha_composite(tint, (px, py))
+        img = _ghost_word(rnd)
+        img = img.filter(ImageFilter.GaussianBlur(rnd.uniform(0.0, 0.7)))
+        al = int(255 * rnd.uniform(0.75, 1.0) * min(1.0, 0.6 + k))
+        img.putalpha(img.getchannel("A").point(lambda v, al=al: int(v * al / 255)))
+        px = rnd.randint(-200, CANVAS_W - 120)
+        py = rnd.randint(-90, CANVAS_H - 90)
+        if 260 < px < 1020 and 110 < py < 610 and rnd.random() < 0.75:
+            px = px - 840 if px < 640 else px + 840      # 中间留给弹窗本体
+        canvas.alpha_composite(img, (px, py))
     if k > 0.28:                                     # 满屏横条，实机 24.0s 就是这一层
         rows = int((k - 0.28) / 0.72 * 42) + 3
         for r in range(rows):
