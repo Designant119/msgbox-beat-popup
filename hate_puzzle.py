@@ -314,6 +314,7 @@ class State:
         self.phase = "play"
         self.pop_in = 0.0
         self.final_t = 0.0
+        self.glitch_t = 0.0
         self.close_t = 0.0            # play / confirm / glitch / done
         self.pieces = {i: Piece(i) for i in range(1, 7)}
         self.drag = None
@@ -440,6 +441,11 @@ class State:
         if self.phase in ("glitch", "done"):
             self.glitch = max(0.0, self.glitch - dt * 0.55)
             self.reveal = min(1.0, self.reveal + dt * 0.9)
+            if self.phase == "glitch":
+                self.glitch_t += dt
+                # 故障音 3.4 秒，放完就进歌
+                if self.glitch_t >= 3.4 and self.reveal >= 1.0:
+                    self.phase = "done"
             for q in self.particles:
                 q[0] += q[2] * dt
                 q[1] += q[3] * dt
@@ -451,9 +457,11 @@ class State:
         """确认之后 Final 层才亮起来：门 + 人像，画在门里的那扇門上。"""
         self.phase = "final"
         self.final_t = 0.0
+        self.glitch_t = 0.0
 
     def start_glitch(self):
         self.phase = "glitch"
+        self.glitch_t = 0.0
         self.glitch = 1.0
         self.flash = 0.6
         play_se(SE_GLITCH)
@@ -852,6 +860,8 @@ class Win32Shell:
             elif msg == self.WM_TIMER:
                 st.update(1.0 / FPS)
                 self._present(render(st, time.time() - st.t0))
+                if st.phase == "done":
+                    self.u.DestroyWindow(hwnd)
             elif msg == self.WM_DESTROY:
                 self.u.PostQuitMessage(0)
             return self.u.DefWindowProcW(hwnd, msg, wp, lp)
@@ -931,6 +941,9 @@ class TkShell:
             if not root.winfo_exists():
                 return
             st.update(1.0 / FPS)
+            if st.phase == "done":
+                root.destroy()
+                return
             img = render(st, time.time() - st.t0).convert("RGB")
             self._photo = tk.PhotoImage(data=self._ppm(img), format="PPM")
             canvas.itemconfig(item, image=self._photo)
@@ -1053,10 +1066,24 @@ def selftest():
     for _ in range(120):
         st.update(1 / 60)
     check("Final 之后进故障", st.phase in ("glitch", "done"), st.phase)
+    for _ in range(260):
+        st.update(1 / 60)
+    check("故障放完转 done（该进歌了）", st.phase == "done", st.phase)
 
     print("\n".join(log))
     print("\n结果：" + ("全部通过" if ok else "有失败项"))
     return 0 if ok else 1
+
+
+def launch_song():
+    """拼完、故障放完，把主程序的歌曲弹窗拉起来。"""
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    entry = os.path.join(here, "popup.py")
+    if not os.path.exists(entry):
+        print("没找到 popup.py，拼图就停在这了")
+        return
+    subprocess.Popen([sys.executable, entry], cwd=here)
 
 
 def main(argv):
@@ -1072,6 +1099,8 @@ def main(argv):
         Win32Shell(state).run()
     else:
         TkShell(state).run()
+    if state.phase == "done" and "--no-song" not in argv:
+        launch_song()
     return 0
 
 

@@ -26,6 +26,11 @@ Windows 原生 MessageBox 卡点弹窗。一首歌放多久，屏幕就炸多久
 
 ### 怎么玩
 
+**拼完直接进歌**：`python hate_puzzle.py`。拼图那块走完（吸齐六块 → 点门 → 「是」→
+3.4 秒故障音）窗口自己关掉，接着把 `popup.py` 拉起来，歌从头放。想只玩拼图不进歌，加
+`--no-song`。
+
+
 ```
 python hate_puzzle.py            # 开窗，直接拖
 python hate_puzzle.py --selftest # 不开窗，把鼠标事件喂给状态机，跑一遍全流程
