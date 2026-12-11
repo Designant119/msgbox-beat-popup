@@ -199,9 +199,10 @@ class Assets:
         self.gate_light = self._load("Gate_F_Light.png")
         self.btn_bg = self._load("PopupButtonBG.png")
         self.btn_line = self._load("PopupButtonBGLine.png")
-        self.font_s, self.font_m = _font(16), _font(21)
-        self.font_xs = _font(13)
-        self.font_l, self.font_xl = _font(30, bold=True), _font(32, bold=True)
+        # 字号是从 level35 的 MonoBehaviour 字节里抠出来的真值：标题 26、正文 12
+        self.font_s, self.font_m = _font(12), _font(12)
+        self.font_xs = _font(9)
+        self.font_l, self.font_xl = _font(19, bold=True), _font(26, bold=True)
         self._cover_scaled = None
         self._cover_plate = None
         self._piece_cache = {}
@@ -251,7 +252,7 @@ class Assets:
         else:
             face = _fit(self.btn_bg, w, h)
             r_, g_, b_, a_ = face.split()
-            dim = lambda v: int(v * 0.20)
+            dim = lambda v: int(v * 0.34)
             face = Image.merge("RGBA", (r_.point(dim), g_.point(dim), b_.point(dim), a_))
             plate = Image.new("RGBA", (w, h), (0, 0, 0, 0))
             plate.alpha_composite(face, ((w - face.width) // 2, (h - face.height) // 2))
@@ -719,15 +720,15 @@ def render_popup(canvas, st):
         d.text((cx - w / 2, cy - font.size * 0.62), txt, font=font, fill=fill)
 
     put(TXT_TITLE, POP_TITLE, a.font_xl, (242, 245, 252))
-    put(TXT_C1, POP_C1, a.font_m, (150, 148, 154))
-    put(TXT_C2, POP_C2, a.font_m, (176, 174, 180))
+    put(TXT_C1, POP_C1, a.font_m, (212, 202, 202))
+    put(TXT_C2, POP_C2, a.font_m, (232, 224, 224))
 
     # 底部三条警告（Warnings 组挂在 Window 下，底锚 y=90~170）
     small = a.font_xs
-    for txt, uy, col in ((TXT_WT, -370, (198, 204, 216)),
-                         (TXT_W1, -400, (146, 152, 166)),
-                         (TXT_W2, -425, (146, 152, 166)),
-                         (TXT_W3, -450, (146, 152, 166))):
+    for txt, uy, col in ((TXT_WT, -370, (196, 190, 190)),
+                         (TXT_W1, -400, (150, 144, 144)),
+                         (TXT_W2, -425, (150, 144, 144)),
+                         (TXT_W3, -450, (150, 144, 144))):
         fw = small.getlength(txt)
         cx, cy = U(0, uy)
         d.text((cx - fw / 2, cy - small.size * 0.62), txt, font=small, fill=col)
