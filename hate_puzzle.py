@@ -105,11 +105,11 @@ _EDGE_R0 = 0.48
 _EDGE_FEATHER = 0.16
 _EDGE_R1 = 1.15
 _EDGE_LIFT = 0.32      # _EdgeColor 的亮度上限
-_HL_COLOR = (0.409, 0.543, 0.565)      # vs_COLOR0 顶点色，由原片洞心 (183,242,252) 反推
+_HL_COLOR = (0.401, 0.567, 0.567)      # vs_COLOR0 顶点色，由原片洞心 (183,242,252) 反推
 _PLAY_BLOOM = 0.12
 _HL_MIX = 0.55                          # R 通道掺入比，按原片洞内 R 的 137~198 标定
 _HL_TOFF = (0.30, 0.0)                  # 旧版残留，已不再使用
-_HL_RSCALE = 0.62                        # 洞在 Image 里占的比例，Image 的 scaleFactor 读不到，按原片标定
+_HL_RSCALE = 0.55                        # 洞在 Image 里占的比例，Image 的 scaleFactor 读不到，按原片标定
 # Tween 节点 TweenInfo 序列化真值
 _HL_FADE_T = 1.05      # 3.0 / 2.8571，speed 2.8571 也是文件里的值
 _HL_FADE_DELAY = 2.0   # 原片 18.0s 仍满亮，这个等待文件里没直接给
