@@ -78,7 +78,7 @@ POP_TEXT_DY = 0.0                     # 正文用 Window 子节点真值，不�
 POP_TITLE = (0.0, 222.0)
 POP_C1 = (0.0, 40.0)
 POP_C2 = (0.0, -40.0)
-HOLE_GAIN = 0.85                        # 洞内加色光的实际强度（实机洞内是暗的，只有微蓝）
+HOLE_GAIN = 0.85                        # 历史常量，_hole_glow 未使用，亮度由 base/mod 决定
 POP_BTN = (0.0, -186.0, 458.0, 140.0)      # ButtonBGLine 下 Yes/No 各 229，真值
 BG = (0, 0, 0)
 INK = (232, 236, 244)
@@ -742,8 +742,8 @@ def _hole_glow(canvas, st, gain=None):
     if a.flow is not None:
         now = getattr(st, "t_now", 0.0)
         acc = Image.new("L", (bw, bh), 0)
-        for (spd, dirx, diry, wgt) in ((0.045, 0.30, 1.00, 1.0),
-                                       (0.028, -0.75, 0.55, 0.7)):
+        for (spd, dirx, diry, wgt) in ((0.034, 0.55, 1.00, 1.0),
+                                       (0.022, -0.42, 0.62, 0.62)):
             tile = a.flow.convert("L").resize((max(bw, a.flow.width), max(bh, a.flow.height)),
                                               Image.BILINEAR)
             tx = int((now * dirx * spd) * tile.width) % tile.width
@@ -756,9 +756,11 @@ def _hole_glow(canvas, st, gain=None):
 
     # 只让纹理轻微调制亮度，别把整片光压出明显明暗块
     tex = tex.filter(ImageFilter.GaussianBlur(2))
-    mod = tex.point(lambda v: int(228 + (v - 128) * 0.16))
+    mod = tex.point(lambda v: int(242 + (v - 128) * 0.095))
     base = Image.new("RGB", (bw, bh), (178, 240, 251))
     body = ImageChops.multiply(base, Image.merge("RGB", (mod, mod, mod)))
+    # multiply 的系数封顶在 242/255，光靠它会比原片暗 10 左右，这里补回来
+    body = ImageChops.add(body, Image.new("RGB", (bw, bh), (11, 13, 12)))
 
     mask = Image.new("L", canvas.size, 0)
     ImageDraw.Draw(mask).rectangle([x0, y0, x1, y1], fill=255)
