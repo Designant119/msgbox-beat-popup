@@ -46,8 +46,6 @@ FPS = 60
 GATE_POS = (-2.0, 6.0)              # Final 的锚点：门在 1920x1080 场景里的中心
 GATE_SIZE = (2153.5, 1414.3)         # Final/Gate 的 RectTransform size
 PIECE_OFF = (0.0, 12.8)              # 拼图相对门中心的偏移（Gate 132 的 -70 + Gate 124 的 92*0.9）
-# 实机反推：B站实录里门框外沿占屏宽 21%，碎片离门心 360-530 单位；
-# 按 level35 的 2103 宽铺满会大出 1.4 倍，所以整棵 Gate 子树在屏幕上缩到 0.68。
 GSCALE = 0.9
 # Gate/_Targets/1..6：六块残片该落的位置（左下角坐标 + 尺寸）
 TARGETS = {
@@ -61,13 +59,14 @@ TARGETS = {
 
 # Gate/Pieces/1..6：六块残片一开始散在哪
 PIECES = {
-    1: (-422.4, -390.8, 210.7, 95.9),
-    2: (290.2, 169.7, 125.7, 253.4),
-    3: (-381.4, 158.9, 163.0, 245.7),
-    4: (-421.9, -118.9, 170.5, 183.5),
-    5: (303.1, -147.3, 143.8, 271.7),
-    6: (267.3, -428.4, 137.4, 125.9),
+    1: (-885.0, -406.0, 362.0, 125.0),
+    2: (608.0, 324.0, 216.0, 330.0),
+    3: (-799.0, 310.0, 280.0, 320.0),
+    4: (-884.0, -52.0, 293.0, 239.0),
+    5: (635.0, -89.0, 247.0, 354.0),
+    6: (560.0, -455.0, 236.0, 164.0),
 }
+
 SNAP_DIST = 40.0                    # 吸附半径：prefab 里 Chapter9PuzzlePiece 的字段值就是 40
 POP_SHOW_TIME = 2.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
 POP_HIDE_TIME = 0.25                # ClosePopup 里等的就是 0.25 秒
@@ -327,7 +326,7 @@ class Piece:
     """一块残片。pos 是左下角，跟场景里 pivot=(0,0) 的写法一致。"""
     def __init__(self, idx):
         self.idx = idx
-        x, y, w, h = PIECES[idx]
+        x, y, w, h = piece_home(idx)
         self.home = [x, y]
         self.size = (w, h)
         self.pos = [x, y]
@@ -337,6 +336,14 @@ class Piece:
     @property
     def center(self):
         return (self.pos[0] + self.size[0] / 2, self.pos[1] + self.size[1] / 2)
+
+
+def piece_home(idx):
+    """Gate/Pieces/1..6 的 anchoredPosition → 世界坐标（pivot 左下）。"""
+    x, y, w, h = PIECES[idx]
+    return (GATE_POS[0] + (x + PIECE_OFF[0]) * GSCALE,
+            GATE_POS[1] + (y + PIECE_OFF[1]) * GSCALE,
+            w * GSCALE, h * GSCALE)
 
 
 def piece_world(idx):
