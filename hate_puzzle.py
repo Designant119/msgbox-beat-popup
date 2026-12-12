@@ -1131,8 +1131,8 @@ def _shift_zero(a, dx, dy):
 
 # ---- shader 38 Unlit/PuzzlePiece 的真值常量（六块材质完全一致的部分）----
 _PP_EDGE_COLOR = np.array((0.1604, 0.1604, 0.1604), np.float32)
-_PP_EDGE_ALPHA = 0.107
-_PP_CENTER_ALPHA = 0.0   # 材质真值；MB196 第 5 个值代进来会让边缘比内部还透明，白线直接消失，已排除
+_PP_EDGE_ALPHA = 0.107   # 材质真值
+_PP_CENTER_ALPHA = 0.0   # 材质真值
 _PP_BEVEL_PIXELS = 5.6
 _PP_BEVEL_FLATNESS = 1.9
 _PP_NORMAL_STRENGTH = 0.1
