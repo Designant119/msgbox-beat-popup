@@ -44,9 +44,9 @@ FPS = 60
 # —— 下面全是 level35 里的真数值，单位是 1920x1080 的 UI 单位 ——
 # Gate 挂在 Canvas 上 (0,-70)，下面所有子节点都相对它，pivot 都是左下角
 GATE_POS = (-2.0, 6.0)              # Final 的锚点：门在 1920x1080 场景里的中心
-GATE_SIZE = (2153.5, 1414.3)         # Final/Gate 的 RectTransform size
-PIECE_OFF = (0.0, 12.8)              # 拼图相对门中心的偏移（Gate 132 的 -70 + Gate 124 的 92*0.9）
-GSCALE = 0.9
+GATE_SIZE = (2153.5, 1414.26)        # Final/Gate 的 RectTransform size
+PIECE_OFF = (0.0, 8.2)               # 拼图相对门中心的偏移（Gate 132 的 -70 + Gate 124 的 92*0.85）
+GSCALE = 0.85
 # Gate/_Targets/1..6：六块残片该落的位置（左下角坐标 + 尺寸）
 TARGETS = {
     1: (-121.6, 376.4, 362.0, 125.0),
@@ -618,7 +618,7 @@ def draw_face(canvas, st, t, alpha=1.0):
     if not done:
         return
     FW, FH = 505.0, 713.8
-    FX, FY = 4.0 - FW / 2, 71.0 - FH / 2
+    FX, FY = 2.0 - FW / 2, 65.0 - FH / 2
     pw, ph = max(1, int(FW * S)), max(1, int(FH * S))
     # C 是 1024x1024 的遮罩，人像必须铺满同一块矩形，不能按比例缩，否则错位
     plate = a.face.resize((pw, ph), Image.LANCZOS).convert("RGBA")
