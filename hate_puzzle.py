@@ -95,12 +95,15 @@ _NOISE_EVOLVE = 3.0      # _NoiseEvolveSpeed 等效：每 1/3 秒换一帧
 _NOISE_MOVE = 0.02       # _NoiseMoveSpeed 等效
 _NOISE_OFF = (0.13, 0.37)
 _NOISE_LIFT = 0.28
+_NOISE_DSTR = 0.10       # _DisplaceStrength 等效（UV 单位）
+_EDGE_DSTR = 0.10
 _NOISE_BLUR = 0.10
-_EDGE_SCALE = 0.10
+_EDGE_SCALE = 0.025    # 横向
 _EDGE_OFF = (0.41, 0.07)
+_EDGE_SCALE_Y = 0.060  # 纵向，横向小纵向大才出原片那种横向拉长的丝带
 _EDGE_R0 = 0.12
 _EDGE_R1 = 1.60
-_EDGE_LIFT = 0.55      # 相对门洞短边的高斯半径（约 60px @ 700 高）
+_EDGE_LIFT = 0.25      # 相对门洞短边的高斯半径（约 60px @ 700 高）
 _HL_COLOR = (0.406, 0.542, 0.562)      # 顶点色，由原片洞内 (181,242,251) 反推
 _PLAY_BLOOM = 0.35
 _HL_MIX = 0.05                          # trans 掺入比，按原片洞内 std 标定
@@ -353,6 +356,17 @@ class Assets:
     def _load(self, name):
         p = os.path.join(self.root, name)
         return Image.open(p).convert("RGBA") if os.path.exists(p) else None
+
+    def displace_map(self):
+        """DisplaceMap 512x512 R8，包 30efe6f7f2149824d895ab41cb187bc5。
+        shader 里 _DisplaceMap / _DisplaceStrength 就是用这张图把 _WireNoiseArray
+        的 UV 揉歪，没有它噪声是平的斜条纹，有它才会卷成原片那种团。"""
+        if hasattr(self, "_dmap"):
+            return self._dmap
+        p = os.path.join(self.root, "DisplaceMap.png")
+        self._dmap = (np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0
+                      if os.path.exists(p) else None)
+        return self._dmap
 
     def wire_seq(self):
         """WireNoise_R8_Array：1024x1024x11 的 R8 序列，12c1018... 那个包里挖出来的。
@@ -1163,8 +1177,12 @@ def _gate_hl_body(a, bw, bh, now):
         uu, vv = np.meshgrid(np.linspace(0.0, 1.0, bw, dtype=np.float32),
                              np.linspace(0.0, 1.0, bh, dtype=np.float32))
         # _NoiseMoveSpeed：整体缓慢滚动，_NoiseOffset 给一个固定错位
-        uu = (uu * _NOISE_SCALE + _NOISE_OFF[0] + now * _NOISE_MOVE) % 1.0
-        vv = (vv * _NOISE_SCALE + _NOISE_OFF[1]) % 1.0
+        # _DisplaceMap / _DisplaceStrength：拿同一张 512x512 位移图把噪声 UV 揉歪，
+        # x 用 uv 本身采样、y 用一个固定的 _DisplaceMapOffset 再采一次，
+        # 这样单通道的图能出二维位移。
+        du, dv = _displace_offsets(a, bw, bh, uu, vv, _NOISE_DSTR)
+        uu = (uu * _NOISE_SCALE + _NOISE_OFF[0] + now * _NOISE_MOVE + du) % 1.0
+        vv = (vv * _NOISE_SCALE + _NOISE_OFF[1] + dv) % 1.0
         n = cv2.remap(tex, uu * tw, vv * th, cv2.INTER_LINEAR,
                       borderMode=cv2.BORDER_WRAP)
         n = cv2.GaussianBlur(n, (0, 0), max(6.0, min(bw, bh) * _NOISE_BLUR))
@@ -1174,6 +1192,20 @@ def _gate_hl_body(a, bw, bh, now):
         out = out + (np.array([_NOISE_LIFT, _NOISE_LIFT * 0.5, _NOISE_LIFT * 0.25], np.float32) * lift)
 
     return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGB")
+
+
+def _displace_offsets(a, W, H, uu, vv, strength):
+    """_DisplaceMap 采样成二维位移量。
+    图是单通道 R8，shader 用两次采样凑成 (x, y)：一次用 uv，一次用 uv + _DisplaceMapOffset。"""
+    dm = a.displace_map()
+    if dm is None or strength <= 0.0:
+        return 0.0, 0.0
+    th, tw = dm.shape[:2]
+    dx = cv2.remap(dm, (uu % 1.0) * tw, (vv % 1.0) * th, cv2.INTER_LINEAR,
+                   borderMode=cv2.BORDER_WRAP) - 0.5
+    dy = cv2.remap(dm, ((uu + 0.50) % 1.0) * tw, ((vv + 0.37) % 1.0) * th,
+                   cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP) - 0.5
+    return dx * strength, dy * strength
 
 
 def _wrap_sample(tex, uu, vv):
@@ -1264,8 +1296,9 @@ def _hole_glow(canvas, st, gain=None):
         th, tw = tex.shape[:2]
         uu, vv = np.meshgrid(np.linspace(0.0, 1.0, W, dtype=np.float32),
                              np.linspace(0.0, 1.0, H, dtype=np.float32))
-        uu2 = (uu * _EDGE_SCALE + _EDGE_OFF[0]) % 1.0
-        vv2 = (vv * _EDGE_SCALE * (H / float(W)) + _EDGE_OFF[1]) % 1.0
+        du, dv = _displace_offsets(a, W, H, uu, vv, _EDGE_DSTR)
+        uu2 = (uu * _EDGE_SCALE + _EDGE_OFF[0] + du) % 1.0
+        vv2 = (vv * _EDGE_SCALE * (H / float(W)) + _EDGE_OFF[1] + dv) % 1.0
         n = cv2.remap(tex, uu2 * tw, vv2 * th, cv2.INTER_LINEAR,
                       borderMode=cv2.BORDER_WRAP)
         n = cv2.GaussianBlur(n, (0, 0), max(8.0, W * 0.045))
