@@ -105,9 +105,12 @@ _EDGE_R0 = 0.48
 _EDGE_FEATHER = 0.16
 _EDGE_R1 = 1.15
 _EDGE_LIFT = 0.32      # _EdgeColor 的亮度上限
-_HL_COLOR = (0.406, 0.542, 0.562)      # 顶点色，由原片洞内 (181,242,251) 反推
+_HL_COLOR = (0.399, 0.565, 0.575)      # 顶点色，由原片洞内 (181,242,251) 反推
 _PLAY_BLOOM = 0.12
-_HL_MIX = 0.05                          # trans 掺入比，按原片洞内 std 标定
+_HL_COLOR_X = 0.399
+_HL_COLOR = (0.399, 0.565, 0.575)
+_HL_MIX = 0.34                          # R 通道掺入比，按原片洞内 R 的 137~198 标定
+_HL_TOFF = (0.30, 0.0)                  # _TransMap 采样相位，横向扫到 R 的暗纹位置
 # Tween 节点 TweenInfo 序列化真值
 _HL_FADE_T = 1.05      # 3.0 / 2.8571，speed 2.8571 也是文件里的值
 _HL_FADE_DELAY = 2.0   # 原片 18.0s 仍满亮，这个等待文件里没直接给
@@ -1123,17 +1126,17 @@ def _gate_hl_body(a, bw, bh, now):
     key = (bw, bh, id(a))
     prep = _HL_CACHE.get(key)
     if prep is None:
-        u = np.linspace(0.0, 1.0, bw, dtype=np.float32)
-        v = np.linspace(0.0, 1.0, bh, dtype=np.float32)
-        uu, vv = np.meshgrid(u, v)
+        u = np.linspace(0.0, 1.0, bw, dtype=np.float32)[None, :]
+        v = np.linspace(0.0, 1.0, bh, dtype=np.float32)[:, None]
+        UU = np.broadcast_to(u, (bh, bw)).astype(np.float32)
+        VV = np.broadcast_to(v, (bh, bw)).astype(np.float32)
         # o = vs_TEXCOORD0.yx - 0.5  ->  o.x 来自 v, o.y 来自 u
-        ox = vv - 0.5
-        oy = uu - 0.5
+        ox = VV - 0.5
+        oy = UU - 0.5
         r = np.sqrt(ox * ox + oy * oy)
-        th = np.arctan2(oy, ox)
-        prep = (r, th)
+        prep = (UU, VV, r)
         _HL_CACHE[key] = prep
-    r, th = prep
+    UU, VV, r = prep
     normal = a.rgba_np("DoorNormal.png")
     trans = a.rgba_np("DoorCol.png")
     if normal is None or trans is None:
@@ -1146,13 +1149,18 @@ def _gate_hl_body(a, bw, bh, now):
     #   _NormalStrength 0.10  _CenterMaskRadius 0.20  _CenterMaskSmoothness 0.15
     #   _TransBlend 1.0       _Brightness 1.75
     # 角度那一维乘 0.01，等于锁死在纹理的一条窄带上，所以只有径向渐变。
+    # ST 是 Unity 贴图的 scale/offset，作用在 mesh 的矩形 uv（vs_TEXCOORD0）上，
+    # 不是极坐标。_Normal_ST (0.05, 0.29)、_TransMap_ST (0.41, 0.01)：
+    # 横向取 41%、纵向只取 1%，所以 _TransMap 在洞里是一条横向的细条纹，
+    # 纵向几乎不变。原片洞内 R 通道 137~198 的横纹起伏就是这条条纹来的
+    # （y=200 那行 x=530/560/590/620/650/680/710 是 186/164/175/178/194/198/140）。
     ns = 0.10 * now
     ts = 0.10 * now
-    nv_u = r * 0.05 + 0.5 * ns
-    nv_v = th * 0.29 + 0.5 * ns
+    nv_u = UU * 0.05 + 0.5 * ns
+    nv_v = VV * 0.29 + 0.5 * ns
     n = _wrap_sample(normal, nv_u, nv_v)[:, :, :2] * 2.0 - 1.0
-    tu = r * 0.41 - 0.5 * ts + n[:, :, 0] * 0.10
-    tv = th * 0.01 - 0.5 * ts + n[:, :, 1] * 0.10
+    tu = UU * 0.41 + _HL_TOFF[0] - 0.5 * ts + n[:, :, 0] * 0.10
+    tv = VV * 0.01 + _HL_TOFF[1] - 0.5 * ts + n[:, :, 1] * 0.10
     t = _wrap_sample(trans, tu, tv)
 
     m = np.clip((r - 0.20) / 0.15, 0.0, 1.0)
@@ -1168,8 +1176,14 @@ def _gate_hl_body(a, bw, bh, now):
     # 读不到，但原片洞内 16.0~18.0 均值只从 225 变到 222、std 12，说明 r 全程没跨过
     # _CenterMaskRadius 0.2，(r-0.2)/0.15 恒 <=0，m 在整个洞里是一个接近 0 的常数 ——
     # 也就是整块走 _MainTex 白核，纹理只是 trans 采样的极淡掺入。
-    mm = m[:, :, None] * 0.0 + _HL_MIX
-    out = (1.0 + (t - 1.0) * mm) * np.array(_HL_COLOR, np.float32) * 1.75
+    # m 是径向遮罩：中心 0（走 _MainTex 白核）、外圈 1（走 _TransMap）。
+    # _TransBlend 名义上是 1.0，但按原片 R 通道的衰减反解，实际掺入约 0.18；
+    # 直接给 1.0 会把 G/B 一起拉下去，原片 G/B 是 240~255 全程不掉的。
+    # 分通道掺入。原片洞内 R 是 137~198 的横纹起伏，G/B 全程 240~255 几乎不掉，
+    # 所以只有 R 通道真的在掺 _TransMap，G/B 基本是白核。
+    # 单一 mm 要么 R 纹不够、要么把 G/B 一起拉灰（就是之前那块"死板纯色"）。
+    mmv = np.array([_HL_MIX, _HL_MIX * 0.12, _HL_MIX * 0.09], np.float32)
+    out = (1.0 + (t - 1.0) * (m[:, :, None] * mmv)) * np.array(_HL_COLOR, np.float32) * 1.75
 
     # ---- WireNoise_R8_Array 那一层 ----------------------------------------
     # shader 里 _WireNoiseArray 是一张 1024x1024x11 的 R8 序列贴图
