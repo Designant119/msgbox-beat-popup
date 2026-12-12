@@ -1003,19 +1003,22 @@ def draw_gate(canvas, st, t):
     a = st.a
     g = GSCALE  # 0.85
     # 1) Gate_F：Gate(132) 自己的 Image，size 2103x1221
-    # 注意：_paste_unity 内部会乘 S，这里全部传 Unity 单位，不能再乘一次
-    if a.gate:
+    # 注意：_paste_unity 内部会乘 S，这里全部传 Unity 单位，不能再乘一次。
+    # 顺序按真实父子：Gate_F(父) -> Gate_N(子，盖住) -> HL(子，雾)。
+    # 关键：拼图阶段只有 Gate_N 的暗门，Gate_F 的白框和 HL 的白雾都是拼完才出来的
+    # （HL 上挂着 TweenOneShootControl，就是干这个的）。原片 11s 门是纯黑框、周围无雾。
+    if a.gate and st.gate_ready:
         gw = 2103.0 * g
         gh = 1221.0 * g
         _paste_unity(canvas, a.gate, (-gw / 2, -70.0 * g - gh / 2), (gw, gh), 'gate')
-    # 2) Gate_N：拼图阶段的暗门，盖在 Gate_F 上（anchoredPosition y=+92，继承 0.85）
+    # 2) Gate_N：拼图阶段的暗门（anchoredPosition y=+92，继承 0.85）
     if getattr(a, 'gate_n', None) and not st.gate_ready:
         nw = 2143.0 * g
         nh = 1430.0 * g
         cy = -70.0 + 92.0 * g
         _paste_unity(canvas, a.gate_n, (-nw / 2, cy - nh / 2), (nw, nh), 'gaten')
-    # 3) HL：Gate_F_Light 雾，全程在
-    if a.gate_light:
+    # 3) HL：Gate_F_Light 雾，拼完才亮
+    if a.gate_light and st.gate_ready:
         hw = 938.0 * g
         hh = 1248.5 * g
         hx = -3.8 * g - hw / 2
