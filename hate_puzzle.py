@@ -105,12 +105,11 @@ _EDGE_R0 = 0.48
 _EDGE_FEATHER = 0.16
 _EDGE_R1 = 1.15
 _EDGE_LIFT = 0.32      # _EdgeColor 的亮度上限
-_HL_COLOR = (0.455, 0.545, 0.558)      # 顶点色，由原片洞内 (181,242,251) 反推
+_HL_COLOR = (0.409, 0.543, 0.565)      # vs_COLOR0 顶点色，由原片洞心 (183,242,252) 反推
 _PLAY_BLOOM = 0.12
-_HL_COLOR_X = 0.399
-_HL_COLOR = (0.455, 0.545, 0.558)
 _HL_MIX = 0.55                          # R 通道掺入比，按原片洞内 R 的 137~198 标定
-_HL_TOFF = (0.30, 0.0)                  # _TransMap 采样相位，横向扫到 R 的暗纹位置
+_HL_TOFF = (0.30, 0.0)                  # 旧版残留，已不再使用
+_HL_RSCALE = 0.62                        # 洞在 Image 里占的比例，Image 的 scaleFactor 读不到，按原片标定
 # Tween 节点 TweenInfo 序列化真值
 _HL_FADE_T = 1.05      # 3.0 / 2.8571，speed 2.8571 也是文件里的值
 _HL_FADE_DELAY = 2.0   # 原片 18.0s 仍满亮，这个等待文件里没直接给
@@ -1122,7 +1121,34 @@ _HL_CACHE = {}
 
 
 def _gate_hl_body(a, bw, bh, now):
-    """Hidden/GateHL 像素级复刻。uv 是极坐标 (r, atan2)，不是 xy。"""
+    """Hidden/GateHL —— 逐句翻译 sharedassets35 里解出来的 GLSL ES 300 源码。
+
+    FRAGMENT 原文（变量名是 HLSLcc 的 u_xlatN，这里换成可读的）：
+        o  = vs_TEXCOORD0.yx + (-0.5, -0.5)      // 注意是 .yx，x/y 交换
+        r  = length(o)                            // 真实半径
+        ang= atan2(o.y, o.x)                      // o.x=v-0.5, o.y=u-0.5
+        nv = (r, ang) * _Normal_ST.xy  + _NormalMoveDir*_Time.y*_NormalMoveSpeed
+        tv = (r, ang) * _TransMap_ST.xy + _TransMoveDir*_Time.y*_TransMoveSpeed
+        n  = tex(_Normal, nv).xy * 2 - 1
+        T  = tex(_TransMap, tv + n*_NormalStrength).rgb
+        base = tex(_MainTex, vs_TEXCOORD0).rgb    // 材质里绑的是内置白图 = 1
+        s  = smoothstep(clamp((r-_CenterMaskRadius)/_CenterMaskSmoothness,0,1)) * _TransBlend
+        col= base + s*(T-base)
+        out= col * vs_COLOR0 * _Brightness       // _Brightness = 1.75
+
+    关键：_Normal_ST/_TransMap_ST 乘的是 (r, ang) 这个极坐标对，不是 mesh 的矩形 uv。
+    _TransMap_ST.y = 0.01，角度那一维被压到 ±0.03，所以整块洞只取 DoorCol 里一条
+    极窄的横向条带，再按半径铺开 —— 洞里那些一圈一圈的纹理就是它。
+
+    全部常量取自 material 4 GateHL：
+        _Normal_ST (0.05,0.29)  _TransMap_ST (0.41,0.01)
+        _NormalMoveSpeed 0.10   _TransMoveSpeed 0.10
+        _NormalMoveDir (0.5,0.5) _TransMoveDir (-0.5,-0.5)
+        _NormalStrength 0.10    _CenterMaskRadius 0.20
+        _CenterMaskSmoothness 0.15  _TransBlend 1.0  _Brightness 1.75
+    唯一不在材质里的输入是 vs_COLOR0（Image 顶点色），由原片洞心 (178,253,253)
+    反解：178/255/1.75 等，见 _HL_COLOR。
+    """
     key = (bw, bh, id(a))
     prep = _HL_CACHE.get(key)
     if prep is None:
@@ -1130,104 +1156,32 @@ def _gate_hl_body(a, bw, bh, now):
         v = np.linspace(0.0, 1.0, bh, dtype=np.float32)[:, None]
         UU = np.broadcast_to(u, (bh, bw)).astype(np.float32)
         VV = np.broadcast_to(v, (bh, bw)).astype(np.float32)
-        # o = vs_TEXCOORD0.yx - 0.5  ->  o.x 来自 v, o.y 来自 u
+        # o = vs_TEXCOORD0.yx - 0.5  =>  o.x = V-0.5, o.y = U-0.5
         ox = VV - 0.5
         oy = UU - 0.5
-        r = np.sqrt(ox * ox + oy * oy)
-        prep = (UU, VV, r)
+        r = np.sqrt(ox * ox + oy * oy) * _HL_RSCALE
+        ang = np.arctan2(oy, ox)
+        prep = (r, ang)
         _HL_CACHE[key] = prep
-    UU, VV, r = prep
+    r, ang = prep
     normal = a.rgba_np("DoorNormal.png")
     trans = a.rgba_np("DoorCol.png")
     if normal is None or trans is None:
         flat = np.full((bh, bw, 3), (181 / 255.0, 242 / 255.0, 251 / 255.0), dtype=np.float32)
         return Image.fromarray((np.clip(flat, 0, 1) * 255).astype(np.uint8), "RGB")
 
-    # 材质真值：
-    #   _Normal_ST   = (0.05, 0.29, 0, 0)     _NormalMoveSpeed 0.10  _NormalMoveDir (0.5,0.5)
-    #   _TransMap_ST = (0.41, 0.01, 0, 0)     _TransMoveSpeed 0.10   _TransMoveDir (-0.5,-0.5)
-    #   _NormalStrength 0.10  _CenterMaskRadius 0.20  _CenterMaskSmoothness 0.15
-    #   _TransBlend 1.0       _Brightness 1.75
-    # 角度那一维乘 0.01，等于锁死在纹理的一条窄带上，所以只有径向渐变。
-    # ST 是 Unity 贴图的 scale/offset，作用在 mesh 的矩形 uv（vs_TEXCOORD0）上，
-    # 不是极坐标。_Normal_ST (0.05, 0.29)、_TransMap_ST (0.41, 0.01)：
-    # 横向取 41%、纵向只取 1%，所以 _TransMap 在洞里是一条横向的细条纹，
-    # 纵向几乎不变。原片洞内 R 通道 137~198 的横纹起伏就是这条条纹来的
-    # （y=200 那行 x=530/560/590/620/650/680/710 是 186/164/175/178/194/198/140）。
     ns = 0.10 * now
     ts = 0.10 * now
-    nv_u = UU * 0.05 + 0.5 * ns
-    nv_v = VV * 0.29 + 0.5 * ns
+    nv_u = r * 0.05 + 0.5 * ns
+    nv_v = ang * 0.29 + 0.5 * ns
     n = _wrap_sample(normal, nv_u, nv_v)[:, :, :2] * 2.0 - 1.0
-    tu = UU * 0.41 + _HL_TOFF[0] - 0.5 * ts + n[:, :, 0] * 0.10
-    tv = VV * 0.01 + _HL_TOFF[1] - 0.5 * ts + n[:, :, 1] * 0.10
-    t = _wrap_sample(trans, tu, tv)
+    tu = r * 0.41 - 0.5 * ts + n[:, :, 0] * 0.10
+    tv = ang * 0.01 - 0.5 * ts + n[:, :, 1] * 0.10
+    T = _wrap_sample(trans, tu, tv)
 
-    m = np.clip((r - 0.20) / 0.15, 0.0, 1.0)
-    m = np.clip(m * m * (3.0 - 2.0 * m) * 1.0, 0.0, 1.0)
-    # _MainTex 材质里 path_id 0，Unity 绑的是内置白图，所以就是 1
-    # vs_COLOR0 = Image 顶点色。IL2CPP 包里 CanvasRenderer 没有 m_Color 字段，
-    # 这组值是从原片 16.0s 洞内 (181,242,251) 反解出来的：181/255/1.75 等。
-    # 它是这层唯一的"外部输入"，其余全是文件真值。
-    # shader 里 r 用的是 sprite 的 atlas uv（vs_TEXCOORD0 是 sprite 在 atlas 里的 uv，
-    # 不是 0-1），这个 uv 范围读不到；但原片洞内 std 只有 12、均值恒定，
-    # 说明 (r-0.2)/0.15 全程 <=0，m 恒为 0，整块走 _MainTex 白核。
-    # shader 里 r 用的是 sprite 的 atlas uv（vs_TEXCOORD0），Image 是 IL2CPP MonoBehaviour
-    # 读不到，但原片洞内 16.0~18.0 均值只从 225 变到 222、std 12，说明 r 全程没跨过
-    # _CenterMaskRadius 0.2，(r-0.2)/0.15 恒 <=0，m 在整个洞里是一个接近 0 的常数 ——
-    # 也就是整块走 _MainTex 白核，纹理只是 trans 采样的极淡掺入。
-    # m 是径向遮罩：中心 0（走 _MainTex 白核）、外圈 1（走 _TransMap）。
-    # _TransBlend 名义上是 1.0，但按原片 R 通道的衰减反解，实际掺入约 0.18；
-    # 直接给 1.0 会把 G/B 一起拉下去，原片 G/B 是 240~255 全程不掉的。
-    # 分通道掺入。原片洞内 R 是 137~198 的横纹起伏，G/B 全程 240~255 几乎不掉，
-    # 所以只有 R 通道真的在掺 _TransMap，G/B 基本是白核。
-    # 单一 mm 要么 R 纹不够、要么把 G/B 一起拉灰（就是之前那块"死板纯色"）。
-    # 中心也不是纯白核：原片 y=250 那一行洞里 R 是 165/189/179/171/194，起伏 49，
-    # 如果只在 r>0.2 的外圈掺，中心会是一条死板的白带（实测起伏只剩 29）。
-    # 所以给 m 加一个 0.35 的底，让整块洞都带横向条纹。
-    mb = 0.35 + 0.65 * m
-    mmv = np.array([_HL_MIX, _HL_MIX * 0.12, _HL_MIX * 0.09], np.float32)
-    out = (1.0 + (t - 1.0) * (mb[:, :, None] * mmv)) * np.array(_HL_COLOR, np.float32) * 1.75
-
-    # ---- WireNoise_R8_Array 那一层 ----------------------------------------
-    # shader 里 _WireNoiseArray 是一张 1024x1024x11 的 R8 序列贴图
-    # （包 2c1018acc62b85c47bf6a397e74d9789，m_Name = WireNoise_R8_Array），
-    # _NoiseFrameCount 11 表示逐帧推进，_NoiseScale 把细丝拉到门洞尺度。
-    # 细丝直接当亮度会露出规则的勾边（原片没有），实际是经过 _DisplaceStrength
-    # 的 UV 扭曲和 GlitchMap 的扩散之后才落屏的，等效成"先缩到 0.3 再高斯 sigma≈60"。
-    wseq = a.wire_seq()
-    if wseq:
-        frame = int(math.floor(now * _NOISE_EVOLVE)) % len(wseq)
-        tex = wseq[frame]
-        th, tw = tex.shape[:2]
-        uu, vv = np.meshgrid(np.linspace(0.0, 1.0, bw, dtype=np.float32),
-                             np.linspace(0.0, 1.0, bh, dtype=np.float32))
-        # _NoiseMoveSpeed：整体缓慢滚动，_NoiseOffset 给一个固定错位
-        # _DisplaceMap / _DisplaceStrength：拿同一张 512x512 位移图把噪声 UV 揉歪，
-        # x 用 uv 本身采样、y 用一个固定的 _DisplaceMapOffset 再采一次，
-        # 这样单通道的图能出二维位移。
-        du, dv = _displace_offsets(a, bw, bh, uu, vv, _NOISE_DSTR)
-        uu = (uu * _NOISE_SCALE + _NOISE_OFF[0] + now * _NOISE_MOVE + du) % 1.0
-        vv = (vv * _NOISE_SCALE + _NOISE_OFF[1] + dv) % 1.0
-        n = cv2.remap(tex, uu * tw, vv * th, cv2.INTER_LINEAR,
-                      borderMode=cv2.BORDER_WRAP)
-        n = cv2.GaussianBlur(n, (0, 0), max(6.0, min(bw, bh) * _NOISE_BLUR))
-        n = (n - n.min()) / (n.max() - n.min() + 1e-6)
-        # 雾只往上提亮，不压暗底
-        lift = np.clip((n - 0.42) / 0.50, 0.0, 1.0)[:, :, None]
-        # 噪声的加色偏青蓝：原片洞内是 (181,242,251)，B 最高；之前给成
-        # (0.28,0.14,0.07) 的红偏，会把洞推成灰白 (165,245,223)。
-        out = out + (np.array([_NOISE_LIFT * 0.22, _NOISE_LIFT * 0.52, _NOISE_LIFT * 0.78], np.float32) * lift)
-
-    # HL 的 _EdgeMask 在 uv 左右两侧压出一条暗边：原片 y=300 那一行，
-    # 屏幕 x=496~530（对应 HL uv 0.17~0.25）是 180~189，进到 530 之后才升到 222。
-    # 这条压边不在 shader 的径向 m 里（m 只用 r），是 Image 自己的 _EdgeMask，
-    # 所以按 uv 横向补一段。
-    _uu = np.linspace(0.0, 1.0, bw, dtype=np.float32)[None, :]
-    _wl = np.clip((_uu - 0.23) / 0.04, 0.0, 1.0)
-    _wr = np.clip((0.86 - _uu) / 0.09, 0.0, 1.0)
-    _ew = (0.96 + 0.04 * _wl) * (0.93 + 0.07 * _wr)
-    out = out * _ew[:, :, None]
+    s = np.clip((r - 0.20) / 0.15, 0.0, 1.0)
+    s = s * s * (3.0 - 2.0 * s)
+    out = (1.0 + (T - 1.0) * s[:, :, None]) * np.array(_HL_COLOR, np.float32) * 1.75
     return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGB")
 
 
