@@ -1434,9 +1434,9 @@ def render_popup(canvas, st):
         d.text((cx, cy), txt, font=font, fill=col, anchor="mm")
 
     # ---------- Title / Content1 / Content2（Image.sprite 为空，纯 Text） ----------
-    put(TXT_TITLE, 0.0, 222.0, a.font_xl, (255, 255, 255))
-    put(TXT_C1, 0.0, 40.0, a.font_m, (255, 255, 255))
-    put(TXT_C2, 0.0, -40.0, a.font_m, (255, 255, 255))
+    put(TXT_TITLE, 0.0, 222.0, a.font_xl, (222, 62, 68))
+    put(TXT_C1, 0.0, 40.0, a.font_m, (206, 66, 72))
+    put(TXT_C2, 0.0, -40.0, a.font_m, (206, 66, 72))
 
     # ---------- Window/ButtonBGLine：PopupButtonBGLine 1920x79，anchoredPos (0,-186) ----------
     BTN_Y = -186.0
