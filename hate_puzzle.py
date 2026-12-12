@@ -43,19 +43,22 @@ FPS = 60
 
 # —— 下面全是 level35 里的真数值，单位是 1920x1080 的 UI 单位 ——
 # Gate 挂在 Canvas 上 (0,-70)，下面所有子节点都相对它，pivot 都是左下角
-GATE_POS = (0.0, -70.0)
+GATE_POS = (-2.0, 6.0)              # Final 的锚点：门在 1920x1080 场景里的中心
+GATE_SIZE = (2153.5, 1414.3)         # Final/Gate 的 RectTransform size
+PIECE_OFF = (0.0, 12.8)              # 拼图相对门中心的偏移（Gate 132 的 -70 + Gate 124 的 92*0.9）
 # 实机反推：B站实录里门框外沿占屏宽 21%，碎片离门心 360-530 单位；
 # 按 level35 的 2103 宽铺满会大出 1.4 倍，所以整棵 Gate 子树在屏幕上缩到 0.68。
-GSCALE = 0.68
+GSCALE = 0.9
 # Gate/_Targets/1..6：六块残片该落的位置（左下角坐标 + 尺寸）
 TARGETS = {
-    1: (-70.8, 210.0, 210.7, 95.9),
-    2: (-138.0, 52.2, 125.7, 253.4),
-    3: (-23.2, -40.9, 163.0, 245.7),
-    4: (-138.0, -97.9, 170.5, 183.5),
-    5: (-4.1, -225.6, 143.8, 271.7),
-    6: (-138.5, -225.7, 137.4, 125.9),
+    1: (-121.6, 376.4, 362.0, 125.0),
+    2: (-237.0, 171.0, 216.0, 330.0),
+    3: (-39.8, 49.9, 280.0, 320.0),
+    4: (-237.0, -24.7, 293.0, 239.0),
+    5: (-7.0, -190.9, 247.0, 354.0),
+    6: (-238.0, -191.0, 236.0, 164.0),
 }
+
 # Gate/Pieces/1..6：六块残片一开始散在哪
 PIECES = {
     1: (-422.4, -390.8, 210.7, 95.9),
@@ -336,8 +339,16 @@ class Piece:
         return (self.pos[0] + self.size[0] / 2, self.pos[1] + self.size[1] / 2)
 
 
-def target_center(idx):
+def piece_world(idx):
+    """_Targets 的 anchoredPosition（pivot 左下）→ 场景世界坐标，已乘 Gate 的 0.9。"""
     x, y, w, h = TARGETS[idx]
+    return (GATE_POS[0] + (x + PIECE_OFF[0]) * GSCALE,
+            GATE_POS[1] + (y + PIECE_OFF[1]) * GSCALE,
+            w * GSCALE, h * GSCALE)
+
+
+def target_center(idx):
+    x, y, w, h = piece_world(idx)
     return (x + w / 2, y + h / 2)
 
 
@@ -439,7 +450,7 @@ class State:
         if math.hypot(cx - tx, cy - ty) < SNAP_DIST:
             p.placed = True
             p.pop = 0.0
-            p.pos = list(TARGETS[idx][:2])
+            p.pos = list(piece_world(idx)[:2])
             if self.placed_count() == 6:
                 play_se(SE_LAST)
                 self.gate_ready = True
@@ -630,8 +641,8 @@ def draw_gate(canvas, st, t):
     """整扇门：Gate_F 铺屏，拼完后 HL 亮起来。"""
     a = st.a
     if a.gate:
-        gw = 1800.0 * GSCALE
-        gh = gw * 1365.0 / 2048.0 * 1.18
+        gw = GATE_SIZE[0] * GSCALE
+        gh = GATE_SIZE[1] * GSCALE
         _paste_unity(canvas, a.gate, (-gw / 2, GATE_POS[1] - gh / 2), (gw, gh))
     if st.gate_ready and a.gate_light:
         k = st.gate_pop
@@ -652,10 +663,9 @@ def render(st, t=0.0):
     draw_gate(canvas, st, t)
 
     # 拼图区先铺黑：碎片之间的缝透出来是暗的，不是门框的白
-    bx0 = min(TARGETS[i][0] for i in TARGETS)
-    by0 = min(TARGETS[i][1] for i in TARGETS)
-    bx1 = max(TARGETS[i][0] + TARGETS[i][2] for i in TARGETS)
-    by1 = max(TARGETS[i][1] + TARGETS[i][3] for i in TARGETS)
+    _bb = [piece_world(i) for i in range(1, 7)]
+    bx0 = min(b[0] for b in _bb); by0 = min(b[1] for b in _bb)
+    bx1 = max(b[0] + b[2] for b in _bb); by1 = max(b[1] + b[3] for b in _bb)
     if st.gate_ready and st.phase != "final":
         px0, py0 = U(bx0, by1)
         ImageDraw.Draw(canvas).rectangle(
@@ -664,7 +674,7 @@ def render(st, t=0.0):
     for i in range(1, 7):
         p = st.pieces[i]
         if p.placed and st.phase != "final":
-            x, y, w, h = TARGETS[i]
+            x, y, w, h = piece_world(i)
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
             draw_piece(canvas, a, i, (x, y), (w * k, h * k))
     for i in range(1, 7):
@@ -1277,8 +1287,9 @@ def selftest():
         for _ in range(10):
             st.update(1 / 60)
         check(f"第{i}块吸附", st.pieces[i].placed)
-        check(f"第{i}块位置对齐", abs(st.pieces[i].pos[0] - TARGETS[i][0]) < 1.5
-              and abs(st.pieces[i].pos[1] - TARGETS[i][1]) < 1.5)
+        _w = piece_world(i)
+        check(f"第{i}块位置对齐", abs(st.pieces[i].pos[0] - _w[0]) < 1.5
+              and abs(st.pieces[i].pos[1] - _w[1]) < 1.5)
 
     check("六块齐了门才亮", st.gate_ready)
 
