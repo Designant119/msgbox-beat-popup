@@ -183,7 +183,10 @@ def _font(size, bold=False):
     key = (int(size), bold)
     if key in _FONT_CACHE:
         return _FONT_CACHE[key]
+    here = os.path.dirname(os.path.abspath(__file__))
     cands = [
+        # 随程序分发的中文字体（已子集化，锁死字宽，换机器排版不变）
+        os.path.join(here, "assets", "font", "cjk-bold.ttf" if bold else "cjk-regular.ttf"),
         r"C:\Windows\Fonts\msyhbd.ttc" if bold else r"C:\Windows\Fonts\msyh.ttc",
         r"C:\Windows\Fonts\msgothic.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc" if bold
@@ -1139,24 +1142,39 @@ class Win32Shell:
         g.DeleteDC.argtypes = [ctypes.c_void_p]
         k.GetModuleHandleW.restype = ctypes.c_void_p
 
+    def _free_surf(self):
+        s = getattr(self, "_surf", None)
+        if not s:
+            return
+        _, _, hdc, hbmp, _, old = s
+        try:
+            self.g.SelectObject(hdc, old)
+            self.g.DeleteObject(hbmp)
+            self.g.DeleteDC(hdc)
+        except Exception:
+            pass
+        self._surf = None
+
     def _present(self, img):
+        """每帧只做一次内存拷贝 + UpdateLayeredWindow，DC 和 DIB 复用。"""
         w, h = img.size
         bgra = img.convert("RGBA").tobytes("raw", "BGRA")
-        bmi = struct.pack("IiiHHIIiiII", 40, w, h, 1, 32, 0, len(bgra), 0, 0, 0, 0)
-        bits = ctypes.c_void_p()
-        screen = self.u.GetDC(None)
-        hdc = self.g.CreateCompatibleDC(screen)
-        hbmp = self.g.CreateDIBSection(hdc, bmi, self.DIB_RGB_COLORS, ctypes.byref(bits), None, 0)
-        ctypes.memmove(bits, bgra, len(bgra))
-        old = self.g.SelectObject(hdc, hbmp)
+        s = getattr(self, "_surf", None)
+        if not s or s[0] != w or s[1] != h:
+            self._free_surf()
+            screen = self.u.GetDC(None)
+            hdc = self.g.CreateCompatibleDC(screen)
+            bmi = struct.pack("IiiHHIIiiII", 40, w, h, 1, 32, 0, w * h * 4, 0, 0, 0, 0)
+            bits = ctypes.c_void_p()
+            hbmp = self.g.CreateDIBSection(hdc, bmi, self.DIB_RGB_COLORS, ctypes.byref(bits), None, 0)
+            old = self.g.SelectObject(hdc, hbmp)
+            self.u.ReleaseDC(None, screen)
+            s = self._surf = (w, h, hdc, hbmp, bits, old)
+        ctypes.memmove(s[4], bgra, len(bgra))
         blend = struct.pack("BBBB", 1, 0, 0, 0)
-        self.u.UpdateLayeredWindow(self.hwnd, screen, struct.pack("ii", self._x, self._y),
-                                   struct.pack("ii", w, h), hdc, struct.pack("ii", 0, 0), 0, blend,
+        self.u.UpdateLayeredWindow(self.hwnd, None, struct.pack("ii", self._x, self._y),
+                                   struct.pack("ii", w, h), s[2], struct.pack("ii", 0, 0), 0, blend,
                                    self.ULW_ALPHA)
-        self.g.SelectObject(hdc, old)
-        self.g.DeleteObject(hbmp)
-        self.g.DeleteDC(hdc)
-        self.u.ReleaseDC(None, screen)
 
     def run(self):
         st = self.st
@@ -1184,6 +1202,7 @@ class Win32Shell:
                 if st.phase == "done":
                     self.u.DestroyWindow(hwnd)
             elif msg == self.WM_DESTROY:
+                self._free_surf()
                 self.u.PostQuitMessage(0)
             return self.u.DefWindowProcW(hwnd, msg, wp, lp)
 
