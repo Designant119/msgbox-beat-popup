@@ -99,13 +99,14 @@ _NOISE_DSTR = 0.10       # _DisplaceStrength 等效（UV 单位）
 _EDGE_DSTR = 0.10
 _NOISE_BLUR = 0.10
 _EDGE_SCALE = 0.025    # 横向
-_EDGE_OFF = (0.41, 0.07)
+_EDGE_OFF = (0.55, 0.80)
 _EDGE_SCALE_Y = 0.060  # 纵向，横向小纵向大才出原片那种横向拉长的丝带
-_EDGE_R0 = 0.12
-_EDGE_R1 = 1.60
-_EDGE_LIFT = 0.25      # 相对门洞短边的高斯半径（约 60px @ 700 高）
+_EDGE_R0 = 0.48
+_EDGE_FEATHER = 0.16
+_EDGE_R1 = 1.15
+_EDGE_LIFT = 0.34      # _EdgeColor 的亮度上限
 _HL_COLOR = (0.406, 0.542, 0.562)      # 顶点色，由原片洞内 (181,242,251) 反推
-_PLAY_BLOOM = 0.35
+_PLAY_BLOOM = 0.12
 _HL_MIX = 0.05                          # trans 掺入比，按原片洞内 std 标定
 # Tween 节点 TweenInfo 序列化真值
 _HL_FADE_T = 1.05      # 3.0 / 2.8571，speed 2.8571 也是文件里的值
@@ -1252,10 +1253,14 @@ def _hole_glow(canvas, st, gain=None):
     gw = GATE_SIZE[0] * GSCALE
     gh = GATE_SIZE[1] * GSCALE
     gx0, gy0 = -gw / 2.0, GATE_POS[1] - gh / 2.0
-    hx0 = gx0 + (790.0 / 2048.0) * gw
-    hx1 = gx0 + (1270.0 / 2048.0) * gw
-    hy_top = gy0 + (1.0 - 278.0 / 1365.0) * gh
-    hy_bot = gy0 + (1.0 - 1015.0 / 1365.0) * gh
+    # 洞的 uv 由原片 16.2s 帧反推：亮块 x 496~786（宽 290px）、y 63~453（高 390px），
+    # 画布 1280x576、Gate_F 世界宽 1830 / 高 1038，换算到 2048x1365 贴图上就是
+    # u 0.353~0.650、v 1-0.983 ~ 1-0.383。之前那组 790/1270 取的是 Gate_F 的内框，
+    # 只有 229px 宽，比原片窄了 60px，所以 x=500 那里一直是黑的。
+    hx0 = gx0 + 0.353 * gw
+    hx1 = gx0 + 0.650 * gw
+    hy_top = gy0 + 0.983 * gh
+    hy_bot = gy0 + 0.383 * gh
     x0, y0 = U(hx0, hy_top)
     x1, y1 = U(hx1, hy_bot)
 
@@ -1279,7 +1284,9 @@ def _hole_glow(canvas, st, gain=None):
     # 所以这里按洞的矩形裁剪，只留洞内可见的部分。
     mask = Image.new("L", canvas.size, 0)
     ImageDraw.Draw(mask).rectangle([int(x0), int(y0), int(x1), int(y1)], fill=255)
-    mask = mask.filter(ImageFilter.GaussianBlur(3)).point(lambda v: int(v * k))
+    # 洞沿的柔化：原片 x=496 处是 180、x=600 才到 227，是一条约 40px 的过渡带；
+    # blur 3 太硬，按实测放到 22 才能复现这条渐暗边。
+    mask = mask.filter(ImageFilter.GaussianBlur(28)).point(lambda v: int(v * k))
     glow = Image.new("RGB", canvas.size, (0, 0, 0))
     glow.paste(body, (int(hcx - bw / 2), int(hcy - bh / 2)))
     out = Image.composite(glow, canvas.convert("RGB"), mask)
@@ -1298,7 +1305,7 @@ def _hole_glow(canvas, st, gain=None):
                              np.linspace(0.0, 1.0, H, dtype=np.float32))
         du, dv = _displace_offsets(a, W, H, uu, vv, _EDGE_DSTR)
         uu2 = (uu * _EDGE_SCALE + _EDGE_OFF[0] + du) % 1.0
-        vv2 = (vv * _EDGE_SCALE * (H / float(W)) + _EDGE_OFF[1] + dv) % 1.0
+        vv2 = (vv * _EDGE_SCALE_Y + _EDGE_OFF[1] + dv) % 1.0
         n = cv2.remap(tex, uu2 * tw, vv2 * th, cv2.INTER_LINEAR,
                       borderMode=cv2.BORDER_WRAP)
         n = cv2.GaussianBlur(n, (0, 0), max(8.0, W * 0.045))
@@ -1308,8 +1315,22 @@ def _hole_glow(canvas, st, gain=None):
         cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
         rr = np.sqrt(((xx - cx) / (W * 0.5)) ** 2 +
                      ((yy - cy) / (H * 0.5)) ** 2)
-        edge = np.clip((rr - _EDGE_R0) / max(1e-3, (_EDGE_R1 - _EDGE_R0)), 0.0, 1.0)
-        edge = 1.0 - edge
+        # 遮罩按 **横向归一化距离** 做，不是环绕门洞的环带。
+        # 原片 16.2s 的 y=150 剖面：x=0/100/200 是 36/85/55（屏幕左边缘一大团），
+        # x=300/400 掉到 31/12（门框外 100~160px 已经干净），门洞 180~227，
+        # x=900 之后 19/16/94。也就是说雾只贴在屏幕左右两侧，中间一大段是纯黑。
+        # 环带模型会把 x=400（距中心 0.556）也算进雾里，所以换成 |x| 判据。
+        dxn = np.abs(xx - cx) / (W * 0.5)
+        edge = np.clip((dxn - _EDGE_R0) / _EDGE_FEATHER, 0.0, 1.0)
+        # 原片那两团雾的强度是「越靠屏幕边越亮」的自带衰减：左边缘 (x=100) 85，
+        # 往内 x=200 掉到 55、x=300 掉到 31、x=400 只剩 12。
+        # 单纯按 |x| 开门只会在中部堆出一团，所以再乘一条 dxn 的二次权重。
+        edge = edge * (0.20 + 0.80 * dxn * dxn)
+        # 原片右半边的雾比左边弱得多，而且屏幕最右 130px 还会掉到 33~40
+        # （y150: 1150 处 63、1200 处 33、1270 处 40）。这里给右半加一条单侧压制，
+        # 避免右边越到边缘越亮成一条白带。
+        _dr = np.clip((xx - cx) / (W * 0.5), 0.0, 1.0)
+        edge = edge * (1.0 - 0.62 * np.clip((_dr - 0.80) / 0.20, 0.0, 1.0))
         lift = np.clip((n - 0.40) / 0.55, 0.0, 1.0) * edge * k
         add = (lift[:, :, None] * _EDGE_LIFT * np.array([1.0, 1.0, 1.02], np.float32))
         arr = np.asarray(out, dtype=np.float32) / 255.0
