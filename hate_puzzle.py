@@ -145,6 +145,21 @@ def _lift(img):
     return Image.merge("RGBA", (r.point(tbl), g.point(tbl), b.point(tbl), a))
 
 
+_SCALED = {}
+
+
+def _scaled(img, w, h, key):
+    """按尺寸缓存缩放结果，避免每帧重采样。"""
+    k = (key, int(w), int(h))
+    if k in _SCALED:
+        return _SCALED[k]
+    out = img.resize((max(1, int(w)), max(1, int(h))), Image.LANCZOS)
+    if len(_SCALED) > 64:
+        _SCALED.clear()
+    _SCALED[k] = out
+    return out
+
+
 def _thin_frame(img):
     """Gate_F 的门框在原图里 47px 宽，铺满 2103 单位后比实机粗一倍多。
     实机门框是细白线（640 宽录像里 4-5px）。把 alpha 做 gamma 2.0 压一遍，
@@ -552,25 +567,32 @@ class State:
 
 
 # ---------------------------------------------------------------- 绘制
-def _paste_unity(canvas, img, left_bottom, size=None):
+def _paste_unity(canvas, img, left_bottom, size=None, cache_key=None):
     """按 Unity 左下角坐标贴图。"""
     px, py = U(left_bottom[0], left_bottom[1])
     if size:
         w = max(1, int(size[0] * S))
         h = max(1, int(size[1] * S))
-        img = img.resize((w, h), Image.LANCZOS)
+        img = _scaled(img, w, h, cache_key) if cache_key else img.resize((w, h), Image.LANCZOS)
     return canvas.alpha_composite(img, (int(px), int(py - img.height)))
+
+
+_BG_CACHE = {}
 
 
 def make_background(size):
     """实机背景不是纯黑：门周围有一层很淡的雾，四角更沉。"""
+    if size in _BG_CACHE:
+        return _BG_CACHE[size].copy()
     w, h = size
     img = Image.new("RGBA", (w, h), (3, 4, 7, 255))
     fog = Image.new("L", (w, h), 0)
     ImageDraw.Draw(fog).ellipse([w * 0.10, h * -0.05, w * 0.90, h * 0.95], fill=44)
     fog = fog.filter(ImageFilter.GaussianBlur(110))
     haze = Image.new("RGBA", (w, h), (26, 29, 36, 255))
-    return Image.composite(haze, img, fog)
+    out = Image.composite(haze, img, fog)
+    _BG_CACHE[size] = out
+    return out.copy()
 
 
 def _grow_alpha(im, n):
@@ -592,7 +614,7 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0)
         return
     w = max(1, int(size[0] * S))
     h = max(1, int(size[1] * S))
-    im = art.resize((w, h), Image.LANCZOS)
+    im = _scaled(art, w, h, ('piece', idx))
     if grow:
         im = _grow_alpha(im, grow)
         w, h = im.size
@@ -650,12 +672,12 @@ def draw_gate(canvas, st, t):
     if a.gate:
         gw = GATE_SIZE[0] * GSCALE
         gh = GATE_SIZE[1] * GSCALE
-        _paste_unity(canvas, a.gate, (-gw / 2, GATE_POS[1] - gh / 2), (gw, gh))
+        _paste_unity(canvas, a.gate, (-gw / 2, GATE_POS[1] - gh / 2), (gw, gh), 'gate')
     if st.gate_ready and a.gate_light:
         k = st.gate_pop
         pulse = 0.55 + 0.45 * math.sin(t * 2.2)
         lit = 1.0 if st.gate_hover else 0.45 + 0.35 * pulse
-        img = _fit(a.gate_light, 938 * S * GSCALE, 1248.5 * S * GSCALE)
+        img = _scaled(a.gate_light, 938 * S * GSCALE, 1248.5 * S * GSCALE, 'glow')
         img = img.copy()
         img.putalpha(img.getchannel("A").point(lambda v: int(v * k * lit)))
         px, py = U(-3.8 * GSCALE, GATE_POS[1] + 160.24 * GSCALE)
