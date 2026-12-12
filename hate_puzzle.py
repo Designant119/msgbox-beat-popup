@@ -727,8 +727,8 @@ def _mosaic_layer(w, h):
     # 注意：按 MosaicRoot scale 200 x Mosaic localScale 0.15267 算出 7633.5 宽，
     # 但那个尺寸下屏上只有 3.5 格，原片实测 6.4 格（每格约 200px）。这一处还没对上，
     # 先按画面上量到的密度走，尺寸来源待查。
-    sx = w / 5000.0
-    sy = h / 8660.0
+    sx = w / 3200.0
+    sy = h / 5540.0
     xs = (np.arange(w) + 0.5) / w
     ys = (np.arange(h) + 0.5) / h
     uu, vv = np.meshgrid(xs.astype(np.float32), ys.astype(np.float32))
@@ -746,15 +746,33 @@ def _mosaic_layer(w, h):
     m = np.where(up, np.minimum(fx, 1.0 - fx), np.minimum(fy, 1.0 - fy))
     edge = np.clip(m / 0.09, 0.0, 1.0)            # _BevelWidth 0.09
     shade = 1.0 - (1.0 - edge) * 0.44             # _BevelStrength 0.44
-    # 每格 hash 法线 + 单个点光 _LightPos(0.5,0.5,43.21) _LightIntensity 1.57 _LightBlend 0.623
-    hh = np.mod(ix * 0.1031 + iy * 0.103, 1.0)
-    nz = np.sqrt(np.clip(1.0 - hh * hh * 0.8, 0.0, 1.0))
+    # 每格按对角线切成两个三角，up 那半加 (1.0, 19.17, 7.13) 再进 hash —— shader 里就是
+    # u_xlat8.xyz = up ? vec3(1.0, 19.1700001, 7.13000011) : vec3(0,0,0)。
+    # 两个三角因此有各自独立的随机构法线，光照下就是一明一暗的切面，才是原片那些三角形。
+    ixf = np.floor(ix); iyf = np.floor(iy)
+    bx = np.where(up, 1.0, 0.0)
+    by = np.where(up, 19.1700001, 0.0)
+    bz = np.where(up, 7.13000011, 0.0)
+    hx = np.mod((bx + ixf) * 0.1031, 1.0)
+    hy = np.mod((by + iyf) * 0.103, 1.0)
+    hz = np.mod((bz + ixf) * 0.0973, 1.0)
+    ax = hx + 33.33; ay = hy + 33.33; az = hz + 33.33
+    d = hx * ax + hy * ay + hz * az
+    hx2 = np.mod((hx + d) + (hy + d), 1.0)
+    hy2 = np.mod((hy + d) * (hx + hz + d * 2.0), 1.0)
+    hz2 = np.mod((hz + d) * (hx + hy + d * 2.0), 1.0)
+    nx = hx2 * 2.0 - 1.0
+    ny = hy2 * 2.0 - 1.0
+    nz = hz2 * 0.6 + 0.4
+    nl = np.sqrt(np.maximum(nx * nx + ny * ny + nz * nz, 1e-6))
+    nx /= nl; ny /= nl; nz /= nl
+    # 单个点光 _LightPos(0.5,0.5,43.21)，方向从格子指向光源
     lx = 0.5 - X; ly = 0.5 - Y; lz = 43.21
     ln = np.sqrt(lx * lx + ly * ly + lz * lz)
-    dot = np.clip(hh * (-lx / ln) + hh * (-ly / ln) + nz * (lz / ln), 0.0, 1.0)
-    light = np.clip(dot * 1.57 - 1.0, 0.0, None)
-    light = 0.623 * light + 1.0
-    shade = shade * np.clip(light, 0.0, 1.0)
+    dot = np.clip(nx * (-lx / ln) + ny * (-ly / ln) + nz * (lz / ln), 0.0, 1.0)
+    light = np.clip(dot * 1.57 - 1.0, 0.0, None)    # _LightIntensity 1.57
+    light = 0.623 * light + 1.0                      # _LightBlend 0.623
+    shade = shade * light   # 不在这里 clamp，shader 是最后统一 clamp，亮面就该过 1
     col = np.array((0.5538, 0.5997, 0.6415), np.float32)   # _Color
     rgb = np.clip(shade[:, :, None] * col, 0.0, 1.0)
     # 遮罩 _MaskPosY 0.2 _MaskSmoothness 0.3 _MaskStrength 1.0，再乘 _Alpha 0.484
