@@ -1197,10 +1197,21 @@ class Win32Shell:
             elif msg == self.WM_KEYDOWN and wp == 0x1B:
                 self.u.DestroyWindow(hwnd)
             elif msg == self.WM_TIMER:
-                st.update(1.0 / FPS)
+                now = time.perf_counter()
+                dt = min(0.1, now - self._last)
+                self._last = now
+                st.update(dt)
                 self._present(render(st, time.time() - st.t0))
                 if st.phase == "done":
                     self.u.DestroyWindow(hwnd)
+                    return 0
+                # 这台机器画不动就自动降频，画得动再升回去，动画按真实时间走不会慢放
+                cost = (time.perf_counter() - now) * 1000.0
+                want = int(max(1000.0 / FPS, min(66.6, cost + 2)))
+                if abs(want - self._interval) >= 3:
+                    self._interval = want
+                    self.u.KillTimer(hwnd, 1)
+                    self.u.SetTimer(hwnd, 1, want, None)
             elif msg == self.WM_DESTROY:
                 self._free_surf()
                 self.u.PostQuitMessage(0)
@@ -1232,7 +1243,9 @@ class Win32Shell:
             raise OSError("窗口创建失败")
         self.u.ShowWindow(self.hwnd, 5)
         self._present(render(st, 0))
-        self.u.SetTimer(self.hwnd, 1, int(1000 / FPS), None)
+        self._last = time.perf_counter()
+        self._interval = int(1000 / FPS)
+        self.u.SetTimer(self.hwnd, 1, self._interval, None)
         msg = ctypes.create_string_buffer(64)
         while self.u.GetMessageW(msg, None, 0, 0) > 0:
             self.u.TranslateMessage(msg)
@@ -1277,17 +1290,23 @@ class TkShell:
         root.bind("<Escape>", lambda e: root.destroy())
         canvas.focus_set()
 
+        last = [time.perf_counter()]
+
         def tick():
             if not root.winfo_exists():
                 return
-            st.update(1.0 / FPS)
+            now = time.perf_counter()
+            dt = min(0.1, now - last[0])
+            last[0] = now
+            st.update(dt)
             if st.phase == "done":
                 root.destroy()
                 return
             img = render(st, time.time() - st.t0).convert("RGB")
             self._photo = tk.PhotoImage(data=self._ppm(img), format="PPM")
             canvas.itemconfig(item, image=self._photo)
-            root.after(max(1, int(1000 / FPS)), tick)
+            cost = (time.perf_counter() - now) * 1000.0
+            root.after(int(max(1000.0 / FPS, min(66.6, cost + 2))), tick)
 
         tick()
         root.mainloop()
