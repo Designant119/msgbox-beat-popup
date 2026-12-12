@@ -94,7 +94,7 @@ _NOISE_SCALE = 0.05      # _NoiseScale 等效：细丝放到门洞尺度
 _NOISE_EVOLVE = 3.0      # _NoiseEvolveSpeed 等效：每 1/3 秒换一帧
 _NOISE_MOVE = 0.02       # _NoiseMoveSpeed 等效
 _NOISE_OFF = (0.13, 0.37)
-_NOISE_LIFT = 0.28
+_NOISE_LIFT = 0.09
 _NOISE_DSTR = 0.10       # _DisplaceStrength 等效（UV 单位）
 _EDGE_DSTR = 0.10
 _NOISE_BLUR = 0.10
@@ -104,7 +104,7 @@ _EDGE_SCALE_Y = 0.060  # 纵向，横向小纵向大才出原片那种横向拉�
 _EDGE_R0 = 0.48
 _EDGE_FEATHER = 0.16
 _EDGE_R1 = 1.15
-_EDGE_LIFT = 0.34      # _EdgeColor 的亮度上限
+_EDGE_LIFT = 0.32      # _EdgeColor 的亮度上限
 _HL_COLOR = (0.406, 0.542, 0.562)      # 顶点色，由原片洞内 (181,242,251) 反推
 _PLAY_BLOOM = 0.12
 _HL_MIX = 0.05                          # trans 掺入比，按原片洞内 std 标定
@@ -912,13 +912,18 @@ def _mosaic_layer(w, h):
     # 保留一条很缓的上亮下暗（顶部 +12%），对应 _MaskPosY 带来的轻微倾斜。
     mval = 1.0 - (np.arange(h) + 0.5) / float(h)
     mm = np.clip(0.88 + 0.12 * (mval - 0.2) / 0.3, 0.0, 1.0)
-    alpha = (mm * float(0.13)).astype(np.float32)[:, None]  # _MaskStrength 1.0, 等效 _Alpha
+    alpha = (mm * float(0.11)).astype(np.float32)[:, None]  # _MaskStrength 1.0, 等效 _Alpha
 
     out = np.zeros((h, w, 4), np.float32)
     out[:, :, :3] = rgb
     out[:, :, 3] = np.broadcast_to(alpha, (h, w)) if alpha.ndim == 2 else alpha[:, :, 0]
     out[~inside] = 0.0
     im = Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGBA")
+    # 原片是 640x288 的二次压缩，三角纹理只剩软边；直接按 1280x576 画会锐得发亮。
+    # 2.2px 高斯刚好把三角的硬边抹到原片那种"隐约可见"的程度。
+    _a = im.getchannel("A")
+    _rgb = im.convert("RGB").filter(ImageFilter.GaussianBlur(2.2))
+    im = Image.merge("RGBA", (*_rgb.split(), _a))
     _HL_CACHE[key] = im
     return im
 
@@ -1069,7 +1074,9 @@ def draw_gate(canvas, st, t):
     #    只是门洞那块被 _hole_glow 的亮光盖上去（原片 16.2s 门框依旧是黑的）。
     # 拼图阶段是 Gate_N（黑框+灰雾）；拼完 Gate_N 退场，露出 Gate_F 的白亮门框。
     # 原片 16.2s 那帧门框是白的（240 上下），只有拼图时（11s）才是黑框。
-    if getattr(a, 'gate_n', None):
+    # 拼完之后 Gate_N 退场（TweenOneShootControl 干的就是这个），露出 Gate_F 的白亮门框。
+    # 原片 16.2s 门框是 246，拼图阶段（11s）才是 Gate_N 的暗框 58。
+    if getattr(a, 'gate_n', None) and not st.gate_ready:
         nw = 2143.0 * g
         nh = 1430.0 * g
         cy = -70.0 + 92.0 * g
@@ -1190,8 +1197,19 @@ def _gate_hl_body(a, bw, bh, now):
         n = (n - n.min()) / (n.max() - n.min() + 1e-6)
         # 雾只往上提亮，不压暗底
         lift = np.clip((n - 0.42) / 0.50, 0.0, 1.0)[:, :, None]
-        out = out + (np.array([_NOISE_LIFT, _NOISE_LIFT * 0.5, _NOISE_LIFT * 0.25], np.float32) * lift)
+        # 噪声的加色偏青蓝：原片洞内是 (181,242,251)，B 最高；之前给成
+        # (0.28,0.14,0.07) 的红偏，会把洞推成灰白 (165,245,223)。
+        out = out + (np.array([_NOISE_LIFT * 0.22, _NOISE_LIFT * 0.52, _NOISE_LIFT * 0.78], np.float32) * lift)
 
+    # HL 的 _EdgeMask 在 uv 左右两侧压出一条暗边：原片 y=300 那一行，
+    # 屏幕 x=496~530（对应 HL uv 0.17~0.25）是 180~189，进到 530 之后才升到 222。
+    # 这条压边不在 shader 的径向 m 里（m 只用 r），是 Image 自己的 _EdgeMask，
+    # 所以按 uv 横向补一段。
+    _uu = np.linspace(0.0, 1.0, bw, dtype=np.float32)[None, :]
+    _wl = np.clip((_uu - 0.23) / 0.04, 0.0, 1.0)
+    _wr = np.clip((0.86 - _uu) / 0.09, 0.0, 1.0)
+    _ew = (0.96 + 0.04 * _wl) * (0.93 + 0.07 * _wr)
+    out = out * _ew[:, :, None]
     return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGB")
 
 
@@ -1255,12 +1273,12 @@ def _hole_glow(canvas, st, gain=None):
     gx0, gy0 = -gw / 2.0, GATE_POS[1] - gh / 2.0
     # 洞的 uv 由原片 16.2s 帧反推：亮块 x 496~786（宽 290px）、y 63~453（高 390px），
     # 画布 1280x576、Gate_F 世界宽 1830 / 高 1038，换算到 2048x1365 贴图上就是
-    # u 0.353~0.650、v 1-0.983 ~ 1-0.383。之前那组 790/1270 取的是 Gate_F 的内框，
+    # u 0.353~0.650、v 0.846~0.2375（注意 Gate_F 世界高是 1202，不是 1038）。之前那组取的是内框，
     # 只有 229px 宽，比原片窄了 60px，所以 x=500 那里一直是黑的。
     hx0 = gx0 + 0.353 * gw
     hx1 = gx0 + 0.650 * gw
-    hy_top = gy0 + 0.983 * gh
-    hy_bot = gy0 + 0.383 * gh
+    hy_top = gy0 + 0.846 * gh
+    hy_bot = gy0 + 0.2375 * gh
     x0, y0 = U(hx0, hy_top)
     x1, y1 = U(hx1, hy_bot)
 
@@ -1284,11 +1302,27 @@ def _hole_glow(canvas, st, gain=None):
     # 所以这里按洞的矩形裁剪，只留洞内可见的部分。
     mask = Image.new("L", canvas.size, 0)
     ImageDraw.Draw(mask).rectangle([int(x0), int(y0), int(x1), int(y1)], fill=255)
-    # 洞沿的柔化：原片 x=496 处是 180、x=600 才到 227，是一条约 40px 的过渡带；
-    # blur 3 太硬，按实测放到 22 才能复现这条渐暗边。
-    mask = mask.filter(ImageFilter.GaussianBlur(28)).point(lambda v: int(v * k))
+    # 洞沿的柔化是各向异性的：横向上 x=496 是 180、x=600 才到 227，约 40px 过渡；
+    # 纵向上 y=50 是 102、y=90 已经 231，几乎硬边。所以拆成 sigmaX=26 / sigmaY=5。
+    if k <= 0:
+        mask = Image.new("L", canvas.size, 0)
+    else:
+        _m = np.asarray(mask, dtype=np.float32)
+        _m = cv2.GaussianBlur(_m, (0, 0), sigmaX=7.0, sigmaY=4.0)
+        mask = Image.fromarray(np.clip(_m * k, 0, 255).astype(np.uint8), "L")
     glow = Image.new("RGB", canvas.size, (0, 0, 0))
     glow.paste(body, (int(hcx - bw / 2), int(hcy - bh / 2)))
+    # 洞的四边有一圈约 12px 的亮边：原片 y=70~85 是 246、y=90 之后才降到 231；
+    # x=505~520 也是 244。这是 HL 的光核在洞沿的过曝，不是门框贴图（Gate_F 的
+    # alpha 最大只有 9，根本画不出框）。这里按到矩形的距离加一圈提亮。
+    _gw = np.asarray(glow, dtype=np.float32)
+    _gx = np.arange(canvas.size[0], dtype=np.float32)[None, :]
+    _gy = np.arange(canvas.size[1], dtype=np.float32)[:, None]
+    _din = np.minimum(np.minimum(_gx - x0, x1 - _gx), np.minimum(_gy - y0, y1 - _gy))
+    _rim = np.clip(1.0 - _din / 12.0, 0.0, 1.0)
+    _rim = np.where(_din > -2.0, _rim, 0.0)
+    _gw = _gw + (_rim[:, :, None] * 26.0)
+    glow = Image.fromarray(np.clip(_gw, 0, 255).astype(np.uint8), "RGB")
     out = Image.composite(glow, canvas.convert("RGB"), mask)
 
     # ---------------- _EdgeColor / _EdgeMask 那一圈门外雾 ----------------
@@ -1331,7 +1365,18 @@ def _hole_glow(canvas, st, gain=None):
         # 避免右边越到边缘越亮成一条白带。
         _dr = np.clip((xx - cx) / (W * 0.5), 0.0, 1.0)
         edge = edge * (1.0 - 0.62 * np.clip((_dr - 0.80) / 0.20, 0.0, 1.0))
+        # 门框正上方/正下方也有一小圈雾（原片 y=30~60、x=640 是 75/88/102，
+        # 不是纯黑），横向判据覆盖不到那里，所以再叠一圈 45px 的矩形外圈柔光。
+        _dxo = np.maximum(np.maximum(x0 - xx, xx - x1), 0.0)
+        _dyo = np.maximum(np.maximum(y0 - yy, yy - y1), 0.0)
+        _ring = np.clip(1.0 - np.sqrt(_dxo * _dxo + _dyo * _dyo) / 62.0, 0.0, 1.0)
+        _ring = _ring * _ring * (3.0 - 2.0 * _ring)
+        # 只在洞外生效，洞内那圈亮是 HL 自己的事，别再被外圈雾叠一遍。
+        _inside = (xx >= x0) & (xx <= x1) & (yy >= y0) & (yy <= y1)
+        _ring = np.where(_inside, 0.0, _ring)
         lift = np.clip((n - 0.40) / 0.55, 0.0, 1.0) * edge * k
+        # 门框外那圈柔光是贴图自带的均匀辉光，不带丝状噪声，单独叠一层。
+        lift = lift + _ring * 0.50 * k
         add = (lift[:, :, None] * _EDGE_LIFT * np.array([1.0, 1.0, 1.02], np.float32))
         arr = np.asarray(out, dtype=np.float32) / 255.0
         arr = 1.0 - (1.0 - arr) * (1.0 - np.clip(add, 0.0, 1.0))
@@ -1501,8 +1546,9 @@ def render(st, t=0.0):
     out = canvas.convert("RGB")
     # 拼完、还没弹窗的那几秒：门洞过曝，bloom 把光拉成一整团雾
     if st.gate_ready and st.phase in ("play",):
-        out = _noise_warp(out, float(0.0),
-                          float(10.0))
+        # 门外那层卷曲的黑雾：Chapter9PuzzleGlitchDogSettings 的 flow_noise 位移，
+        # 原片 16.2s 门框外那一大片柔边黑团就是它，不是 bloom（bloom 只会是钟形）。
+        # 洞内要保持干净（原片洞里能看清丝，没有位移糊），所以只糊洞外。
         out = _bloom(out, thresh=float(0.88),
                      radius=float(60.0),
                      gain=float(_PLAY_BLOOM))
