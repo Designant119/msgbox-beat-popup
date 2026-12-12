@@ -235,6 +235,7 @@ class Assets:
         self.gate_light = self._load("Gate_F_Light.png")
         self.btn_bg = self._load("PopupButtonBG.png")
         self.btn_line = self._load("PopupButtonBGLine.png")
+        self.flow = self._load("flow_noise.png")
         # 字号是从 level35 的 MonoBehaviour 字节里抠出来的真值：标题 26、正文 12
         self.font_s, self.font_m = _font(12), _font(12)
         self.font_xs = _font(9)
@@ -414,6 +415,7 @@ class State:
         self.t0 = time.time()
         self.gate_ready = False
         self.gate_age = 0.0
+        self.t_now = 0.0
         self.gate_pop = 0.0
         self.gate_lit = 0.0
         self.gate_hover = False
@@ -504,6 +506,7 @@ class State:
 
     # --- 更新
     def update(self, dt):
+        self.t_now = getattr(self, "t_now", 0.0) + dt
         if self.gate_ready:
             self.gate_age += dt
         for p in self.pieces.values():
@@ -704,6 +707,7 @@ def _hole_glow(canvas, st, gain=None):
     洞的矩形按 Gate_F.png 的 uv 投影，注意贴图 y 是图像坐标要翻转。"""
     if not st.gate_ready:
         return canvas
+    a = st.a
     age = getattr(st, "gate_age", 0.0)
     # 原片：16.0 起满亮到 18.0，18.5 掉到 0.68，19.0 掉到 0.5，19.5 弹窗
     if age < 2.0:
@@ -732,15 +736,37 @@ def _hole_glow(canvas, st, gain=None):
     x0, y0 = U(hx0, hy_top)
     x1, y1 = U(hx1, hy_bot)
 
-    # 用覆盖不是加色：碎片本身已经接近 255，加色只会全白，纹理和青都出不来
+    # 洞内那层光不是死板的纯色：安装包里门光的 shader 让 _Normal/_TransMap
+    # 两张图各按自己的方向和速度随 _Time 平移，叠出流动。这里照同构做两层。
+    bw, bh = max(1, int(x1 - x0)), max(1, int(y1 - y0))
+    if a.flow is not None:
+        now = getattr(st, "t_now", 0.0)
+        acc = Image.new("L", (bw, bh), 0)
+        for (spd, dirx, diry, wgt) in ((0.045, 0.30, 1.00, 1.0),
+                                       (0.028, -0.75, 0.55, 0.7)):
+            tile = a.flow.convert("L").resize((max(bw, a.flow.width), max(bh, a.flow.height)),
+                                              Image.BILINEAR)
+            tx = int((now * dirx * spd) * tile.width) % tile.width
+            ty = int((now * diry * spd) * tile.height) % tile.height
+            tile = ImageChops.offset(tile, tx, ty).crop((0, 0, bw, bh))
+            acc = ImageChops.add(acc, tile.point(lambda v, w=wgt: int(v * w)))
+        tex = acc
+    else:
+        tex = Image.new("L", (bw, bh), 128)
+
+    # 只让纹理轻微调制亮度，别把整片光压出明显明暗块
+    tex = tex.filter(ImageFilter.GaussianBlur(2))
+    mod = tex.point(lambda v: int(228 + (v - 128) * 0.16))
+    base = Image.new("RGB", (bw, bh), (178, 240, 251))
+    body = ImageChops.multiply(base, Image.merge("RGB", (mod, mod, mod)))
+
     mask = Image.new("L", canvas.size, 0)
     ImageDraw.Draw(mask).rectangle([x0, y0, x1, y1], fill=255)
     mask = mask.filter(ImageFilter.GaussianBlur(3)).point(lambda v: int(v * k))
-    glow = Image.new("RGB", canvas.size, (178, 240, 251))
-    return Image.merge("RGBA", (Image.composite(glow, canvas.convert("RGB"), mask).split()[0],
-                                Image.composite(glow, canvas.convert("RGB"), mask).split()[1],
-                                Image.composite(glow, canvas.convert("RGB"), mask).split()[2],
-                                canvas.getchannel("A")))
+    glow = Image.new("RGB", canvas.size, (0, 0, 0))
+    glow.paste(body, (int(x0), int(y0)))
+    out = Image.composite(glow, canvas.convert("RGB"), mask)
+    return Image.merge("RGBA", (*out.split(), canvas.getchannel("A")))
 
 
 def render(st, t=0.0):
