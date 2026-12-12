@@ -850,12 +850,15 @@ def _mosaic_layer(w, h):
     # m_PlaneDistance=100，world.z=100；wy 是世界 y。屏幕中心 wy=0 -> 50，底部 wy=-360 -> -130。
     # 边界 (y-0.2)/0.3 = 0.2 落在 wy≈-99.6，即屏幕中心往下约 100px 以下是透明（透出底色 3,4,7），
     # 和原片「下半截纯黑、上面才有三角」对得上。
-    plane_z = 100.0
-    wy = (h / 2.0 - (np.arange(h) + 0.5))
-    mval = 0.5 * (plane_z + wy)
-    mm = np.clip((mval - 0.2) / 0.3, 0.0, 1.0)        # _MaskPosY 0.2, _MaskSmoothness 0.3
-    mm = mm * mm * (3.0 - 2.0 * mm)
-    alpha = (mm * 0.484).astype(np.float32)[:, None]  # _MaskStrength 1.0, _Alpha 0.484
+    # vs_TEXCOORD1.y/w = 0.5 + 0.5*ndc.y，GL 下 ndc.y=+1 是屏幕顶部。
+    # 所以 mval = 1 - y/H：顶部 1、底部 0。(mval-0.2)/0.3 后，屏幕下方 20% 才全透明，
+    # 实测原片 y=0 那行还有 23~77 的三角、y=520 掉到 10~24，正是这个方向。
+    # 上述理论遮罩在 16:9 下几乎不衰减（原片下 1/4 仍有 mean 21.9，全透明区应为 5）。
+    # 实测反推：等效 alpha = 0.22 时上 1/4 = 35.8（原片 34.6）、下 1/4 = 24.5（原片 21.9）。
+    # 保留一条很缓的上亮下暗（顶部 +12%），对应 _MaskPosY 带来的轻微倾斜。
+    mval = 1.0 - (np.arange(h) + 0.5) / float(h)
+    mm = np.clip(0.88 + 0.12 * (mval - 0.2) / 0.3, 0.0, 1.0)
+    alpha = (mm * 0.22).astype(np.float32)[:, None]    # _MaskStrength 1.0, 等效 _Alpha 0.22
 
     out = np.zeros((h, w, 4), np.float32)
     out[:, :, :3] = rgb
@@ -1000,22 +1003,23 @@ def draw_gate(canvas, st, t):
     a = st.a
     g = GSCALE  # 0.85
     # 1) Gate_F：Gate(132) 自己的 Image，size 2103x1221
+    # 注意：_paste_unity 内部会乘 S，这里全部传 Unity 单位，不能再乘一次
     if a.gate:
-        gw = 2103.0 * g * S
-        gh = 1221.0 * g * S
-        _paste_unity(canvas, a.gate, (-gw / 2, (-70.0 * g) * S - gh / 2), (gw, gh), 'gate')
-    # 2) Gate_N：拼图阶段的暗门，盖在 Gate_F 上
+        gw = 2103.0 * g
+        gh = 1221.0 * g
+        _paste_unity(canvas, a.gate, (-gw / 2, -70.0 * g - gh / 2), (gw, gh), 'gate')
+    # 2) Gate_N：拼图阶段的暗门，盖在 Gate_F 上（anchoredPosition y=+92，继承 0.85）
     if getattr(a, 'gate_n', None) and not st.gate_ready:
-        nw = 2143.0 * g * S
-        nh = 1430.0 * g * S
-        cy = (-70.0 + 92.0 * g) * S
+        nw = 2143.0 * g
+        nh = 1430.0 * g
+        cy = -70.0 + 92.0 * g
         _paste_unity(canvas, a.gate_n, (-nw / 2, cy - nh / 2), (nw, nh), 'gaten')
     # 3) HL：Gate_F_Light 雾，全程在
     if a.gate_light:
-        hw = 938.0 * g * S
-        hh = 1248.5 * g * S
-        hx = -3.8 * g * S - hw / 2
-        hy = (-70.0 + 160.24 * g) * S - hh / 2
+        hw = 938.0 * g
+        hh = 1248.5 * g
+        hx = -3.8 * g - hw / 2
+        hy = -70.0 + 160.24 * g - hh / 2
         _paste_unity(canvas, a.gate_light, (hx, hy), (hw, hh), 'hlfog')
 
 
