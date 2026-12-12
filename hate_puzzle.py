@@ -103,13 +103,14 @@ def GS(x, y):
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSET_DIR = os.path.join(HERE, "assets", "hate")
+AUDIO_DIR = os.path.join(ASSET_DIR, "audio")
 
 SE_SELECT = "拼图单击选择图块.wav"
 SE_PLACE = "拼图拼单个图块.wav"
 SE_LAST = "拼图拼最后一个图块.wav"
 SE_POPUP = "拼图弹出确认窗口音效.wav"
 SE_GLITCH = "拼图点击继续故障音.wav"
-SE_AMBIENT = "拼图完成后环境音循环.wav"
+SE_AMBIENT = "bgm_loop.wav"        # 原音轨 6.86s，尾部 0.45s 交叉淡化做成无缝循环
 
 # 弹窗原文（level35 里 Window 下三个 Text 组件里躺着的字）
 TXT_TITLE = "警告"
@@ -302,46 +303,100 @@ class Assets:
 
 
 # ---------------------------------------------------------------- 音效
-_PLAYER = None
+class _Audio:
+    """Windows 走 MCI，可以几条音轨同时响（BGM 循环 + 点击音效互不打断）。
+    别的系统退回 ffplay/aplay 子进程，出声失败就算了，不报错。"""
 
+    def __init__(self):
+        self.winmm = ctypes.windll.winmm if sys.platform == "win32" else None
+        self.seq = 0
+        self.live = {}          # 逻辑名 -> [alias]
+        self.procs = []
 
-def _player():
-    global _PLAYER
-    if _PLAYER is None:
-        _PLAYER = "ffplay" if shutil.which("ffplay") else ("aplay" if shutil.which("aplay") else "")
-    return _PLAYER
+    def _mci(self, cmd):
+        buf = ctypes.create_unicode_buffer(256)
+        return self.winmm.mciSendStringW(cmd, buf, 255, None)
 
-
-def play_se(name, loop=False, volume=0.85):
-    """Win 上走 winsound，别的系统借 ffplay/aplay 顶着，出声失败就算了。"""
-    path = os.path.join(ASSET_DIR, name)
-    if not os.path.exists(path):
-        return
-    if sys.platform == "win32":
+    def play(self, name, path, loop=False):
+        if not os.path.exists(path):
+            return
+        if self.winmm is not None:
+            self.stop(name)
+            self.seq += 1
+            al = "se%d" % self.seq
+            if self._mci('open "%s" type waveaudio alias %s' % (os.path.abspath(path), al)) != 0:
+                return
+            self.live.setdefault(name, []).append(al)
+            self._mci("play %s%s" % (al, " repeat" if loop else ""))
+            return
+        exe = "ffplay" if shutil.which("ffplay") else ("aplay" if shutil.which("aplay") else "")
+        if not exe:
+            return
         try:
-            import winsound
-            flags = winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT
-            if loop:
-                flags |= winsound.SND_LOOP
-            winsound.PlaySound(path, flags)
+            if exe == "ffplay":
+                cmd = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]
+                if loop:
+                    cmd += ["-stream_loop", "-1"]
+                cmd.append(path)
+            else:
+                cmd = ["aplay", "-q", path]
+            self.procs.append(subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                               stderr=subprocess.DEVNULL))
         except Exception:
             pass
-        return
-    p = _player()
-    if not p:
-        return
-    try:
-        if p == "ffplay":
-            cmd = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet",
-                   "-volume", str(int(volume * 100))]
-            if loop:
-                cmd += ["-stream_loop", "-1"]
-            cmd.append(path)
+
+    def stop(self, name):
+        if self.winmm is not None:
+            for al in self.live.pop(name, []):
+                self._mci("stop %s" % al)
+                self._mci("close %s" % al)
         else:
-            cmd = ["aplay", "-q", path]
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
-        pass
+            if name == "__all__":
+                for p in self.procs:
+                    try:
+                        p.terminate()
+                    except Exception:
+                        pass
+                self.procs = []
+            self.live.pop(name, None)
+
+    def stop_all(self):
+        if self.winmm is not None:
+            for name in list(self.live):
+                self.stop(name)
+        else:
+            self.stop("__all__")
+
+
+_AUDIO = None
+_MUTE = False
+_CUES = []          # 预览时记 (虚拟秒, 文件名)，给合成音轨用
+_VT = 0.0
+
+
+def _audio():
+    global _AUDIO
+    if _AUDIO is None:
+        _AUDIO = _Audio()
+    return _AUDIO
+
+
+def play_se(name, loop=False):
+    """拼图那套音效，文件名跟 assets/hate/audio 里的一致。"""
+    if not name:
+        return
+    if _MUTE:
+        _CUES.append((round(_VT, 3), name, loop))
+        return
+    _audio().play(name, os.path.join(AUDIO_DIR, name), loop=loop)
+
+
+def stop_se(name=None):
+    a = _audio()
+    if name is None:
+        a.stop_all()
+    else:
+        a.stop(name)
 
 
 # ---------------------------------------------------------------- 状态
@@ -496,6 +551,7 @@ class State:
             p.pos = list(piece_world(idx)[:2])
             if self.placed_count() == 6:
                 play_se(SE_LAST)
+                play_se(SE_AMBIENT, loop=True)   # 原片 16.1s 起环境音一直在响
                 self.gate_ready = True
                 self.gate_pop = 0.0
                 self.gate_age = 0.0
@@ -554,6 +610,7 @@ class State:
 
     def start_final(self):
         """点确认之后不重新开门——门早在拼完时就亮了。这里是崩坏前的白闪。"""
+        stop_se(SE_AMBIENT)      # 原片 21.5s 白闪那一下环境音就断了
         self.phase = "final"
         self.final_t = 0.0
         self.glitch_t = 0.0
@@ -1369,9 +1426,13 @@ class TkShell:
 
 # ---------------------------------------------------------------- 预览
 def preview(out_dir, fps=30, seconds=16.0):
-    """没有 Windows 也能看：按固定时间表把流程走一遍，存 PNG 帧。"""
+    """没有 Windows 也能看：按固定时间表把流程走一遍，存 PNG 帧。
+    预览只出画面，不真起声卡；音效时间轴打到 stdout 给合成音轨用。"""
+    global _MUTE
     os.makedirs(out_dir, exist_ok=True)
     st = State(Assets())
+    _MUTE = True
+    cues = []
 
     plan = []
     t = 0.8
@@ -1382,8 +1443,10 @@ def preview(out_dir, fps=30, seconds=16.0):
     yes_t = gate_t + POP_SHOW_TIME + 0.15
 
     total = int(fps * seconds)
+    global _VT
     for f in range(total):
         now = f / fps
+        _VT = now
         for idx, t0, t1 in plan:
             p = st.pieces[idx]
             if t0 <= now < t1:
@@ -1406,6 +1469,8 @@ def preview(out_dir, fps=30, seconds=16.0):
         st.update(1.0 / fps)
         render(st, now).save(os.path.join(out_dir, f"f{f:05d}.png"))
     print("帧数", total, "弹窗", round(gate_t, 2), "同意", round(yes_t, 2))
+    for c in _CUES:
+        print("CUE %.3f %s %s" % (c[0], c[1], "loop" if c[2] else ""))
 
 
 def selftest():
@@ -1516,10 +1581,13 @@ def main(argv):
         preview(out, seconds=secs)
         return 0
     state = State(Assets())
-    if sys.platform == "win32":
-        Win32Shell(state).run()
-    else:
-        TkShell(state).run()
+    try:
+        if sys.platform == "win32":
+            Win32Shell(state).run()
+        else:
+            TkShell(state).run()
+    finally:
+        stop_se()          # 关窗时把还挂着的 BGM 一起收掉
     if state.phase == "done" and "--no-song" not in argv:
         launch_song()
     return 0
