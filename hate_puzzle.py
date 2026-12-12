@@ -262,9 +262,9 @@ class Assets:
         self.popup_bg0 = self._load("PopupBG0.png")
         self.gate = _thin_frame(self._load("Gate_F.png"))
         self.gate_n = self._load("Gate_N.png")   # 拼图阶段的暗门（黑框+灰雾）
-        gl = self._load("Gate_F_Light.png")
-        _r, _g, _b, _a = gl.split()
-        self.gate_light = Image.merge("RGBA", (_r, _g, _b, _a.point(lambda v: int(v * 0.22))))
+        # 原图 alpha 峰值 183（0.72），早期为了压柔光乘了 0.22，压到 40 基本看不见。
+        # 真实游戏里这层就是全强度白雾，拼完才出现（HL 上的 TweenOneShootControl），所以不压。
+        self.gate_light = self._load("Gate_F_Light.png")
         self.btn_bg = self._load("PopupButtonBG.png")
         self.btn_line = self._load("PopupButtonBGLine.png")
         self.flow = self._load("flow_noise.png")
@@ -1011,8 +1011,9 @@ def draw_gate(canvas, st, t):
         gw = 2103.0 * g
         gh = 1221.0 * g
         _paste_unity(canvas, a.gate, (-gw / 2, -70.0 * g - gh / 2), (gw, gh), 'gate')
-    # 2) Gate_N：拼图阶段的暗门（anchoredPosition y=+92，继承 0.85）
-    if getattr(a, 'gate_n', None) and not st.gate_ready:
+    # 2) Gate_N：全程都在。拼图阶段它是"黑框+灰雾"，拼完黑框仍然保留，
+    #    只是门洞那块被 _hole_glow 的亮光盖上去（原片 16.2s 门框依旧是黑的）。
+    if getattr(a, 'gate_n', None):
         nw = 2143.0 * g
         nh = 1430.0 * g
         cy = -70.0 + 92.0 * g
