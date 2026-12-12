@@ -68,6 +68,7 @@ PIECES = {
 }
 
 SNAP_DIST = 40.0                    # 吸附半径：prefab 里 Chapter9PuzzlePiece 的字段值就是 40
+POP_AUTO_DELAY = 3.5               # 原片：拼完 16.0 -> 弹窗 19.5，中间就 3.5 秒
 POP_SHOW_TIME = 3.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
 POP_HIDE_TIME = 0.25                # ClosePopup 里等的就是 0.25 秒
 
@@ -78,6 +79,8 @@ POP_TEXT_DY = 0.0                     # 正文用 Window 子节点真值，不�
 POP_TITLE = (0.0, 222.0)
 POP_C1 = (0.0, 40.0)
 POP_C2 = (0.0, -40.0)
+_HL_TINT = (0.404, 0.540, 0.557)      # 顶点色，由原片洞内 (181,242,251) 反推
+_HL_TEX = float(os.environ.get("HATE_HL_TEX", "0.085"))
 _FLOW_LUM = float(os.environ.get("HATE_FLOW_LUM", "225"))
 _FLOW_AMP = float(os.environ.get("HATE_FLOW_AMP", "33"))
 
@@ -236,6 +239,7 @@ def _wrap(text, font, max_w):
 
 class Assets:
     def __init__(self, root=ASSET_DIR):
+        self._np_cache = {}
         self.root = root
         self.pieces = [_lift(im) for im in (self._load(f"P{i}.png") for i in range(1, 7))]
         self.silhouettes = [self._load(f"C{i}.png") for i in range(1, 7)]
@@ -312,6 +316,17 @@ class Assets:
     def _load(self, name):
         p = os.path.join(self.root, name)
         return Image.open(p).convert("RGBA") if os.path.exists(p) else None
+
+    def rgba_np(self, name):
+        """读成 0-1 的 float32 数组，给 shader 复刻用。"""
+        if name in self._np_cache:
+            return self._np_cache[name]
+        p = os.path.join(self.root, name)
+        a = None
+        if os.path.exists(p):
+            a = np.asarray(Image.open(p).convert("RGB"), dtype=np.float32) / 255.0
+        self._np_cache[name] = a
+        return a
 
 
 # ---------------------------------------------------------------- 音效
@@ -482,6 +497,7 @@ class State:
         self.t0 = time.time()
         self.gate_ready = False
         self.gate_age = 0.0
+        self.auto_fired = False       # 到点自动弹窗只触发一次，点「否」关掉后不再弹
         self.t_now = 0.0
         self.gate_pop = 0.0
         self.gate_lit = 0.0
@@ -510,6 +526,16 @@ class State:
             return False
         return -1000 < x < 1000 and -650 < y < 620
 
+    def open_popup(self):
+        """拼完之后弹窗。原片是到点自己弹，玩家提前点也一样。"""
+        if self.phase != "play" or not self.gate_ready:
+            return
+        self.phase = "confirm"
+        self.pop_in = 0.0
+        self.flash = 0.35
+        self.auto_fired = True      # 手动点开也算用掉这一次，点「否」关掉后别再自动弹
+        play_se(SE_POPUP)
+
     # --- 输入（进来的都是 Unity 坐标）
     def on_down(self, x, y):
         self.pointer = (x, y)
@@ -525,10 +551,7 @@ class State:
         if self.phase != "play":
             return
         if self.gate_at(x, y):
-            self.phase = "confirm"
-            self.pop_in = 0.0
-            self.flash = 0.35
-            play_se(SE_POPUP)
+            self.open_popup()
             return
         idx = self.piece_at(x, y)
         if idx is not None:
@@ -585,6 +608,10 @@ class State:
                     k = min(1.0, dt * 9.0)
                     p.pos[0] += (p.home[0] - p.pos[0]) * k
                     p.pos[1] += (p.home[1] - p.pos[1]) * k
+        if (self.phase == "play" and self.gate_ready and not self.auto_fired
+                and self.gate_age >= POP_AUTO_DELAY):
+            self.auto_fired = True
+            self.open_popup()      # 原片不等玩家点，拼完 3.5 秒自己弹一次
         if self.phase == "confirm":
             self.pop_in = min(POP_SHOW_TIME, self.pop_in + dt)
         if self.phase == "closing":
@@ -770,6 +797,50 @@ def draw_gate(canvas, st, t):
     # 洞光不在这画：弹窗底板会把它盖住，统一放到 render_popup 底板之后
 
 
+_HL_CACHE = {}
+
+
+def _gate_hl_body(a, bw, bh, now):
+    """Hidden/GateHL 的像素级复刻。uv 是 0-1 铺满整个洞。"""
+    key = (bw, bh, id(a))
+    prep = _HL_CACHE.get(key)
+    if prep is None:
+        u = np.linspace(0.0, 1.0, bw, dtype=np.float32)
+        v = np.linspace(0.0, 1.0, bh, dtype=np.float32)
+        uu, vv = np.meshgrid(u, v)
+        r = np.sqrt((uu - 0.5) ** 2 + (vv - 0.5) ** 2)
+        m = np.clip((r - 0.2) / 0.15, 0.0, 1.0)      # _CenterMaskRadius / _CenterMaskSmoothness
+        m = m * m * (3.0 - 2.0 * m)                   # smoothstep
+        prep = (uu, vv, m)
+        _HL_CACHE[key] = prep
+    uu, vv, mask = prep
+    normal = a.rgba_np("DoorNormal.png")
+    trans = a.rgba_np("DoorCol.png")
+    if normal is None or trans is None:
+        flat = np.full((bh, bw, 3), (181 / 255.0, 242 / 255.0, 251 / 255.0), dtype=np.float32)
+        return Image.fromarray((np.clip(flat, 0, 1) * 255).astype(np.uint8), "RGB")
+
+    ns = 0.10 * now      # _NormalMoveSpeed
+    ts = 0.10 * now      # _TransMoveSpeed
+    nu = uu + 0.5 * ns   # _NormalMoveDir = (0.5, 0.5)
+    nv = vv + 0.5 * ns
+    n = _wrap_sample(normal, nu, nv)[:, :, :2] * 2.0 - 1.0
+    tu = uu - 0.5 * ts + n[:, :, 0] * 0.10   # _TransMoveDir = (-0.5,-0.5), _NormalStrength = 0.1
+    tv = vv - 0.5 * ts + n[:, :, 1] * 0.10
+    t = _wrap_sample(trans, tu, tv)
+
+    # 纹理起伏按原片的观感压过：材质给的是 1.0，直接全上会花到认不出
+    mix = mask[:, :, None] * _HL_TEX
+    out = (1.0 + (t - 1.0) * mix) * np.array(_HL_TINT, np.float32) * 1.75
+    return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGB")
+
+
+def _wrap_sample(tex, uu, vv):
+    h, w = tex.shape[:2]
+    return cv2.remap(tex, (uu % 1.0) * w, ((1.0 - vv) % 1.0) * h,
+                     cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+
+
 def _hole_glow(canvas, st, gain=None):
     """门洞的光。原片实测：拼完是整块亮青白 (178,240,251)，
     持平约 2.2 秒后两段压暗到 (86,120,126)，弹窗出来后再降到几乎看不见。
@@ -779,18 +850,22 @@ def _hole_glow(canvas, st, gain=None):
     a = st.a
     age = getattr(st, "gate_age", 0.0)
     # 原片：16.0 起满亮到 18.0，18.5 掉到 0.68，19.0 掉到 0.5，19.5 弹窗
+    # 原片实测洞内亮度按 age（拼完后秒数）折算成亮度比：
+    # 0~2.0s 222 满亮 -> 2.4s 184 -> 2.8s 112 -> 3.2s 111 停住
     if age < 2.0:
         k = 1.0
-    elif age < 2.5:
-        k = 1.0 - (age - 2.0) / 0.5 * 0.32
-    elif age < 3.0:
-        k = 0.68 - (age - 2.5) / 0.5 * 0.18
+    elif age < 2.8:
+        k = 1.0 - (age - 2.0) / 0.8 * 0.50
     else:
-        k = 0.5
+        k = 0.50
     pin = getattr(st, "pop_in", 0.0)
     if pin > 0.0:
-        # 原片弹窗出来那一下洞内还亮着，约 0.5 秒内压暗
-        k *= max(0.12, 1.0 - pin / 0.5)
+        # 原片实测：19.2s 洞内 111 -> 19.4s 弹窗淡入时反冲到 203 -> 19.6s 掉到 59。
+        # 弹窗白底淡入那一瞬间洞光被带亮，之后才压下去。
+        if pin < 0.18:
+            k = min(1.0, k * 1.75)
+        else:
+            k *= max(0.12, 1.0 - (pin - 0.18) / 0.32)
     k *= max(0.0, min(1.0, st.gate_pop))
     if k <= 0:
         return canvas
@@ -805,30 +880,16 @@ def _hole_glow(canvas, st, gain=None):
     x0, y0 = U(hx0, hy_top)
     x1, y1 = U(hx1, hy_bot)
 
-    # 洞内那层光不是死板的纯色：安装包里门光的 shader 让 _Normal/_TransMap
-    # 两张图各按自己的方向和速度随 _Time 平移，叠出流动。这里照同构做两层。
+    # 洞内那层光是 Hidden/GateHL（shader 40）画出来的，这里按它的 GLSL 逐句复刻：
+    #   r   = length(uv - 0.5)
+    #   m   = smoothstep(clamp((r - _CenterMaskRadius)/_CenterMaskSmoothness)) * _TransBlend
+    #   n   = texture(_Normal, uv + _NormalMoveDir*_Time*_NormalMoveSpeed).xy * 2 - 1
+    #   t   = texture(_TransMap, uv + _TransMoveDir*_Time*_TransMoveSpeed + n*_NormalStrength)
+    #   out = (_MainTex + (t - _MainTex) * m) * vs_COLOR0 * _Brightness
+    # _MainTex 在材质里没设，就是纯白；_Brightness 1.75；
+    # 顶点色不在材质里，由原片洞内实测 (181,242,251) 反推 = (0.406, 0.543, 0.560)。
     bw, bh = max(1, int(x1 - x0)), max(1, int(y1 - y0))
-    if a.flow is not None:
-        now = getattr(st, "t_now", 0.0)
-        acc = Image.new("L", (bw, bh), 0)
-        for (spd, dirx, diry, wgt) in _flow_layers():
-            tile = a.flow.convert("L").resize((max(bw, a.flow.width), max(bh, a.flow.height)),
-                                              Image.BILINEAR)
-            tx = int((now * dirx * spd) * tile.width) % tile.width
-            ty = int((now * diry * spd) * tile.height) % tile.height
-            tile = ImageChops.offset(tile, tx, ty).crop((0, 0, bw, bh))
-            acc = ImageChops.add(acc, tile.point(lambda v, w=wgt: int(v * w)))
-        tex = acc
-    else:
-        tex = Image.new("L", (bw, bh), 128)
-
-    # 洞内亮度按原片实测分布摆：均值 225，p5~214、p95~240，色相固定走 181/242/251 的比例
-    tex = tex.filter(ImageFilter.GaussianBlur(5))
-    arr = np.asarray(tex, dtype=np.float32)
-    lum = _FLOW_LUM + (arr - 128.0) / 128.0 * _FLOW_AMP
-    ratio = np.array([181.0, 242.0, 251.0], np.float32) / 224.7
-    rgb = np.clip(lum[..., None] * ratio, 0, 255).astype(np.uint8)
-    body = Image.fromarray(rgb, "RGB")
+    body = _gate_hl_body(a, bw, bh, getattr(st, "t_now", 0.0))
 
     mask = Image.new("L", canvas.size, 0)
     ImageDraw.Draw(mask).rectangle([x0, y0, x1, y1], fill=255)
