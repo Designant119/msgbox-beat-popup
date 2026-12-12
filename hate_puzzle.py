@@ -347,7 +347,7 @@ def piece_home(idx):
 
 
 def piece_world(idx):
-    """_Targets 的 anchoredPosition（pivot 左下）→ 场景世界坐标，已乘 Gate 的 0.9。"""
+    """_Targets 的 anchoredPosition（pivot 左下）→ 场景世界坐标，已乘 Gate 的 0.85。"""
     x, y, w, h = TARGETS[idx]
     return (GATE_POS[0] + (x + PIECE_OFF[0]) * GSCALE,
             GATE_POS[1] + (y + PIECE_OFF[1]) * GSCALE,
