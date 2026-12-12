@@ -1341,7 +1341,12 @@ def main(argv):
     if "--preview" in argv:
         i = argv.index("--preview")
         out = argv[i + 1] if len(argv) > i + 1 else "preview_frames"
-        preview(out)
+        secs = 16.0
+        if "--seconds" in argv:
+            j = argv.index("--seconds")
+            if len(argv) > j + 1:
+                secs = float(argv[j + 1])
+        preview(out, seconds=secs)
         return 0
     state = State(Assets())
     if sys.platform == "win32":
