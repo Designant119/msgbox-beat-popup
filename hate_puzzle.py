@@ -90,7 +90,19 @@ POP_C1 = (0.0, 40.0)
 POP_C2 = (0.0, -40.0)
 # Image 顶点色：CanvasRenderer.m_Color 在 IL2CPP 包里读不到（typetree 只有 m_CullTransparentMesh），
 # 只能从原片 16.0s 洞内实测 (181,242,251) 反解 = 值/255/1.75
+_NOISE_SCALE = 0.05      # _NoiseScale 等效：细丝放到门洞尺度
+_NOISE_EVOLVE = 3.0      # _NoiseEvolveSpeed 等效：每 1/3 秒换一帧
+_NOISE_MOVE = 0.02       # _NoiseMoveSpeed 等效
+_NOISE_OFF = (0.13, 0.37)
+_NOISE_LIFT = 0.28
+_NOISE_BLUR = 0.10
+_EDGE_SCALE = 0.10
+_EDGE_OFF = (0.41, 0.07)
+_EDGE_R0 = 0.12
+_EDGE_R1 = 1.60
+_EDGE_LIFT = 0.55      # 相对门洞短边的高斯半径（约 60px @ 700 高）
 _HL_COLOR = (0.406, 0.542, 0.562)      # 顶点色，由原片洞内 (181,242,251) 反推
+_PLAY_BLOOM = 0.35
 _HL_MIX = 0.05                          # trans 掺入比，按原片洞内 std 标定
 # Tween 节点 TweenInfo 序列化真值
 _HL_FADE_T = 1.05      # 3.0 / 2.8571，speed 2.8571 也是文件里的值
@@ -341,6 +353,21 @@ class Assets:
     def _load(self, name):
         p = os.path.join(self.root, name)
         return Image.open(p).convert("RGBA") if os.path.exists(p) else None
+
+    def wire_seq(self):
+        """WireNoise_R8_Array：1024x1024x11 的 R8 序列，12c1018... 那个包里挖出来的。
+        门洞里那团云状亮雾就是它逐帧推进出来的，_NoiseFrameCount = 11。"""
+        if getattr(self, "_wire", None) is not None:
+            return self._wire
+        out = []
+        for i in range(11):
+            p = os.path.join(self.root, "wire", "w%02d.png" % i)
+            if not os.path.exists(p):
+                out = []
+                break
+            out.append(np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0)
+        self._wire = out
+        return out
 
     def rgba_np(self, name):
         """读成 0-1 的 float32 数组，给 shader 复刻用。"""
@@ -1121,6 +1148,31 @@ def _gate_hl_body(a, bw, bh, now):
     # 也就是整块走 _MainTex 白核，纹理只是 trans 采样的极淡掺入。
     mm = m[:, :, None] * 0.0 + _HL_MIX
     out = (1.0 + (t - 1.0) * mm) * np.array(_HL_COLOR, np.float32) * 1.75
+
+    # ---- WireNoise_R8_Array 那一层 ----------------------------------------
+    # shader 里 _WireNoiseArray 是一张 1024x1024x11 的 R8 序列贴图
+    # （包 2c1018acc62b85c47bf6a397e74d9789，m_Name = WireNoise_R8_Array），
+    # _NoiseFrameCount 11 表示逐帧推进，_NoiseScale 把细丝拉到门洞尺度。
+    # 细丝直接当亮度会露出规则的勾边（原片没有），实际是经过 _DisplaceStrength
+    # 的 UV 扭曲和 GlitchMap 的扩散之后才落屏的，等效成"先缩到 0.3 再高斯 sigma≈60"。
+    wseq = a.wire_seq()
+    if wseq:
+        frame = int(math.floor(now * _NOISE_EVOLVE)) % len(wseq)
+        tex = wseq[frame]
+        th, tw = tex.shape[:2]
+        uu, vv = np.meshgrid(np.linspace(0.0, 1.0, bw, dtype=np.float32),
+                             np.linspace(0.0, 1.0, bh, dtype=np.float32))
+        # _NoiseMoveSpeed：整体缓慢滚动，_NoiseOffset 给一个固定错位
+        uu = (uu * _NOISE_SCALE + _NOISE_OFF[0] + now * _NOISE_MOVE) % 1.0
+        vv = (vv * _NOISE_SCALE + _NOISE_OFF[1]) % 1.0
+        n = cv2.remap(tex, uu * tw, vv * th, cv2.INTER_LINEAR,
+                      borderMode=cv2.BORDER_WRAP)
+        n = cv2.GaussianBlur(n, (0, 0), max(6.0, min(bw, bh) * _NOISE_BLUR))
+        n = (n - n.min()) / (n.max() - n.min() + 1e-6)
+        # 雾只往上提亮，不压暗底
+        lift = np.clip((n - 0.42) / 0.50, 0.0, 1.0)[:, :, None]
+        out = out + (np.array([_NOISE_LIFT, _NOISE_LIFT * 0.5, _NOISE_LIFT * 0.25], np.float32) * lift)
+
     return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGB")
 
 
@@ -1199,6 +1251,38 @@ def _hole_glow(canvas, st, gain=None):
     glow = Image.new("RGB", canvas.size, (0, 0, 0))
     glow.paste(body, (int(hcx - bw / 2), int(hcy - bh / 2)))
     out = Image.composite(glow, canvas.convert("RGB"), mask)
+
+    # ---------------- _EdgeColor / _EdgeMask 那一圈门外雾 ----------------
+    # 同一个 shader 的 edge 分支：光源还是 _WireNoiseArray，只是 UV 放到全屏尺度、
+    # 径向遮罩从门框外缘往外淡出。原片 16.2s 门外 x=0/100/200 是 36/85/55，
+    # 一大片丝状白雾铺到屏幕左右边缘，这不是 bloom（bloom 只有钟形）。
+    wseq = a.wire_seq()
+    if wseq:
+        W, H = canvas.size
+        frame = int(math.floor(getattr(st, "t_now", 0.0) * _NOISE_EVOLVE)) % len(wseq)
+        tex = wseq[frame]
+        th, tw = tex.shape[:2]
+        uu, vv = np.meshgrid(np.linspace(0.0, 1.0, W, dtype=np.float32),
+                             np.linspace(0.0, 1.0, H, dtype=np.float32))
+        uu2 = (uu * _EDGE_SCALE + _EDGE_OFF[0]) % 1.0
+        vv2 = (vv * _EDGE_SCALE * (H / float(W)) + _EDGE_OFF[1]) % 1.0
+        n = cv2.remap(tex, uu2 * tw, vv2 * th, cv2.INTER_LINEAR,
+                      borderMode=cv2.BORDER_WRAP)
+        n = cv2.GaussianBlur(n, (0, 0), max(8.0, W * 0.045))
+        n = (n - n.min()) / (n.max() - n.min() + 1e-6)
+        # 径向遮罩：门框外缘 (r0) 开始，往外到 r1 渐隐
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
+        rr = np.sqrt(((xx - cx) / (W * 0.5)) ** 2 +
+                     ((yy - cy) / (H * 0.5)) ** 2)
+        edge = np.clip((rr - _EDGE_R0) / max(1e-3, (_EDGE_R1 - _EDGE_R0)), 0.0, 1.0)
+        edge = 1.0 - edge
+        lift = np.clip((n - 0.40) / 0.55, 0.0, 1.0) * edge * k
+        add = (lift[:, :, None] * _EDGE_LIFT * np.array([1.0, 1.0, 1.02], np.float32))
+        arr = np.asarray(out, dtype=np.float32) / 255.0
+        arr = 1.0 - (1.0 - arr) * (1.0 - np.clip(add, 0.0, 1.0))
+        out = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8), "RGB")
+
     return Image.merge("RGBA", (*out.split(), canvas.getchannel("A")))
 
 
@@ -1367,7 +1451,7 @@ def render(st, t=0.0):
                           float(10.0))
         out = _bloom(out, thresh=float(0.88),
                      radius=float(60.0),
-                     gain=float(1.0))
+                     gain=float(_PLAY_BLOOM))
     return out
 
 
