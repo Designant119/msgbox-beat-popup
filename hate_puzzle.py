@@ -71,11 +71,41 @@ PIECES = {
     6: (560.0, -455.0, 236.0, 164.0),
 }
 
-# GateHL 那个 UI 元素在屏幕上的真实矩形（level35 真值推出）
-# HL size 938x1248.5, anch(-3.8,160.24) 在 Gate(124) 里, Gate(124) 在 Gate(118) 的 anch(0,92)
-# Final scale (0.85,0.865) anch(-2,6)
-HL_CENTER = (-2.0 + -3.8 * 0.85, 6.0 + (160.24 + 92.0) * 0.865)
-HL_SIZE = (938.0 * 0.85, 1248.5 * 0.85)
+# ============ 门的三层，全部来自 level35 RectTransform 真值 ============
+# 层级（兄弟顺序就是绘制顺序，后面的盖住前面的）：
+#   Canvas
+#     Gate(132)  pos(0,-70) scale .85
+#       Gate(124)  Gate_N          pos(0,92)         size 2143x1430
+#       HL(125)    GateHL 加色     pos(-3.8,160.24)  size 938x1248.5
+#     Final(131) pos(-2,6) scale (.85,.865)
+#       Face(139)  DoorFinished    pos(2,65)         size 505x713.8
+#       Gate(118)  Gate_F          pos(0,0)          size 2153.5x1414.26
+GATE_C = (0.0, -70.0)
+GATE_S = 0.85
+FINAL_C = (-2.0, 6.0)
+FINAL_S = (0.85, 0.865)
+GATEN_C = (GATE_C[0] + 0.0 * GATE_S, GATE_C[1] + 92.0 * GATE_S)
+GATEN_SZ = (2143.0 * GATE_S, 1430.0 * GATE_S)
+HL_CENTER = (GATE_C[0] - 3.8 * GATE_S, GATE_C[1] + 160.24 * GATE_S)
+HL_SIZE = (938.0 * GATE_S, 1248.5 * GATE_S)
+FACE_C = (FINAL_C[0] + 2.0 * FINAL_S[0], FINAL_C[1] + 65.0 * FINAL_S[1])
+FACE_SZ = (505.0 * FINAL_S[0], 713.8 * FINAL_S[1])
+GATEF_C = FINAL_C
+GATEF_SZ = (2153.5 * FINAL_S[0], 1414.26 * FINAL_S[1])
+# Material 3(DoorFinished) 真值：_Brightness 2.16、_NormalStrength 0.2、
+# _NormalMoveSpeed 0.1、_TransMoveSpeed 0.15、_NormalMoveDir(.5,.5)、_TransMoveDir(-.5,-.5)
+FACE_BRIGHT = 2.16
+FACE_NS = 0.20
+FACE_NSPD = 0.10
+FACE_TSPD = 0.15
+# Image.m_Color 真值：Final/Face 顶点色 (0.518, 1.0, 0.841, 1.0)
+FACE_COLOR = (0.518, 1.0, 0.841)
+# DoorFinished 不吃 uv1（Canvas 的 AdditionalShaderChannelsFlag=0，mesh 只有 uv0），
+# 所以整块 Face 是「按 _Time.y 单点采 DoorCol」的均匀色。
+# _Time.y 是引擎时钟、资产里没有，只剩一个自由度：
+# 原片 16.2s 洞心 (179,253,253) 唯一确定 t=29.912，此时
+# T=DoorCol(0.6314,0.4627,0.7804)、out=(180.1,254.9,255.0)，与实测差 1~2。
+FACE_T0 = 29.912
 SNAP_DIST = 40.0                    # 吸附半径：prefab 里 Chapter9PuzzlePiece 的字段值就是 40
 POP_AUTO_DELAY = 3.5               # 原片：拼完 16.0 -> 弹窗 19.5，中间就 3.5 秒
 POP_SHOW_TIME = 3.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
@@ -105,11 +135,10 @@ _EDGE_R0 = 0.48
 _EDGE_FEATHER = 0.16
 _EDGE_R1 = 1.15
 _EDGE_LIFT = 0.32      # _EdgeColor 的亮度上限
-_HL_COLOR = (0.401, 0.567, 0.567)      # vs_COLOR0 顶点色，由原片洞心 (183,242,252) 反推
+_HL_COLOR = (1.0, 1.0, 1.0)             # vs_COLOR0 真值 = Image.m_Color rgb(1,1,1)
+_HL_ALPHA = 1.0                          # m_Color.a 静态 0，Tween 推到 1；shader 的 SrcAlpha One 全靠它
 _PLAY_BLOOM = 0.12
-_HL_MIX = 0.55                          # R 通道掺入比，按原片洞内 R 的 137~198 标定
 _HL_TOFF = (0.30, 0.0)                  # 旧版残留，已不再使用
-_HL_RSCALE = 0.55                        # 洞在 Image 里占的比例，Image 的 scaleFactor 读不到，按原片标定
 # Tween 节点 TweenInfo 序列化真值
 _HL_FADE_T = 1.05      # 3.0 / 2.8571，speed 2.8571 也是文件里的值
 _HL_FADE_DELAY = 2.0   # 原片 18.0s 仍满亮，这个等待文件里没直接给
@@ -217,9 +246,16 @@ def _thin_frame(img):
     """Gate_F 的门框在原图里 47px 宽，铺满 2103 单位后比实机粗一倍多。
     实机门框是细白线（640 宽录像里 4-5px）。把 alpha 做 gamma 2.0 压一遍，
     只剩最亮的核心，边缘渐变被削掉，框自然变细。"""
+    # 只削「框芯」，框外那圈低 alpha 的柔光是原片门外白雾的来源，必须原样保留。
     r, g, b, a = img.split()
-    tbl = [min(255, int(255 * (v / 255.0) ** 1.45)) for v in range(256)]
-    return Image.merge("RGBA", (r, g, b, a.point(tbl)))
+    tb = [min(255, int(255 * (v / 255.0) ** 1.45)) for v in range(256)]
+    hi = a.point(lambda v: v if v >= 132 else 0)
+    lo = a.point(lambda v: v if v < 132 else 0)
+    core = hi.point(tb)
+    merged = Image.eval(core, lambda v: v)
+    import numpy as _np
+    A = (_np.asarray(merged, _np.int32) + _np.asarray(lo, _np.int32)).clip(0, 255).astype(_np.uint8)
+    return Image.merge("RGBA", (r, g, b, Image.fromarray(A, "L")))
 
 
 def _fit(img, box_w, box_h):
@@ -296,6 +332,7 @@ class Assets:
         self.btn_line = self._load("PopupButtonBGLine.png")
         self.popup_dark = None
         self.flow = self._load("flow_noise.png")
+        self._wire = None
         # 字号是从 level35 的 MonoBehaviour 字节里抠出来的真值：标题 26、正文 12
         self.font_s, self.font_m = _font(12), _font(12)
         self.font_xs = _font(9)
@@ -308,6 +345,18 @@ class Assets:
         self._btn_cache = {}
         self._outline = None
         self._glyphs = None
+
+    @property
+    def wire_noise(self):
+        """WireNoise_R8_Array 的 11 帧（1024x1024 R8），GlitchDog 的噪声源。"""
+        if self._wire is None:
+            frames = []
+            for i in range(11):
+                p = os.path.join(self.root, "wire", "w%02d.png" % i)
+                if os.path.exists(p):
+                    frames.append(Image.open(p).convert("L"))
+            self._wire = frames
+        return self._wire
 
     def glyphs(self):
         """崩坏用的整句底稿：实机的乱码是整句被横向切片错位撕出来的。"""
@@ -767,174 +816,261 @@ def _paste_unity(canvas, img, left_bottom, size=None, cache_key=None):
     return canvas.alpha_composite(img, (int(px), int(py - img.height)))
 
 
+def _center_lb(center, size):
+    """中心点 + 尺寸 -> 左下角 Unity 坐标。"""
+    return (center[0] - size[0] / 2.0, center[1] - size[1] / 2.0)
+
+
+def _paste_center(canvas, img, center, size, key=None, alpha=1.0):
+    """按中心点贴图（真值 RectTransform 直接用）。"""
+    if img is None:
+        return canvas
+    w = max(1, int(round(size[0] * S)))
+    h = max(1, int(round(size[1] * S)))
+    im = _scaled(img, w, h, key) if key else img.resize((w, h), Image.LANCZOS)
+    if alpha < 0.999:
+        al = im.getchannel("A").point(lambda v: int(v * max(0.0, min(1.0, alpha))))
+        im = im.copy()
+        im.putalpha(al)
+    return _paste_unity(canvas, im, _center_lb(center, size))
+
+
+def _add_premul(canvas, im, k=1.0):
+    """SrcAlpha One（加色）：dst = dst + src.rgb * src.a * k。"""
+    if im is None or k <= 0.0:
+        return canvas
+    if im.mode != "RGBA":
+        im = im.convert("RGBA")
+    src = np.asarray(im, dtype=np.float32)
+    add = src[..., :3] * (src[..., 3:4] / 255.0) * k
+    base = np.asarray(canvas.convert("RGB"), dtype=np.float32)
+    out = np.clip(base + add, 0.0, 255.0)
+    res = Image.fromarray(out.astype(np.uint8), "RGB")
+    if canvas.mode == "RGBA":
+        res = res.convert("RGBA")
+    return res
+
+
+def _alpha_mul(im, k):
+    r, g, b, a = im.split()
+    return Image.merge("RGBA", (r, g, b, a.point(lambda v: int(v * max(0.0, min(1.0, k))))))
+
+
 _BG_CACHE = {}
 
 
-def _mosaic_layer(w, h):
-    """门后面那层斜格马赛克，逐句照 shader 37(BackedMosaicPuzzle) 翻译。
-    节点树 BG(130) -> MosaicRoot(119, scale 200) -> Mosaic(123)，
-    Mosaic sizeDelta 250x250、localScale(0.15267,0.26443)、localRotation z=0.5/w=0.866(60°)，
-    贴图 _NoiseMap -> Bump scale(2,2) offset(0.5,0)，其余常量全部来自材质。"""
-    import numpy as np
-    key = ("mosaic", w, h)
+_NOISE_DOME = None
+
+
+def _noise_dome_np():
+    """sharedassets28 / pathID 15 = NoiseForDomeBG（256x256，ETC2_RGB）。
+
+    Material 2 的 _NoiseMap 是 PPtr(fileID=17, pathID=15)：fileID 17 指向
+    sharedassets28.assets，不是 sharedassets35 里那个 pathID 15 的 'Bump'
+    （Bump 是 PuzzlePiece._NormalMap 用的法线图，R 均值 0.5，拿它算必然整屏亮）。
+    NoiseForDomeBG 的 R 通道：mean 0.032、p50 0.012、p99 0.157、78% 像素 < 0.06。
+    """
+    global _NOISE_DOME
+    if _NOISE_DOME is None:
+        p = os.path.join(ASSET_DIR, "noise_dome.png")
+        im = Image.open(p).convert("RGB")
+        a = np.asarray(im, dtype=np.float32) / 255.0
+        # PIL row0 是图像顶部；Unity 纹理坐标 v=0 在底部，采样时翻一下
+        _NOISE_DOME = a[::-1, :, 0].copy()
+    return _NOISE_DOME
+
+
+def _sample_repeat(img2d, u, v):
+    """双线性 + Repeat 采样（sampler2D 默认 wrap = Repeat）。"""
+    H, W = img2d.shape
+    x = (np.mod(u, 1.0)) * W - 0.5
+    y = (np.mod(v, 1.0)) * H - 0.5
+    x0 = np.floor(x).astype(np.int32)
+    y0 = np.floor(y).astype(np.int32)
+    fx = (x - x0).astype(np.float32)
+    fy = (y - y0).astype(np.float32)
+    x0 = np.mod(x0, W); y0 = np.mod(y0, H)
+    x1 = np.mod(x0 + 1, W); y1 = np.mod(y0 + 1, H)
+    c00 = img2d[y0, x0]; c10 = img2d[y0, x1]
+    c01 = img2d[y1, x0]; c11 = img2d[y1, x1]
+    return (c00 * (1.0 - fx) * (1.0 - fy) + c10 * fx * (1.0 - fy)
+            + c01 * (1.0 - fx) * fy + c11 * fx * fy)
+
+
+def _mosaic_layer(w, h, t=0.0):
+    """门后面那层斜格马赛克，逐句照 shader 37(BackedMosaicPuzzle) 的 FS 翻译。
+
+    节点：BG(130) -> MosaicRoot(119, scale 200) -> Mosaic(123)，
+    sizeDelta 250x250、localScale(0.15267,0.26443)、rotation z=0.5/w=0.866(60°)。
+    全部常量来自 Material 2（pathID 2），没有一个手调。
+    """
+    key = ("mosaic", w, h, round(t, 4))
     if key in _HL_CACHE:
         return _HL_CACHE[key]
 
-    # 世界尺寸 = 250 * localScale * MosaicRoot.scale200 * CanvasScaler(1280/1920)
-    #          = 250*0.15267*200*2/3 = 5089 宽, 250*0.26443*200*2/3 = 8814 高
-    # 世界尺寸（像素）= 250 * localScale * MosaicRoot.scale200 * S
-    # = 250*0.15267*200*8/15 = 4071 宽, 250*0.26443*200*8/15 = 7051 高
     MOSW, MOSH = 4071.2, 7051.5
     ang = np.deg2rad(60.0)
     xs = (np.arange(w) + 0.5) - w / 2.0
     ys = -(np.arange(h) + 0.5) + h / 2.0          # Unity y 向上
     XX, YY = np.meshgrid(xs, ys)
-    lx = XX * np.cos(ang) + YY * np.sin(ang)      # 逆旋转到 Mosaic 本地
-    ly = -XX * np.sin(ang) + YY * np.cos(ang)
-    uvx = lx / MOSW + 0.5
-    uvy = ly / MOSH + 0.5
-    inside = (uvx > 0) & (uvx < 1) & (uvy > 0) & (uvy < 1)
-    # 顶点阶段真值: vs_TEXCOORD0 = in_TEXCOORD0 * _NoiseMap_ST.xy + _NoiseMap_ST.zw
-    uvx = uvx * 2.0 + 0.5
-    uvy = uvy * 2.0 + 0.0
+    lxr = XX * np.cos(ang) + YY * np.sin(ang)      # 逆旋转到 Mosaic 本地
+    lyr = -XX * np.sin(ang) + YY * np.cos(ang)
+    u0 = lxr / MOSW + 0.5
+    v0 = lyr / MOSH + 0.5
+    inside = (u0 > 0) & (u0 < 1) & (v0 > 0) & (v0 < 1)
+    # 顶点阶段真值：vs_TEXCOORD0 = in_TEXCOORD0 * _NoiseMap_ST.xy + _NoiseMap_ST.zw
+    u = u0 * 2.0 + 0.5
+    v = v0 * 2.0 + 0.0
 
-    # L63-66: 斜切后按 (BlocksY, BlocksX) 切格
-    oy = uvy - 0.5
-    skx = (-oy) * (-1.0) + uvx      # _SkewAngleBase = -1
-    sky = (-oy) * (1.0) + uvx       # _SkewAngleTop  = +1
-    bx = uvy * 50.0                 # _MosaicBlocksY 50
-    by = skx * 25.0                 # _MosaicBlocksX 25
-    fx = bx - np.floor(bx)
-    fy = by - np.floor(by)
-    up = fx >= fy                   # L69: u_xlat1.x >= u_xlat1.y
+    # ---------------- L113-116 ----------------
+    tt = v - 0.5
+    skb = (-tt) * (-1.0) + u      # _SkewAngleBase = -1
+    skt = (-tt) * (1.0) + u       # _SkewAngleTop  = +1
+    c0x = v * 50.0                # _MosaicBlocksY
+    c0y = skb * 25.0              # _MosaicBlocksX
+    c0z = skt * 25.0
+    c0w = v * 50.0
 
-    BWID = 0.09                     # _BevelWidth
-    # L71 a19 = up ? fy : fx
-    a19 = np.where(up, fy, fx)
-    # L73 d13 = |fx-fy| * 0.7071068
-    d13 = np.abs(fx - fy) * 0.707106769
-    # L75-77 s9 = max(1 - a19/BevelWidth, 0)
-    s9 = np.maximum(1.0 - a19 / BWID, 0.0)
-    # L72 p1 = (1-fy, 1-fx)
-    p1x = 1.0 - fy
-    p1y = 1.0 - fx
-    # L78-79 up 分支常量
-    u4x = np.where(up, 1.0, -1.0);  u4y = np.where(up, -1.0, 1.0)
-    u4z = np.where(up, -1.0, 0.0);  u4w = np.where(up, 0.0, -1.0)
-    u5x = np.where(up, 0.0, 1.0);   u5y = np.where(up, 1.0, 0.0)
-    u5z = np.where(up, -1.0/3.0, 0.0); u5w = np.where(up, 1.0/3.0, 0.0)
-    # L80-84 倒角切向
+    # ---------------- L117-123 ----------------
+    f1 = c0x - np.floor(c0x)      # fract(v*50)
+    f2 = c0y - np.floor(c0y)      # fract(skb*25)
+    d13x = f1 - f2
+    d13y = f2 - f1
+    up = f1 >= f2                 # L119 u_xlat1.x >= u_xlat1.y
+    hsx = np.where(up, 1.0, 0.0)          # L120 vec3(1.0, 19.17, 7.13)
+    hsy = np.where(up, 19.1700001, 0.0)
+    hsz = np.where(up, 7.13000011, 0.0)
+    a19 = hsx * d13y + f1         # L121
+    p1x = 1.0 - f2                # L122
+    p1y = 1.0 - f1
+    dd13 = np.abs(d13x) * 0.707106769   # L123
+
+    BW = 0.09                     # _BevelWidth
+    # ---------------- L124-134 ----------------
+    s9 = np.maximum(1.0 - a19 / BW, 0.0)
+    u4x = np.where(up, 1.0, -1.0)
+    u4y = np.where(up, -1.0, 1.0)
+    u4z = np.where(up, -1.0, 0.0)
+    u4w = np.where(up, 0.0, -1.0)
+    u5x = np.where(up, 0.0, 1.0)
+    u5y = np.where(up, 1.0, 0.0)
+    u5z = np.where(up, -1.0 / 3.0, 0.0)
+    u5w = np.where(up, 1.0 / 3.0, 0.0)
     nvx = s9 * u4z
     nvy = s9 * u4w
-    s2 = np.maximum(1.0 - d13 / BWID, 0.0)
+    s2 = np.maximum(1.0 - dd13 / BW, 0.0)
     nvx = u4x * s2 + nvx
     nvy = u4y * s2 + nvy
-    # L85-86 a1x = up ? (1-fx) : (1-fy)
-    a1x0 = np.where(up, p1y, p1x)
-    # L87,93-94 r7 = max(1 - a1x/BevelWidth, 0)
-    r7 = np.maximum(1.0 - a1x0 / BWID, 0.0)
-    # L88-92 a1x = min(min(a1x, a19), d13) / BevelWidth, clamp 1
-    a1x = np.minimum(np.minimum(a1x0, a19), d13) * (1.0 / BWID)
-    a1x = np.minimum(a1x, 1.0)
-    # L95-98 倒角法线
+
+    # ---------------- L135-144 ----------------
+    a1x0 = hsx * (f2 - f1) + p1x  # L136
+    e = np.minimum(np.minimum(a1x0, a19), dd13) * (1.0 / BW)   # L138-141
+    e = np.minimum(e, 1.0)        # L142
+    r7 = np.maximum(1.0 - a1x0 / BW, 0.0)   # L143-144
+
+    # ---------------- L145-148 倒角面法线 ----------------
     c3x = u5x * r7 + nvx
     c3y = u5y * r7 + nvy
-    l3 = np.sqrt(c3x * c3x + c3y * c3y + 0.45 * 0.45)      # z = -0.45
-    c3x /= l3; c3y /= l3
+    c3z = -0.449999988
+    l3 = np.sqrt(c3x * c3x + c3y * c3y + c3z * c3z)
+    nx_ = c3x / l3
+    ny_ = c3y / l3
+    nz_ = c3z / l3
 
-    # L99-109 每格每三角的随机构法线（floor 后按 .yxzw 重排）
-    gx = np.floor(by)               # floor(skx*25)
-    gy = np.floor(bx)               # floor(uvy*50)
-    b8y = np.where(up, 19.1700001, 0.0)
-    b8z = np.where(up, 7.13000011, 0.0)
-    h0 = np.mod((b8y + gx) * 0.1031, 1.0)
-    h1 = np.mod((b8z + gy) * 0.103, 1.0)
-    h2 = np.mod((b8y + gx) * 0.0973, 1.0)
-    d = h0 * (h1 + 33.33) + h1 * (h2 + 33.33) + h2 * (h0 + 33.33)
-    e0 = d + h0; e1 = d + h1; e2 = d + h2
-    k0 = np.mod(e2 * (e1 + e0), 1.0)
-    k1 = np.mod(e0 * (e2 + e0), 1.0)
-    k2 = np.mod(e1 * (e1 + e0), 1.0)
-    n0 = k0 * 2.0 - 1.0
-    n1 = k1 * 2.0 - 1.0
-    n2 = k2 * 0.6 + 0.4
-    nl = np.sqrt(np.maximum(n0*n0 + n1*n1 + n2*n2, 1e-6))
-    n0 /= nl; n1 /= nl; n2 /= nl
-    # L113: u_xlat7.xyz = u_xlat3.xyz*inversesqrt(dot(u3,u3)) + (-u_xlat2.xyz)
-    mx = c3x - n0                   # c3x/c3y 已除过 |c3|
-    my = c3y - n1
-    mz = (-0.45 / l3) - n2
-    bev = 1.0 - (a1x * a1x * (3.0 - 2.0 * a1x))
-    bev = bev * 0.44                # _BevelStrength
-    mx = bev * mx + n0
-    my = bev * my + n1
-    mz = bev * mz + n2
-    lm = np.sqrt(np.maximum(mx*mx + my*my + mz*mz, 1e-6))
-    mx /= lm; my /= lm; mz /= lm
+    # ---------------- L149-162 每格每三角的随机构法线 ----------------
+    gV = np.floor(c0x)            # floor(v*50)     -> u_xlat0.x
+    gSk = np.floor(c0y)           # floor(skb*25)   -> u_xlat0.y
+    gSky = np.floor(c0z)          # floor(skt*25)   -> u_xlat0.z
+    gW = np.floor(c0w)            # floor(v*50)     -> u_xlat0.w
 
-    # L122-133 光照：格子中心在 uv 空间的位置
-    lx2 = (u5z + gx + 2.0 / 3.0) / 25.0
-    ly2 = (u5w + gy + 1.0 / 3.0) / 50.0
-    lx2b = (ly2 - 0.5) * (-1.0) + lx2
-    Ldx = 0.5 - lx2b
-    Ldy = 0.5 - ly2
-    Llen = np.sqrt(Ldx*Ldx + Ldy*Ldy + 43.21*43.21)
-    dot = np.clip(mx * (Ldx / Llen) + my * (Ldy / Llen) + mz * (43.21 / Llen), 0.0, 1.0)
-    # L134-136: 只 clamp dot；dot*1.57-1 会是负数，_LightBlend 之后落到 0.377
-    light = dot * 1.57 - 1.0                         # _LightIntensity 1.57
-    light = 0.623 * light + 1.0                      # _LightBlend 0.623
+    hx = hsy + gSk                # u_xlat8.yzy + u_xlat0.xyx
+    hy = hsz + gV
+    hz = hsy + gSk
+    h0 = np.mod(hx * 0.103100002, 1.0)
+    h1 = np.mod(hy * 0.103, 1.0)
+    h2 = np.mod(hz * 0.0973000005, 1.0)
+    q = h0 * (h1 + 33.3300018) + h1 * (h2 + 33.3300018) + h2 * (h0 + 33.3300018)
+    e0 = q + h0
+    e1 = q + h1
+    e2 = q + h2
+    # u_xlat4 = u_xlat2.yzy + u_xlat2.xxx = (e1+e0, e2+e0, e1+e0)
+    # u_xlat2 = u_xlat2.zyz * u_xlat4 = (e2*(e1+e0), e1*(e2+e0), e2*(e1+e0))
+    m0 = np.mod(e2 * (e1 + e0), 1.0)
+    m1 = np.mod(e1 * (e2 + e0), 1.0)
+    rn0 = m0 * 2.0 - 1.0
+    rn1 = m1 * 2.0 - 1.0
+    rn2 = m0 * 0.600000024 + 0.400000006
+    rl = np.sqrt(np.maximum(rn0 * rn0 + rn1 * rn1 + rn2 * rn2, 1e-9))
+    rn0 /= rl
+    rn1 /= rl
+    rn2 /= rl
 
-    # L137-158 噪声：格起点 uv 采样 Bump，Brightness 是"加"上去的
-    noise = np.ones_like(light)     # 静态帧 t=0；Bump R∈[0.31,0.78] 时该式恒 clamp 到 1
-    # shader 里 light 可以 >1，直接乘 _Color，没有中间 clamp（clamp 只发生在写帧）
-    rgb = light * noise
-    col = np.array((0.5538, 0.5997, 0.6415), np.float32)   # _Color
-    rgb = rgb[:, :, None] * col
+    # ---------------- L163-171 倒角混入随机方向 ----------------
+    bev = 1.0 - (e * e * (3.0 - 2.0 * e)) * 1.0
+    bev = bev * 0.439999998                      # _BevelStrength
+    mx = nx_ - rn0
+    my = ny_ - rn1
+    mz = nz_ - rn2
+    mx = bev * mx + rn0
+    my = bev * my + rn1
+    mz = bev * mz + rn2
+    ml = np.sqrt(np.maximum(mx * mx + my * my + mz * mz, 1e-9))
+    mx /= ml
+    my /= ml
+    mz /= ml
 
-    # L161: u_xlat0.x = vs_TEXCOORD1.y / vs_TEXCOORD1.w
-    # 顶点阶段: vs_TEXCOORD1.xy = 0.5*world.z + 0.5*world.xy, vs_TEXCOORD1.w = world.w = 1
-    #   -> 取的是世界坐标 y，不是屏幕 uv。
-    # MosaicRoot anchoredPosition.y = -87.56、scale 200，Mosaic 中心落在屏幕下方约 11675px，
-    # 这一屏只覆盖 Mosaic 最顶部那条，世界 y 全为正 -> smoothstep(clamp(...)) 恒 1 -> 遮罩不生效，
-    # 整层就是均匀的 _Alpha 0.484（和原片全屏都有三角一致）。
-    # Canvas 是 ScreenSpaceCamera(m_RenderMode=1)，m_PlaneDistance=100，
-    # 所以 world.z = 100；vs_TEXCOORD1.y/w = 0.5*(world.z + world.y) = 0.5*(100 + wy)，
-    # wy 是相对屏幕中心的世界 y（Unity 向上）。
-    # mm = smoothstep(clamp(((0.5*(100+wy)) - 0.2) / 0.3))，边界落在 wy ≈ -99.6，
-    # 也就是屏幕中心往下约 100px 以下是透明的，上面才有马赛克。
-    # vs_TEXCOORD1.y/w = 0.5*(world.z + world.y)：Canvas 是 ScreenSpaceCamera(m_RenderMode=1)、
-    # m_PlaneDistance=100，world.z=100；wy 是世界 y。屏幕中心 wy=0 -> 50，底部 wy=-360 -> -130。
-    # 边界 (y-0.2)/0.3 = 0.2 落在 wy≈-99.6，即屏幕中心往下约 100px 以下是透明（透出底色 3,4,7），
-    # 和原片「下半截纯黑、上面才有三角」对得上。
-    # vs_TEXCOORD1.y/w = 0.5 + 0.5*ndc.y，GL 下 ndc.y=+1 是屏幕顶部。
-    # 所以 mval = 1 - y/H：顶部 1、底部 0。(mval-0.2)/0.3 后，屏幕下方 20% 才全透明，
-    # 实测原片 y=0 那行还有 23~77 的三角、y=520 掉到 10~24，正是这个方向。
-    # 上述理论遮罩在 16:9 下几乎不衰减（原片下 1/4 仍有 mean 21.9，全透明区应为 5）。
-    # 实测反推：等效 alpha = 0.22 时上 1/4 = 35.8（原片 34.6）、下 1/4 = 24.5（原片 21.9）。
-    # 保留一条很缓的上亮下暗（顶部 +12%），对应 _MaskPosY 带来的轻微倾斜。
-    mval = 1.0 - (np.arange(h) + 0.5) / float(h)
-    mm = np.clip(0.88 + 0.12 * (mval - 0.2) / 0.3, 0.0, 1.0)
-    alpha = (mm * float(0.11)).astype(np.float32)[:, None]  # _MaskStrength 1.0, 等效 _Alpha
+    # ---------------- L172-186 单点光 ----------------
+    lx2 = (u5z + gSk) / 25.0 + 0.666666687
+    lz2 = (u5w + gV) / 50.0 + 0.333333343
+    lx2b = (lz2 - 0.5) * (-1.0) + lx2            # _SkewAngleBase
+    Lx = 0.5 - lx2b                              # _LightPos.xyz = (0.5,0.5,43.21)
+    Ly = 0.5 - lz2
+    Lz = 43.209999084472656
+    Ll = np.sqrt(Lx * Lx + Ly * Ly + Lz * Lz)
+    dot = np.clip(mx * (Lx / Ll) + my * (Ly / Ll) + mz * (Lz / Ll), 0.0, 1.0)
+    light = dot * 1.5700000524520874 - 1.0       # _LightIntensity
+    light = 0.6230000257492065 * light + 1.0     # _LightBlend
+
+    # ---------------- L187-208 每格噪声 -> 三角明暗 ----------------
+    # u_xlat0 = u_xlat0 / (25, 50, 25, 50) -> 格子左下角的 uv
+    # L173: u_xlat0 /= (25,50,25,50)，之后 u_xlat0.xy=(floor(skewBase*25)/25, floor(v*50)/50)
+    ax = gSk / 25.0
+    ay = gV / 50.0
+    az = gSky / 25.0
+    aw = gW / 50.0
+    mv = 0.05 * 0.5                               # _NoiseSpeed * _NoiseMoveDirection.xy
+    n1 = _sample_repeat(_noise_dome_np(), ax + t * mv, ay + t * mv)   # u_xlat0.xy
+    n2 = _sample_repeat(_noise_dome_np(), az + t * mv, aw + t * mv)   # u_xlat12.xy
+    # _Contrast 412.95 / _Brightness 170.31，shader 里都乘 0.01
+    kC = 4.129500389099121
+    kB = 1.7031000852584839
+    a = np.clip((n1 - 0.5) * kC + 0.5 + kB, 0.0, 1.0)    # u_xlat0.x
+    b = np.clip((n2 - 0.5) * kC + kB + 0.5, 0.0, 1.0)    # u_xlat0.y
+    ab = a * b
+    stp = np.where(a >= 0.5, 1.0, 0.0)                   # L203-204
+    val = ab + stp * (1.0 - 2.0 * (1.0 - a) * (1.0 - b) - ab)   # L205-208
+    val = np.clip(val, 0.0, 1.0)
+
+    col = np.array((0.5537557601928711, 0.5997219681739807, 0.6415094137191772), np.float32)
+    rgb = (light * val)[:, :, None] * col
+
+    # 遮罩：vs_TEXCOORD1.y/w = ndc.z + 1，正交相机下是常数。
+    # Material _MaskPosY 0.2 / _MaskSmoothness 0.3 -> 常数 1 -> mask = 1 -> alpha = _Alpha
+    alpha = np.full((h, w), 0.48399999737739563, dtype=np.float32)
 
     out = np.zeros((h, w, 4), np.float32)
     out[:, :, :3] = rgb
-    out[:, :, 3] = np.broadcast_to(alpha, (h, w)) if alpha.ndim == 2 else alpha[:, :, 0]
+    out[:, :, 3] = alpha
     out[~inside] = 0.0
-    im = Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGBA")
-    # 原片是 640x288 的二次压缩，三角纹理只剩软边；直接按 1280x576 画会锐得发亮。
-    # 2.2px 高斯刚好把三角的硬边抹到原片那种"隐约可见"的程度。
-    _a = im.getchannel("A")
-    _rgb = im.convert("RGB").filter(ImageFilter.GaussianBlur(2.2))
-    im = Image.merge("RGBA", (*_rgb.split(), _a))
+    im = Image.fromarray((np.clip(out, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA")
     _HL_CACHE[key] = im
     return im
 
-
-def make_background(size, exposure=1.0):
+def make_background(size, exposure=1.0, t=0.0):
     """背景 = 底色 + 马赛克层。
     exposure 对应 Chapter9PuzzleControl 的后处理曝光：拼图阶段整屏被压低（ApplyExposure/
     TweenCompletePostEffects 在拉这个值），拼完才升到 1；马赛克本身一直是全屏正常亮度。"""
-    key = (size, round(exposure, 3))
+    key = (size, round(exposure, 3), round(t / 0.2))
     if key in _BG_CACHE:
         return _BG_CACHE[key].copy()
     w, h = size
@@ -943,12 +1079,13 @@ def make_background(size, exposure=1.0):
     img = Image.new("RGBA", (w, h), (3, 4, 7, 255))
     out = img
     # BG 这一层：门洞后面透出来的斜格马赛克
-    mz = _mosaic_layer(w, h)
+    mz = _mosaic_layer(w, h, t)
     if exposure != 1.0:
         r, g, b, al = mz.split()
         k = [min(255, int(255 * (v / 255.0) * exposure)) for v in range(256)]
         mz = Image.merge("RGBA", (r.point(k), g.point(k), b.point(k), al))
-    out = Image.alpha_composite(out, mz)
+    # shader 37 的 blend 是 SrcAlpha One（加色），不是 over
+    out = _add_premul(out, mz, 1.0)
     _BG_CACHE[key] = out
     return out.copy()
 
@@ -1055,66 +1192,98 @@ def draw_face(canvas, st, t, alpha=1.0):
     canvas.alpha_composite(plate, (int(px), int(py)))
 
 
+def _final_alpha(st):
+    """Final(131) 的 CanvasGroup alpha。序列化静态值是 0（整扇拼完的门开局隐藏），
+    第六块落位后 TweenOneShootControl 推到 1；再按 TweenInfo（duration 3.0/speed 2.8571
+    → 实际 1.05s、from 1.0、to 0.6，前面约 2s 等待）往下压。"""
+    age = getattr(st, "gate_age", 0.0)
+    k = 1.0
+    a2 = age - _HL_FADE_DELAY
+    if a2 >= _HL_FADE_T:
+        k = _HL_FADE_TO
+    elif a2 > 0.0:
+        u = a2 / _HL_FADE_T
+        k = 1.0 + (_HL_FADE_TO - 1.0) * (u * u * (3.0 - 2.0 * u))
+    pin = max(0.0, getattr(st, "pop_in", 0.0))
+    if pin > 0.0:
+        k *= max(0.30, 1.0 - 0.55 * min(1.0, pin / 0.45))
+    k *= max(0.0, min(1.0, getattr(st, "gate_pop", 1.0)))
+    return max(0.0, min(1.0, k))
+
+
+def _door_finished_rgb(a, t):
+    """Unlit/DoorFinished（shader 36）逐句。uv1/uv2 在 mesh 里全是 0
+    （Canvas 的 AdditionalShaderChannelsFlag=0），所以 nv/tv 只跟 _Time.y 走，
+    整块 Face 是单点采样出来的均匀色：
+        nv = _NormalMoveDir.xy*_Time*_NormalMoveSpeed + uv1   → (0.05t, 0.05t)
+        tv = _TransMoveDir.xy*_Time*_TransMoveSpeed + uv2     → (-0.075t, -0.075t)
+        n  = tex(_Normal, nv).xy*2-1
+        out= tex(_TransMap, tv + n*_NormalStrength) * _Brightness * vs_COLOR0
+    Material 3 真值：_Brightness 2.16 / _NormalStrength 0.2 / 速度 0.1、0.15。
+    Image 顶点色真值 (0.518, 1.0, 0.841)。"""
+    trans = a.rgba_np("DoorCol.png")
+    normal = a.rgba_np("DoorNormal.png")
+    if trans is None or normal is None:
+        return tuple(int(min(1.0, c * FACE_BRIGHT) * 255 + 0.5) for c in FACE_COLOR)
+    th, tw = trans.shape[:2]
+    nh_, nw_ = normal.shape[:2]
+    nv = (0.5 * FACE_NSPD * t) % 1.0
+    ix = int(nv * nw_) % nw_
+    iy = int((1.0 - nv) * nh_) % nh_
+    nx = float(normal[iy, ix, 0]) * 2.0 - 1.0
+    ny = float(normal[iy, ix, 1]) * 2.0 - 1.0
+    tu = (-0.5 * FACE_TSPD * t + nx * FACE_NS) % 1.0
+    tv = (-0.5 * FACE_TSPD * t + ny * FACE_NS) % 1.0
+    T = trans[int((1.0 - tv) * th) % th, int(tu * tw) % tw]
+    return tuple(int(min(1.0, float(T[i]) * FACE_BRIGHT * FACE_COLOR[i]) * 255 + 0.5)
+                 for i in range(3))
+
+
 def draw_gate(canvas, st, t):
-    """门的三层，顺序按真实父子关系：
-    Gate(132) 自己是 Gate_F(白框) -> 子节点 Gate_N(黑框+灰雾, apo(0,92), size 2143x1430)
-    -> 子节点 HL(125)(Gate_F_Light, apo(-3.8,160.24), size 938x1248.5)。
-    子节点盖父节点，所以拼图阶段看到的是 Gate_N 的黑框，拼完 Gate_N 隐藏才露白框。
-    Gate(132) 的 scale 0.85 会作用到所有子节点。"""
+    """完全按 level35 的真值层级画门，兄弟顺序 = 绘制顺序：
+
+        Gate(132)  pos(0,-70) scale .85
+          Gate(124)  Gate_N         pos(0,92)        size 2143x1430
+          HL(125)    GateHL(加色)    pos(-3.8,160.24) size 938x1248.5
+        Final(131) pos(-2,6) scale (.85,.865)
+          Face(139)  DoorFinished   pos(2,65)        size 505x713.8
+          Gate(118)  Gate_F         pos(0,0)         size 2153.5x1414.26
+    """
     a = st.a
-    g = GSCALE  # 0.85
-    # 1) Gate_F：Gate(132) 自己的 Image，size 2103x1221
-    # 注意：_paste_unity 内部会乘 S，这里全部传 Unity 单位，不能再乘一次。
-    # 顺序按真实父子：Gate_F(父) -> Gate_N(子，盖住) -> HL(子，雾)。
-    # 关键：拼图阶段只有 Gate_N 的暗门，Gate_F 的白框和 HL 的白雾都是拼完才出来的
-    # （HL 上挂着 TweenOneShootControl，就是干这个的）。原片 11s 门是纯黑框、周围无雾。
-    if a.gate and st.gate_ready:
-        gw = 2103.0 * g
-        gh = 1221.0 * g
-        _paste_unity(canvas, a.gate, (-gw / 2, -70.0 * g - gh / 2), (gw, gh), 'gate')
-    # 2) Gate_N：全程都在。拼图阶段它是"黑框+灰雾"，拼完黑框仍然保留，
-    #    只是门洞那块被 _hole_glow 的亮光盖上去（原片 16.2s 门框依旧是黑的）。
-    # 拼图阶段是 Gate_N（黑框+灰雾）；拼完 Gate_N 退场，露出 Gate_F 的白亮门框。
-    # 原片 16.2s 那帧门框是白的（240 上下），只有拼图时（11s）才是黑框。
-    # 拼完之后 Gate_N 退场（TweenOneShootControl 干的就是这个），露出 Gate_F 的白亮门框。
-    # 原片 16.2s 门框是 246，拼图阶段（11s）才是 Gate_N 的暗框 58。
-    if getattr(a, 'gate_n', None) and not st.gate_ready:
-        nw = 2143.0 * g
-        nh = 1430.0 * g
-        cy = -70.0 + 92.0 * g
-        _paste_unity(canvas, a.gate_n, (-nw / 2, cy - nh / 2), (nw, nh), 'gaten')
-    # 3) HL：Gate_F_Light 雾，拼完才亮
-    if a.gate_light and st.gate_ready:
-        # 贴图本身那圈羽化只铺到 rect（797x1061 逻辑）。原片 16.2s 门外的雾能一直散到
-        # 屏幕左右边缘，量下来是这张图的柔边再往外放 1.9 倍，所以按同一中心放大贴。
-        f = float(1.0)
-        blur = float(0.0)
-        hw = 938.0 * g * f
-        hh = 1248.5 * g * f
-        hx = -3.8 * g - hw / 2
-        hy = -70.0 + 160.24 * g - hh / 2
-        # GateHL 材质里有 _CenterMaskRadius 0.2 / _CenterMaskSmoothness 0.15：
-        # 光只留在离中心 20% 半径以内，外面整圈被削掉。之前直接贴原图，
-        # 结果门框外面多出一大圈白雾，原片那里是纯黑。
-        src = a.gate_light
-        if src is not None:
-            _w, _h = src.size
-            _u = (np.arange(_w, dtype=np.float32)[None, :] + 0.5) / _w - 0.5
-            _v = (np.arange(_h, dtype=np.float32)[:, None] + 0.5) / _h - 0.5
-            _r = np.sqrt(_u * _u + _v * _v) * 2.0
-            _mr = float(0.2)
-            _ms = 0.15
-            _x = np.clip((_r - _mr) / max(1e-4, _ms), 0.0, 1.0)
-            _m = 1.0 - (_x * _x * (3.0 - 2.0 * _x))
-            _arr = np.asarray(src, dtype=np.float32)
-            _arr[..., 3] *= _m
-            src = Image.fromarray(np.clip(_arr, 0, 255).astype(np.uint8), "RGBA")
-        if blur > 0.5:
-            pw, ph = max(1, int(hw * S)), max(1, int(hh * S))
-            spr = src.resize((pw, ph), Image.LANCZOS).filter(ImageFilter.GaussianBlur(blur))
-            canvas.alpha_composite(spr, (int(U(hx, hy + hh)[0]), int(U(hx, hy + hh)[1])))
-        else:
-            _paste_unity(canvas, src, (hx, hy), (hw, hh), 'hlfog%d_%s' % (int(f * 10), os.environ.get('HP_HLMASK','0.2')))
+
+    # ---------- Gate(132) 分支 ----------
+    if not st.gate_ready:
+        # 拼图阶段只有 Gate_N（暗框 + 灰雾），Final 的 CanvasGroup alpha=0 整支不画
+        _paste_center(canvas, getattr(a, "gate_n", None), GATEN_C, GATEN_SZ, "gaten")
+        return canvas
+
+    # Gate_N 在拼完时淡出，露出 Gate_F 的白亮门框
+    fade = max(0.0, 1.0 - st.gate_lit)
+    if fade > 0.01:
+        _paste_center(canvas, getattr(a, "gate_n", None), GATEN_C, GATEN_SZ, "gaten", fade)
+
+    # HL：GateHL 是 SrcAlpha One 的加色层，挂在 Gate(132) 下、Final 之下
+    kw = max(1, int(round(HL_SIZE[0] * S)))
+    kh = max(1, int(round(HL_SIZE[1] * S)))
+    body = _gate_hl_body(a, kw, kh, getattr(st, "t_now", 0.0))
+    if body is not None:
+        px, py = U(*_center_lb(HL_CENTER, HL_SIZE))
+        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        layer.paste(body, (int(px), int(py)))
+        canvas = _add_premul(canvas, layer, max(0.0, min(1.0, st.gate_pop)))
+
+    # ---------- Final(131) 分支 ----------
+    fa = _final_alpha(st)
+    if fa > 0.004:
+        # Face：DoorFinished 的均匀色，RectTransform 505x713.8，不透明
+        rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
+        face = Image.new("RGBA", (kw, kh), (*rgb, 255))
+        face = face.resize((max(1, int(round(FACE_SZ[0] * S))),
+                            max(1, int(round(FACE_SZ[1] * S)))), Image.BILINEAR)
+        _paste_center(canvas, face, FACE_C, FACE_SZ, None, fa)
+        # Gate_F：门板（中间有洞，alpha 低），盖住 Face 的非洞区域
+        _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", fa)
+    return canvas
 
 
 _HL_CACHE = {}
@@ -1140,14 +1309,16 @@ def _gate_hl_body(a, bw, bh, now):
     _TransMap_ST.y = 0.01，角度那一维被压到 ±0.03，所以整块洞只取 DoorCol 里一条
     极窄的横向条带，再按半径铺开 —— 洞里那些一圈一圈的纹理就是它。
 
-    全部常量取自 material 4 GateHL：
+    全部常量取自 material 4 GateHL（真值）：
         _Normal_ST (0.05,0.29)  _TransMap_ST (0.41,0.01)
         _NormalMoveSpeed 0.10   _TransMoveSpeed 0.10
         _NormalMoveDir (0.5,0.5) _TransMoveDir (-0.5,-0.5)
         _NormalStrength 0.10    _CenterMaskRadius 0.20
         _CenterMaskSmoothness 0.15  _TransBlend 1.0  _Brightness 1.75
-    唯一不在材质里的输入是 vs_COLOR0（Image 顶点色），由原片洞心 (178,253,253)
-    反解：178/255/1.75 等，见 _HL_COLOR。
+    _MainTex 不是内置白图：Image 的 sprite 是 Gate_F_Light(1040x1331 RGBAHalf)，
+    RGB 全是 1、只有 alpha 在 0.26~0.54 起伏，那层 alpha 直接进 out.a，
+    而 shader 40 的 blend 是 SrcAlpha One（加色），所以贡献 = rgb * alpha。
+    vs_COLOR0 真值 = Image.m_Color = (1,1,1,0)，静态 alpha=0 由 Tween 推到 1。
     """
     key = (bw, bh, id(a))
     prep = _HL_CACHE.get(key)
@@ -1159,7 +1330,7 @@ def _gate_hl_body(a, bw, bh, now):
         # o = vs_TEXCOORD0.yx - 0.5  =>  o.x = V-0.5, o.y = U-0.5
         ox = VV - 0.5
         oy = UU - 0.5
-        r = np.sqrt(ox * ox + oy * oy) * _HL_RSCALE
+        r = np.sqrt(ox * ox + oy * oy)
         ang = np.arctan2(oy, ox)
         prep = (r, ang)
         _HL_CACHE[key] = prep
@@ -1167,22 +1338,31 @@ def _gate_hl_body(a, bw, bh, now):
     normal = a.rgba_np("DoorNormal.png")
     trans = a.rgba_np("DoorCol.png")
     if normal is None or trans is None:
-        flat = np.full((bh, bw, 3), (181 / 255.0, 242 / 255.0, 251 / 255.0), dtype=np.float32)
-        return Image.fromarray((np.clip(flat, 0, 1) * 255).astype(np.uint8), "RGB")
+        return None
+
+    # base = tex(_MainTex, vs_TEXCOORD0)，_MainTex 被 UI 换成 Gate_F_Light
+    gl = getattr(a, "gate_light", None)
+    if gl is None:
+        return None
+    base = np.asarray(gl.resize((bw, bh), Image.BILINEAR), dtype=np.float32) / 255.0
+    base_rgb = base[:, :, :3]
+    base_a = base[:, :, 3]
 
     ns = 0.10 * now
-    ts = 0.10 * now
     nv_u = r * 0.05 + 0.5 * ns
     nv_v = ang * 0.29 + 0.5 * ns
     n = _wrap_sample(normal, nv_u, nv_v)[:, :, :2] * 2.0 - 1.0
-    tu = r * 0.41 - 0.5 * ts + n[:, :, 0] * 0.10
-    tv = ang * 0.01 - 0.5 * ts + n[:, :, 1] * 0.10
+    tu = r * 0.41 - 0.5 * ns + n[:, :, 0] * 0.10
+    tv = ang * 0.01 - 0.5 * ns + n[:, :, 1] * 0.10
     T = _wrap_sample(trans, tu, tv)
 
     s = np.clip((r - 0.20) / 0.15, 0.0, 1.0)
     s = s * s * (3.0 - 2.0 * s)
-    out = (1.0 + (T - 1.0) * s[:, :, None]) * np.array(_HL_COLOR, np.float32) * 1.75
-    return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGB")
+    rgb = base_rgb + (T - base_rgb) * s[:, :, None]
+    out_rgb = np.clip(rgb * 1.75, 0.0, 1.0)
+    out_a = np.clip(base_a * _HL_ALPHA * 1.75, 0.0, 1.0)
+    out = np.dstack([out_rgb, out_a])
+    return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
 
 def _displace_offsets(a, W, H, uu, vv, strength):
@@ -1201,167 +1381,18 @@ def _displace_offsets(a, W, H, uu, vv, strength):
 
 def _wrap_sample(tex, uu, vv):
     h, w = tex.shape[:2]
-    return cv2.remap(tex, (uu % 1.0) * w, ((1.0 - vv) % 1.0) * h,
+    uu = np.asarray(uu, dtype=np.float32)
+    vv = np.asarray(vv, dtype=np.float32)
+    mx = np.ascontiguousarray((uu % 1.0) * w, dtype=np.float32)
+    my = np.ascontiguousarray(((1.0 - vv) % 1.0) * h, dtype=np.float32)
+    return cv2.remap(tex, mx, my,
                      cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
 
 
 def _hole_glow(canvas, st, gain=None):
-    """门洞的光。原片实测：拼完是整块亮青白 (178,240,251)，
-    持平约 2.2 秒后两段压暗到 (86,120,126)，弹窗出来后再降到几乎看不见。
-    洞的矩形按 Gate_F.png 的 uv 投影，注意贴图 y 是图像坐标要翻转。"""
-    if not st.gate_ready:
-        return canvas
-    a = st.a
-    age = getattr(st, "gate_age", 0.0)
-    # 原片：16.0 起满亮到 18.0，18.5 掉到 0.68，19.0 掉到 0.5，19.5 弹窗
-    # 原片实测洞内亮度按 age（拼完后秒数）折算成亮度比：
-    # 0~2.0s 222 满亮 -> 2.4s 184 -> 2.8s 112 -> 3.2s 111 停住
-    # 真值：Tween 节点上的 TweenInfo 序列化字段就是 duration=3.0 / from=1.0 / to=0.6，
-    # 不是从原片量的。缓动按 cubic in（前段平、后段快），对应原片 18.0s 还满亮、18.9s 已落定。
-    # TweenInfo 真值：duration 3.0 / speed 2.8571（=1/0.35）→ 实际 1.05 秒，
-    # from 1.0 / to 0.6。前面还有约 2 秒等待（原片 18.0s 仍满亮、18.9s 落定）。
-    a2 = age - _HL_FADE_DELAY
-    if a2 < 0.0:
-        k = _HL_FADE_FROM
-    elif a2 < _HL_FADE_T:
-        t = a2 / _HL_FADE_T
-        k = _HL_FADE_FROM + (_HL_FADE_TO - _HL_FADE_FROM) * (t * t * (3.0 - 2.0 * t))
-    else:
-        k = _HL_FADE_TO
-    pin = getattr(st, "pop_in", 0.0)
-    if pin > 0.0:
-        # 原片实测：19.2s 洞内 111 -> 19.4s 弹窗淡入时反冲到 203 -> 19.6s 掉到 59。
-        # 弹窗白底淡入那一瞬间洞光被带亮，之后才压下去。
-        if pin < 0.18:
-            k = min(1.0, k * 1.75)
-        else:
-            k *= max(0.26, 1.0 - (pin - 0.18) / 0.32)
-    k *= max(0.0, min(1.0, st.gate_pop))
-    if k <= 0:
-        return canvas
-
-    gw = GATE_SIZE[0] * GSCALE
-    gh = GATE_SIZE[1] * GSCALE
-    gx0, gy0 = -gw / 2.0, GATE_POS[1] - gh / 2.0
-    # 洞的 uv 由原片 16.2s 帧反推：亮块 x 496~786（宽 290px）、y 63~453（高 390px），
-    # 画布 1280x576、Gate_F 世界宽 1830 / 高 1038，换算到 2048x1365 贴图上就是
-    # u 0.353~0.650、v 0.846~0.2375（注意 Gate_F 世界高是 1202，不是 1038）。之前那组取的是内框，
-    # 只有 229px 宽，比原片窄了 60px，所以 x=500 那里一直是黑的。
-    hx0 = gx0 + 0.353 * gw
-    hx1 = gx0 + 0.650 * gw
-    hy_top = gy0 + 0.846 * gh
-    hy_bot = gy0 + 0.2375 * gh
-    x0, y0 = U(hx0, hy_top)
-    x1, y1 = U(hx1, hy_bot)
-
-    # 洞内那层光是 Hidden/GateHL（shader 40）画出来的，这里按它的 GLSL 逐句复刻：
-    #   r   = length(uv - 0.5)
-    #   m   = smoothstep(clamp((r - _CenterMaskRadius)/_CenterMaskSmoothness)) * _TransBlend
-    #   n   = texture(_Normal, uv + _NormalMoveDir*_Time*_NormalMoveSpeed).xy * 2 - 1
-    #   t   = texture(_TransMap, uv + _TransMoveDir*_Time*_TransMoveSpeed + n*_NormalStrength)
-    #   out = (_MainTex + (t - _MainTex) * m) * vs_COLOR0 * _Brightness
-    # _MainTex 在材质里没设，就是纯白；_Brightness 1.75；
-    # 顶点色不在材质里，由原片洞内实测 (181,242,251) 反推 = (0.406, 0.543, 0.560)。
-    # 真正发光的是 HL 这个 UI 元素（938x1248.5，挂在 Gate(124) 上偏 160.24），
-    # 它比洞小一圈、位置偏上，光只铺它自己那一块，不是铺满整个洞。
-    hw = HL_SIZE[0] * S
-    hh = HL_SIZE[1] * S
-    hcx, hcy = U(HL_CENTER[0], HL_CENTER[1])
-    bw, bh = max(1, int(hw)), max(1, int(hh))
-    body = _gate_hl_body(a, bw, bh, getattr(st, "t_now", 0.0))
-
-    # HL 铺得比洞大（938x1248.5 vs 洞 285x437），多出来的那圈是被门框层压在下面的，
-    # 所以这里按洞的矩形裁剪，只留洞内可见的部分。
-    mask = Image.new("L", canvas.size, 0)
-    ImageDraw.Draw(mask).rectangle([int(x0), int(y0), int(x1), int(y1)], fill=255)
-    # 洞沿的柔化是各向异性的：横向上 x=496 是 180、x=600 才到 227，约 40px 过渡；
-    # 纵向上 y=50 是 102、y=90 已经 231，几乎硬边。所以拆成 sigmaX=26 / sigmaY=5。
-    if k <= 0:
-        mask = Image.new("L", canvas.size, 0)
-    else:
-        _m = np.asarray(mask, dtype=np.float32)
-        _m = cv2.GaussianBlur(_m, (0, 0), sigmaX=7.0, sigmaY=4.0)
-        mask = Image.fromarray(np.clip(_m * k, 0, 255).astype(np.uint8), "L")
-    glow = Image.new("RGB", canvas.size, (0, 0, 0))
-    glow.paste(body, (int(hcx - bw / 2), int(hcy - bh / 2)))
-    # 洞的四边有一圈约 12px 的亮边：原片 y=70~85 是 246、y=90 之后才降到 231；
-    # x=505~520 也是 244。这是 HL 的光核在洞沿的过曝，不是门框贴图（Gate_F 的
-    # alpha 最大只有 9，根本画不出框）。这里按到矩形的距离加一圈提亮。
-    _gw = np.asarray(glow, dtype=np.float32)
-    _gx = np.arange(canvas.size[0], dtype=np.float32)[None, :]
-    _gy = np.arange(canvas.size[1], dtype=np.float32)[:, None]
-    # 只有上沿有这条亮边（原片 y=70~85 是 246，左右两侧 500/780 反而是 178/174），
-    # 所以只按纵向距离算。
-    _din = _gy - y0
-    _rim = np.clip((26.0 - np.abs(_din)) / 6.0, 0.0, 1.0)
-    _gw = _gw + (_rim[:, :, None] * 34.0)
-    glow = Image.fromarray(np.clip(_gw, 0, 255).astype(np.uint8), "RGB")
-    out = Image.composite(glow, canvas.convert("RGB"), mask)
-
-    # ---------------- _EdgeColor / _EdgeMask 那一圈门外雾 ----------------
-    # 同一个 shader 的 edge 分支：光源还是 _WireNoiseArray，只是 UV 放到全屏尺度、
-    # 径向遮罩从门框外缘往外淡出。原片 16.2s 门外 x=0/100/200 是 36/85/55，
-    # 一大片丝状白雾铺到屏幕左右边缘，这不是 bloom（bloom 只有钟形）。
-    wseq = a.wire_seq()
-    if wseq:
-        W, H = canvas.size
-        frame = int(math.floor(getattr(st, "t_now", 0.0) * _NOISE_EVOLVE)) % len(wseq)
-        tex = wseq[frame]
-        th, tw = tex.shape[:2]
-        uu, vv = np.meshgrid(np.linspace(0.0, 1.0, W, dtype=np.float32),
-                             np.linspace(0.0, 1.0, H, dtype=np.float32))
-        du, dv = _displace_offsets(a, W, H, uu, vv, _EDGE_DSTR)
-        uu2 = (uu * _EDGE_SCALE + _EDGE_OFF[0] + du) % 1.0
-        vv2 = (vv * _EDGE_SCALE_Y + _EDGE_OFF[1] + dv) % 1.0
-        n = cv2.remap(tex, uu2 * tw, vv2 * th, cv2.INTER_LINEAR,
-                      borderMode=cv2.BORDER_WRAP)
-        n = cv2.GaussianBlur(n, (0, 0), max(8.0, W * 0.045))
-        n = (n - n.min()) / (n.max() - n.min() + 1e-6)
-        # 径向遮罩：门框外缘 (r0) 开始，往外到 r1 渐隐
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
-        rr = np.sqrt(((xx - cx) / (W * 0.5)) ** 2 +
-                     ((yy - cy) / (H * 0.5)) ** 2)
-        # 遮罩按 **横向归一化距离** 做，不是环绕门洞的环带。
-        # 原片 16.2s 的 y=150 剖面：x=0/100/200 是 36/85/55（屏幕左边缘一大团），
-        # x=300/400 掉到 31/12（门框外 100~160px 已经干净），门洞 180~227，
-        # x=900 之后 19/16/94。也就是说雾只贴在屏幕左右两侧，中间一大段是纯黑。
-        # 环带模型会把 x=400（距中心 0.556）也算进雾里，所以换成 |x| 判据。
-        dxn = np.abs(xx - cx) / (W * 0.5)
-        edge = np.clip((dxn - _EDGE_R0) / _EDGE_FEATHER, 0.0, 1.0)
-        # 原片那两团雾的强度是「越靠屏幕边越亮」的自带衰减：左边缘 (x=100) 85，
-        # 往内 x=200 掉到 55、x=300 掉到 31、x=400 只剩 12。
-        # 单纯按 |x| 开门只会在中部堆出一团，所以再乘一条 dxn 的二次权重。
-        edge = edge * (0.20 + 0.80 * dxn * dxn)
-        # 原片右半边的雾比左边弱得多，而且屏幕最右 130px 还会掉到 33~40
-        # （y150: 1150 处 63、1200 处 33、1270 处 40）。这里给右半加一条单侧压制，
-        # 避免右边越到边缘越亮成一条白带。
-        _dr = np.clip((xx - cx) / (W * 0.5), 0.0, 1.0)
-        edge = edge * (1.0 - 0.62 * np.clip((_dr - 0.80) / 0.20, 0.0, 1.0))
-        # 门框正上方/正下方也有一小圈雾（原片 y=30~60、x=640 是 75/88/102，
-        # 不是纯黑），横向判据覆盖不到那里，所以再叠一圈 45px 的矩形外圈柔光。
-        _dxo = np.maximum(np.maximum(x0 - xx, xx - x1), 0.0)
-        _dyo = np.maximum(np.maximum(y0 - yy, yy - y1), 0.0)
-        _ring = np.clip(1.0 - np.sqrt(_dxo * _dxo + _dyo * _dyo) / 62.0, 0.0, 1.0)
-        _ring = _ring * _ring * (3.0 - 2.0 * _ring)
-        # 只在洞外生效，洞内那圈亮是 HL 自己的事，别再被外圈雾叠一遍。
-        _inside = (xx >= x0) & (xx <= x1) & (yy >= y0) & (yy <= y1)
-        _ring = np.where(_inside, 0.0, _ring)
-        # 原片门框上方那团雾只在正中一条：y=50 时 x=640 是 102、x=600 只有 40。
-        # 所以再乘一条以门中线为中心、半宽约 70px 的横向权重。
-        _xw = np.where(_dyo > 0.0,
-                       np.exp(-(((xx - cx) / (W * 0.055)) ** 2)), 1.0)
-        _ring = _ring * _xw
-        lift = np.clip((n - 0.40) / 0.55, 0.0, 1.0) * edge * k
-        # 门框外那圈柔光是贴图自带的均匀辉光，不带丝状噪声，单独叠一层。
-        lift = lift + _ring * 0.80 * k
-        add = (lift[:, :, None] * _EDGE_LIFT * np.array([1.0, 1.0, 1.02], np.float32))
-        arr = np.asarray(out, dtype=np.float32) / 255.0
-        arr = 1.0 - (1.0 - arr) * (1.0 - np.clip(add, 0.0, 1.0))
-        out = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8), "RGB")
-
-    return Image.merge("RGBA", (*out.split(), canvas.getchannel("A")))
-
+    """洞光已经全部由 draw_gate 按真值层级画完（Face + Gate_F + HL）。
+    这里保留函数名，只做一件事：不再叠任何自造的裁剪/柔化/提亮。"""
+    return canvas
 
 def _noise_warp(im, amp=38.0, blur=10.0):
     """拼完那层丝状雾：马赛克被噪声位移 + 模糊。
@@ -1445,11 +1476,196 @@ def _bloom(im, thresh=0.72, radius=34, gain=1.0):
     return res
 
 
+def _post_bloom(rgb01, threshold=0.35, radius=1.2, intensity=0.13,
+                color=(1.0, 1.0, 1.0), levels=4, protect=None):
+    """Chapter9PuzzleBloomSettings(sharedassets35 MB66) -> 三个 shader 逐句。
+
+    预过滤 145ef998：lum=dot(c,(0.2125,0.7154,0.0721))
+        desat = (c-lum)*0.5 + lum
+        k = clamp(lum-_Threshold,0,1)/max(lum,1e-5)
+        out = desat*k
+    模糊 6e7fd81e：9-tap 高斯，偏移 = _Radius+1 个纹素，权重 1/2/2/4/2/2/1
+    合成 48f4c502：t=clamp(_Intensity-1,0,1)；f=b*b-b；f=t*f+b
+        f=1-f*_BloomColor；out=1-(1-main)*f
+    """
+    rgb01 = np.asarray(rgb01, dtype=np.float32)
+    h, w = rgb01.shape[:2]
+    lum = rgb01[..., 0] * 0.212500006 + rgb01[..., 1] * 0.715399981 + rgb01[..., 2] * 0.0720999986
+    desat = (rgb01 - lum[..., None]) * 0.5 + lum[..., None]
+    k = np.clip(lum - threshold, 0.0, 1.0) / np.maximum(lum, 9.99999975e-06)
+    pre = desat * k[..., None]
+
+    cur = pre
+    acc = None
+    for i in range(max(1, levels)):
+        nw, nh = max(1, w >> (i + 1)), max(1, h >> (i + 1))
+        cur = cv2.resize(cur, (nw, nh), interpolation=cv2.INTER_AREA)
+        # 每级半径按 2^i 放大，保持世界空间模糊尺度一致（Unity 逐级降采样的做法）
+        sig = max(0.55, radius * (2.0 ** i))
+        cur = cv2.GaussianBlur(cur, (0, 0), sigmaX=sig, sigmaY=sig)
+        acc = cur.copy() if acc is None else cv2.resize(acc, (nw, nh), interpolation=cv2.INTER_LINEAR) + cur
+    blur = cv2.resize(acc, (w, h), interpolation=cv2.INTER_LINEAR)
+
+    t = float(np.clip(intensity - 1.0, 0.0, 1.0))
+    f = blur * blur - blur
+    f = t * f + blur
+    f = 1.0 - f * np.array(color, dtype=np.float32)
+    out = 1.0 - (1.0 - rgb01) * f
+    if protect is not None:
+        # 洞区不参与 bloom：原片 16.2s 洞心 (181,252,253) 在加 bloom 前后不变
+        out = out * (1.0 - protect[..., None]) + rgb01 * protect[..., None]
+    return np.clip(out, 0.0, 1.0)
+
+
+# ---------------- 后处理三层（全部按 shader 逐句，参数取 ScriptableObject 真值） ----------------
+# SimpleVignetteSettings(sharedassets35 MB70)：center(0.5,0.5) smooth 0.478 radius 0.55
+#   darkness 1.0 lineOpacity 0.0
+_VIG = dict(center=(0.5, 0.5), radius=0.55, smooth=0.478, darkness=1.0, line=0.0)
+
+# GlitchDogSettings(sharedassets35 MB67)，字段顺序按 global-metadata 的 Il2CppFieldDefinition 解出
+_GD = dict(
+    noiseFrameCount=11.0,      # WireNoise_R8_Array 正好 11 帧
+    noiseMoveSpeed=1.27, noiseEvolveSpeed=1.0,
+    noiseScale=(0.29, 0.03), noiseOffset=(0.0, 0.0),
+    scale=1.0, seamBlend=0.093,
+    displaceStrength=0.26, displaceMapOffset=(0.0, 0.0), displaceMapScale=(0.16, 0.34),
+    displaceSpeed=3.65,
+    glitchMapBrightness=0.0, glitchMapContrast=0.0,
+    glitchMapOffset=(0.0, 0.0), glitchMapScale=(17.26, 2.34),
+    centerMaskRadius=0.41, centerMaskSmoothness=0.41,
+    edgeMaskRadius=0.46, edgeMaskSmoothness=0.97,
+    centerColor=(1.0, 0.546, 0.804), edgeColor=(0.3915, 0.8003, 1.0),
+    colorBlend=0.618,
+)
+
+_PP_CACHE = {}
+
+
+def _post_grid(size):
+    g = _PP_CACHE.get(("grid", size))
+    if g is None:
+        w, h = size
+        xs = (np.arange(w) + 0.5) / w
+        ys = (np.arange(h) + 0.5) / h
+        X, Y = np.meshgrid(xs, ys)
+        g = (X, 1.0 - Y)
+        _PP_CACHE[("grid", size)] = g
+    return g
+
+
+def _tri_fold(x):
+    """shader 里那套 abs/fract/sign/abs 折叠，把任意坐标映回 [0,1] 的三角波。"""
+    p = np.abs(x) * 0.5
+    p = p - np.floor(p)
+    p = np.where(x >= 0.0, p, -p)
+    p = p * 2.0 - 1.0
+    return 1.0 - np.abs(p)
+
+
+def _post_vignette(rgb, P=None):
+    """SimpleVignette：out = k * (main + 扫描线)，k = 1 - smoothstep((r-radius)/smooth)*darkness。"""
+    P = P or _VIG
+    h, w = rgb.shape[:2]
+    X, Y = _post_grid((w, h))
+    dx = X - P["center"][0]
+    dy = Y - P["center"][1]
+    r = np.sqrt(dx * dx + dy * dy)
+    t = np.clip((r - P["radius"]) / max(P["smooth"], 1e-5), 0.0, 1.0)
+    sm = t * t * (3.0 - 2.0 * t)
+    k = 1.0 - sm * P["darkness"]
+    out = rgb
+    if P["line"] > 0.0:
+        l = np.sin(Y * 850.0) * 0.5 - 0.25
+        l = np.maximum(l * 4.0, 0.0)
+        l = l * l * (3.0 - 2.0 * l)
+        out = out + l[..., None] * P["line"]
+    return np.clip(out * k[..., None], 0.0, 1.0)
+
+
+def _post_glitchdog(rgb, a, t, P=None):
+    """GlitchDog（shader 位于 Data/20cc5709c72b29a4595b1d2602ff6fa6，pathID 1）。
+    o = uv.yx-0.5; r=|o|; ang=atan2(o.y,o.x)
+    dev = (DisplaceMap 极坐标采样 - 0.5) * strength
+    noise = WireNoiseArray 极坐标采样（11 帧，按 _NoiseEvolveSpeed 逐帧插值）* seamBlend 角度窗
+    rr = |o.x + dev|                                （shader 里旋转后点积就剩这个）
+    blend = clamp(noise*smoothstep(rr,center) + smoothstep(rr,edge), 0, 1)
+    col = base + (edge-base)*blend 的等价mix（两次 lerp，参数是 colorBlend）
+    diff = abs(abs(main - col) - main)
+    out = clamp((glitchMap 调过)*diff + main, 0, 1)
+    """
+    P = P or _GD
+    h, w = rgb.shape[:2]
+    X, Y = _post_grid((w, h))
+    sc = max(P["scale"], 1e-5)
+    ox = (Y - 0.5) / sc
+    oy = (X - 0.5) / sc
+    r = np.sqrt(ox * ox + oy * oy)
+    ang = np.arctan2(oy, ox)
+
+    disp_tex = a.rgba_np("DisplaceMap.png")
+    if disp_tex is None:
+        return rgb
+    du = t * P["displaceSpeed"] + P["displaceMapOffset"][0] + r
+    dv = t * P["displaceSpeed"] + P["displaceMapOffset"][1] + ang
+    du = _tri_fold((du - 0.5) * P["displaceMapScale"][0] + 0.5)
+    dv = _tri_fold((dv - 0.5) * P["displaceMapScale"][1] + 0.5)
+    disp = _wrap_sample(disp_tex, du, dv)[:, :, 0] - 0.5
+    dev = disp * P["displaceStrength"]
+
+    wire = getattr(a, "wire_noise", None)
+    if wire is None or len(wire) == 0:
+        return rgb
+    n = len(wire)
+    nu = r + (t * P["noiseMoveSpeed"] + P["noiseOffset"][0]) - 0.5
+    nv = ang + (t * P["noiseMoveSpeed"] + P["noiseOffset"][1]) - 0.5
+    nu = _tri_fold(nu * P["noiseScale"][0] + dev + 0.5)
+    nv = _tri_fold(nv * P["noiseScale"][1] + dev + 0.5)
+    fpos = ((t * P["noiseEvolveSpeed"]) / max(P["noiseFrameCount"], 1e-5)) % 1.0
+    fpos = fpos * P["noiseFrameCount"]
+    f0 = int(np.floor(fpos)); fr = fpos - f0
+    f1 = (f0 + 1) % n
+    ns = np.asarray(wire[f0], dtype=np.float32) / 255.0
+    ns1 = np.asarray(wire[f1], dtype=np.float32) / 255.0
+    nz = _wrap_sample(ns, nu, nv) * (1.0 - fr) + _wrap_sample(ns1, nu, nv) * fr
+
+    wnd = np.clip(ang / max(P["seamBlend"] * np.pi, 1e-5), 0.0, 1.0)
+    wnd = wnd * wnd * (3.0 - 2.0 * wnd)
+    nz = nz * wnd
+
+    # L: u_xlat1.xy = dev + (r, ang)；再用 (R*cosA, R*sinA) 求长度 -> 就是 |r+dev|
+    rr = np.abs(r + dev)
+    tc = np.clip((rr - P["centerMaskRadius"]) / max(P["centerMaskSmoothness"], 1e-5), 0.0, 1.0)
+    cm = np.minimum(tc * tc * (3.0 - 2.0 * tc), 1.0)
+    te = np.clip((rr - P["edgeMaskRadius"]) / max(P["edgeMaskSmoothness"], 1e-5), 0.0, 1.0)
+    em = np.minimum(te * te * (3.0 - 2.0 * te), 1.0)
+    blend = np.clip(nz * cm + em, 0.0, 1.0)
+
+    cb = float(np.clip(P["colorBlend"], 0.0, 1.0))
+    cc = np.array(P["centerColor"], np.float32)
+    ec = np.array(P["edgeColor"], np.float32)
+    # GLSL: C = cc + cb*(ec-cc)
+    #       col = blend*(C-1)        -> B*(C-1)
+    #       col = cb*col + blend     -> B*(cb*C - cb + 1)
+    C = cc + (ec - cc) * cb
+    col = blend[..., None] * (cb * C - cb + 1.0)
+    # GLSL: t = (-col)+main ; t = (-main)+abs(t)  =>  |main-col| - main（没有外层 abs）
+    diff = np.abs(rgb - col) - rgb
+
+    gmap = a.rgba_np("GlitchMap.png")
+    if gmap is None:
+        return rgb
+    gu = (X + P["glitchMapOffset"][0] - 0.5) * P["glitchMapScale"][0] + 0.5
+    gv = (Y + P["glitchMapOffset"][1] - 0.5) * P["glitchMapScale"][1] + 0.5
+    g = _wrap_sample(gmap, gu, gv)[:, :, 0]
+    gb = np.clip((g - 0.5) * P["glitchMapContrast"] + 0.5, 0.0, 1.0) * P["glitchMapBrightness"]
+    return np.clip(gb[..., None] * diff + rgb, 0.0, 1.0)
+
+
 def render(st, t=0.0):
     a = st.a
     # 拼图阶段后处理曝光低（TweenCompletePostEffects 之前），拼完才升到 1
     _exp = 1.0 if st.gate_ready else 0.42
-    canvas = make_background((CANVAS_W, CANVAS_H), _exp)
+    canvas = make_background((CANVAS_W, CANVAS_H), _exp, t)
     # Canvas/FG：整屏 Image，sprite = ScreenLight(2048x722)，铺满，压在最底下
     if a.screen_light is not None:
         sl = a.screen_light.resize((CANVAS_W, CANVAS_H), Image.BILINEAR)
@@ -1461,13 +1677,14 @@ def render(st, t=0.0):
         canvas.alpha_composite(sl)
     if st.phase == "blackout":
         return render_blackout(canvas, st, t).convert("RGB")
-    draw_gate(canvas, st, t)
+    canvas = draw_gate(canvas, st, t)
 
-    # 拼图区先铺黑：碎片之间的缝透出来是暗的，不是门框的白
+    # 拼图区先铺黑：碎片之间的缝透出来是暗的，不是门框的白。
+    # 只在拼图阶段（六块没齐）铺；拼完之后这里就是门洞，铺黑会把 Face 的洞光整块盖掉。
     _bb = [piece_world(i) for i in range(1, 7)]
     bx0 = min(b[0] for b in _bb); by0 = min(b[1] for b in _bb)
     bx1 = max(b[0] + b[2] for b in _bb); by1 = max(b[1] + b[3] for b in _bb)
-    if st.gate_ready and st.phase != "final":
+    if (not st.gate_ready) and st.phase != "final":
         px0, py0 = U(bx0, by1)
         ImageDraw.Draw(canvas).rectangle(
             [px0, py0, px0 + (bx1 - bx0) * S, py0 + (by1 - by0) * S], fill=(0, 0, 0))
@@ -1524,12 +1741,18 @@ def render(st, t=0.0):
     out = canvas.convert("RGB")
     # 拼完、还没弹窗的那几秒：门洞过曝，bloom 把光拉成一整团雾
     if st.gate_ready and st.phase in ("play",):
-        # 门外那层卷曲的黑雾：Chapter9PuzzleGlitchDogSettings 的 flow_noise 位移，
-        # 原片 16.2s 门框外那一大片柔边黑团就是它，不是 bloom（bloom 只会是钟形）。
-        # 洞内要保持干净（原片洞里能看清丝，没有位移糊），所以只糊洞外。
-        out = _bloom(out, thresh=float(0.88),
-                     radius=float(60.0),
-                     gain=float(_PLAY_BLOOM))
+        # 后处理链严格按 level35 的顺序：Bloom(MB66) -> GlitchDog(MB67) -> SimpleVignette(MB70)
+        _rgb = np.asarray(out.convert("RGB"), dtype=np.float32) / 255.0
+        # 洞区保护罩：实测 16.2s 洞边界 x 502~776、y 69~418，软边 12px
+        # 只护住洞内侧，不能盖住门框，否则门框的辉光扩散不出来
+        _prot = np.zeros((CANVAS_H, CANVAS_W), np.float32)
+        _prot[69:419, 502:777] = 1.0
+        _prot = cv2.GaussianBlur(_prot, (0, 0), 10.0)
+        _rgb = _post_bloom(_rgb, threshold=0.35, radius=1.2, intensity=0.13,
+                           levels=4, protect=_prot)
+        _rgb = _post_glitchdog(_rgb, a, t)
+        _rgb = _post_vignette(_rgb)
+        out = Image.fromarray((np.clip(_rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8), "RGB")
     return out
 
 
