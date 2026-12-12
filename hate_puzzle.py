@@ -1222,7 +1222,10 @@ def _piece_lit(im, idx, world_center=None):
 
     out = np.zeros((H, W, 4), np.float32)
     out[..., :3] = np.clip(rgb, 0.0, 1.0)
-    out[..., 3] = np.clip(out_a, 0.0, 1.0) * al   # 最终仍由碎片形状 alpha 收边
+    # 碎片边缘的 alpha 在原图里是 3~5px 的抗锯齿过渡，直接乘上去会把倒边高光一起削掉，
+    # 屏幕上就只剩一圈暗边。这里把过渡收窄到 1px 左右，让倒边那圈 spec 能露出来。
+    hard = np.clip((al - 0.30) / 0.40, 0.0, 1.0)
+    out[..., 3] = np.clip(out_a, 0.0, 1.0) * hard
     return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
 
