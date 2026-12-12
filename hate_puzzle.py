@@ -713,6 +713,62 @@ def _paste_unity(canvas, img, left_bottom, size=None, cache_key=None):
 _BG_CACHE = {}
 
 
+def _mosaic_layer(w, h):
+    """门后面那层斜格马赛克。节点树 BG(130) -> MosaicRoot(119, scale 200) -> Mosaic(123)，
+    Mosaic sizeDelta 250x250、localScale(0.15267, 0.26443)、localRotation z=0.5/w=0.866 (60°)，
+    材质 BackedMosaicPuzzle(shader 37)，贴图 _NoiseMap -> Bump scale(2,2) offset(0.5,0)。
+    下面每个常量都来自那份材质。"""
+    import numpy as np
+    key = ("mosaic", w, h)
+    if key in _HL_CACHE:
+        return _HL_CACHE[key]
+    # Mosaic 世界尺寸 = 250 * 0.15267 * 200 = 7633.5 宽, 250 * 0.26443 * 200 = 13221.5 高
+    # uv 0-1 铺满这块，屏幕只看到其中 1280x720
+    # 注意：按 MosaicRoot scale 200 x Mosaic localScale 0.15267 算出 7633.5 宽，
+    # 但那个尺寸下屏上只有 3.5 格，原片实测 6.4 格（每格约 200px）。这一处还没对上，
+    # 先按画面上量到的密度走，尺寸来源待查。
+    sx = w / 5000.0
+    sy = h / 8660.0
+    xs = (np.arange(w) + 0.5) / w
+    ys = (np.arange(h) + 0.5) / h
+    uu, vv = np.meshgrid(xs.astype(np.float32), ys.astype(np.float32))
+    ang = np.deg2rad(60.0)
+    dx = (uu - 0.5) * sx * 25.0
+    dy = (vv - 0.5) * sy * 50.0
+    gx = (dx * np.cos(ang) - dy * np.sin(ang)) + 0.5
+    gy = (dx * np.sin(ang) + dy * np.cos(ang)) + 0.5
+    # 顶点阶段: x -= (y-0.5) * [ _SkewAngleBase, _SkewAngleTop ] = (-1, 1)
+    X = gx - (gy - 0.5) * (-1.0)
+    Y = gy
+    ix = np.floor(X); iy = np.floor(Y)
+    fx = X - ix; fy = Y - iy
+    up = fx >= fy
+    m = np.where(up, np.minimum(fx, 1.0 - fx), np.minimum(fy, 1.0 - fy))
+    edge = np.clip(m / 0.09, 0.0, 1.0)            # _BevelWidth 0.09
+    shade = 1.0 - (1.0 - edge) * 0.44             # _BevelStrength 0.44
+    # 每格 hash 法线 + 单个点光 _LightPos(0.5,0.5,43.21) _LightIntensity 1.57 _LightBlend 0.623
+    hh = np.mod(ix * 0.1031 + iy * 0.103, 1.0)
+    nz = np.sqrt(np.clip(1.0 - hh * hh * 0.8, 0.0, 1.0))
+    lx = 0.5 - X; ly = 0.5 - Y; lz = 43.21
+    ln = np.sqrt(lx * lx + ly * ly + lz * lz)
+    dot = np.clip(hh * (-lx / ln) + hh * (-ly / ln) + nz * (lz / ln), 0.0, 1.0)
+    light = np.clip(dot * 1.57 - 1.0, 0.0, None)
+    light = 0.623 * light + 1.0
+    shade = shade * np.clip(light, 0.0, 1.0)
+    col = np.array((0.5538, 0.5997, 0.6415), np.float32)   # _Color
+    rgb = np.clip(shade[:, :, None] * col, 0.0, 1.0)
+    # 遮罩 _MaskPosY 0.2 _MaskSmoothness 0.3 _MaskStrength 1.0，再乘 _Alpha 0.484
+    mm = np.clip((vv - 0.2) / 0.3, 0.0, 1.0)
+    mm = 1.0 - (mm * mm * (3.0 - 2.0 * mm))
+    alpha = (0.55 + 0.45 * mm) * 0.484
+    out = np.zeros((h, w, 4), np.float32)
+    out[:, :, :3] = rgb
+    out[:, :, 3] = alpha
+    im = Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGBA")
+    _HL_CACHE[key] = im
+    return im
+
+
 def make_background(size):
     """实机背景不是纯黑：门周围有一层很淡的雾，四角更沉。"""
     if size in _BG_CACHE:
@@ -724,6 +780,8 @@ def make_background(size):
     fog = fog.filter(ImageFilter.GaussianBlur(110))
     haze = Image.new("RGBA", (w, h), (26, 29, 36, 255))
     out = Image.composite(haze, img, fog)
+    # BG 这一层：门洞后面透出来的斜格马赛克
+    out = Image.alpha_composite(out, _mosaic_layer(w, h))
     _BG_CACHE[size] = out
     return out.copy()
 
