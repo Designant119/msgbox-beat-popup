@@ -1144,7 +1144,7 @@ _PP_LIGHT1 = {1: np.array((-9.23, -3.66, 79.3), np.float32)}
 _PP_LIGHT1_DEFAULT = np.array((3.7, -3.32, 79.3), np.float32)
 # _MainTex 为空(默认白图, alpha=1)，Image.color.a 的静态值是 0、由 Tween 推上去。
 # 原片碎片实心区亮度约 160/255，按 over 混合反推 alpha0≈3（alpha0=1 时只有 27）。
-_PP_ALPHA0 = 6.0
+_PP_ALPHA0 = 8.0
 
 
 def _piece_lit(im, idx, world_center=None):
@@ -1210,7 +1210,8 @@ def _piece_lit(im, idx, world_center=None):
     spec = spec1[..., None] * _PP_SPEC1[None, None, :] + spec2[..., None] * _PP_SPEC2[None, None, :]
 
     # ---- L207-216 _EdgeColor + spec ----
-    edge_a = np.ones((H, W), np.float32)          # _MainTex.R = 1（默认白图）
+    # _MainTex 在运行时被 UI Image 换成碎片 sprite 的贴图，R 通道就是倒边强度（0~1 的灰度）
+    edge_a = np.asarray(im.getchannel("R"), np.float32) / 255.0
     rgb = edge_a[..., None] * _PP_EDGE_COLOR[None, None, :] + spec
     alpha0 = np.full((H, W), _PP_ALPHA0, np.float32)
     rgb = rgb * alpha0[..., None]
@@ -1222,10 +1223,7 @@ def _piece_lit(im, idx, world_center=None):
 
     out = np.zeros((H, W, 4), np.float32)
     out[..., :3] = np.clip(rgb, 0.0, 1.0)
-    # 碎片边缘的 alpha 在原图里是 3~5px 的抗锯齿过渡，直接乘上去会把倒边高光一起削掉，
-    # 屏幕上就只剩一圈暗边。这里把过渡收窄到 1px 左右，让倒边那圈 spec 能露出来。
-    hard = np.clip((al - 0.30) / 0.40, 0.0, 1.0)
-    out[..., 3] = np.clip(out_a, 0.0, 1.0) * hard
+    out[..., 3] = np.clip(out_a, 0.0, 1.0) * al
     return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
 
@@ -1838,8 +1836,8 @@ def render(st, t=0.0):
         return render_glitch(canvas, st, t).convert("RGB")
     # 实机点「是」之后没有白闪，画面停零点几秒就直接开炸
     out = canvas.convert("RGB")
-    # 拼完、还没弹窗的那几秒：门洞过曝，bloom 把光拉成一整团雾
-    if st.gate_ready and st.phase in ("play",):
+    # 后处理链全程都在跑（MB196 只是按阶段换 override 数值），拼图阶段同样有 Bloom
+    if st.phase == "play":
         # 后处理链严格按 level35 的顺序：Bloom(MB66) -> GlitchDog(MB67) -> SimpleVignette(MB70)
         _rgb = np.asarray(out.convert("RGB"), dtype=np.float32) / 255.0
         # 洞区保护罩：实测 16.2s 洞边界 x 502~776、y 69~418，软边 12px
@@ -1847,7 +1845,10 @@ def render(st, t=0.0):
         _prot = np.zeros((CANVAS_H, CANVAS_W), np.float32)
         _prot[69:419, 502:777] = 1.0
         _prot = cv2.GaussianBlur(_prot, (0, 0), 10.0)
-        _rgb = _post_bloom(_rgb, threshold=0.35, radius=1.2, intensity=0.13,
+        # MB196 按阶段切 override：拼图阶段那一组只让碎片倒边那圈白线起 bloom，
+        # 拼完那一组才让整块门洞过曝。
+        _th = 0.50 if not st.gate_ready else 0.35
+        _rgb = _post_bloom(_rgb, threshold=_th, radius=1.2, intensity=0.13,
                            levels=4, protect=_prot)
         _rgb = _post_glitchdog(_rgb, a, t)
         _rgb = _post_vignette(_rgb)
