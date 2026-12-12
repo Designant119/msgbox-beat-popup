@@ -72,7 +72,7 @@ POP_SHOW_TIME = 2.5                 # PopupShow 的动画事件在 2.5 秒，结
 POP_HIDE_TIME = 0.25                # ClosePopup 里等的就是 0.25 秒
 
 # 弹窗（PopupCanvas/Window）里的真实坐标
-POP_BG1 = (0.0, 23.0, 1920.0, 595.0)
+POP_BG1 = (0.0, 23.0, 1920.0, 500.0)
 POP_SHIFT_Y = -52.0                    # Window 组相对屏幕中心的实测纵向偏移（实机截图反推）
 POP_TEXT_DY = -38.0                   # 正文三行相对按钮再下移（实机逐行对齐测得）
 POP_TITLE = (0.0, 222.0)
@@ -686,15 +686,24 @@ def draw_gate(canvas, st, t):
         gw = GATE_SIZE[0] * GSCALE
         gh = GATE_SIZE[1] * GSCALE
         _paste_unity(canvas, a.gate, (-gw / 2, GATE_POS[1] - gh / 2), (gw, gh), 'gate')
-    if st.gate_ready and a.gate_light:
-        k = st.gate_pop
-        pulse = 0.55 + 0.45 * math.sin(t * 2.2)
-        lit = 1.0 if st.gate_hover else 0.45 + 0.35 * pulse
-        img = _scaled(a.gate_light, 938 * S * GSCALE, 1248.5 * S * GSCALE, 'glow')
-        img = img.copy()
-        img.putalpha(img.getchannel("A").point(lambda v: int(v * k * lit)))
-        px, py = U(-3.8 * GSCALE, GATE_POS[1] + 160.24 * GSCALE)
-        canvas.alpha_composite(img, (int(px - img.width / 2), int(py - img.height / 2)))
+    if st.gate_ready:
+        canvas = _hole_glow(canvas, st)
+
+
+def _hole_glow(canvas, st, gain=1.0):
+    """门洞内部那层青蓝光：按洞口矩形做加色叠加。"""
+    k = max(0.0, min(1.0, st.gate_pop)) * gain
+    if k <= 0:
+        return canvas
+    ix = 0.140 * 1800.0 * GSCALE
+    iy = 0.270 * 1800.0 * GSCALE * 1365.0 / 2048.0 * 1.18
+    x0, y0 = U(GATE_POS[0] - ix, GATE_POS[1] - 118.0 + iy)
+    x1, y1 = U(GATE_POS[0] + ix, GATE_POS[1] - 118.0 - iy)
+    hole = Image.new("RGB", canvas.size, (0, 0, 0))
+    ImageDraw.Draw(hole).rectangle([x0, y0, x1, y1], fill=(86, 200, 226))
+    hole = hole.filter(ImageFilter.GaussianBlur(11)).point(lambda v: int(v * k))
+    return Image.merge("RGBA", (*ImageChops.add(canvas.convert("RGB"), hole, scale=1.0, offset=0).split(),
+                                canvas.getchannel("A")))
 
 
 def render(st, t=0.0):
@@ -729,13 +738,15 @@ def render(st, t=0.0):
     if st.gate_ready and st.gate_lit > 0:
         gw = 1800.0 * GSCALE
         gh = gw * 1365.0 / 2048.0 * 1.18
-        k = st.gate_lit ** 1.35
-        ix, iy = 0.1175 * gw, 0.330 * gh
+        k = min(1.0, st.gate_lit ** 1.1)
+        ix, iy = 0.1280 * gw, 0.352 * gh
         x0, y0 = U(-ix, GATE_POS[1] + iy)
         x1, y1 = U(ix, GATE_POS[1] - iy)
-        glow_img = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        ImageDraw.Draw(glow_img).rectangle([x0, y0, x1, y1], fill=(196, 240, 250, int(255 * k)))
-        canvas.alpha_composite(glow_img.filter(ImageFilter.GaussianBlur(7)))
+        glow_img = Image.new("RGB", canvas.size, (0, 0, 0))
+        ImageDraw.Draw(glow_img).rectangle([x0, y0, x1, y1], fill=(120, 214, 236))
+        glow_img = glow_img.filter(ImageFilter.GaussianBlur(9)).point(lambda v: int(v * k))
+        base = canvas.convert("RGB")
+        canvas.paste(ImageChops.add(base, glow_img, scale=1.0, offset=0), (0, 0))
 
     if st.flash > 0:
         canvas = Image.alpha_composite(
@@ -743,6 +754,7 @@ def render(st, t=0.0):
 
     if st.phase in ("confirm", "closing", "final", "glitch", "done"):
         canvas = render_popup(canvas, st)
+
     if st.phase in ("glitch", "done"):
         return render_glitch(canvas, st, t).convert("RGB")
     # 实机点「是」之后没有白闪，画面停零点几秒就直接开炸
@@ -771,7 +783,7 @@ def render_popup(canvas, st):
     if a.popup_bg:
         # 原图自带上下渐变，直接贴；这层格纹实机比原图显眼，提一点
         plate = a.popup_bg.resize((int(pw), int(ph)), Image.LANCZOS)
-        plate.putalpha(plate.getchannel("A").point(lambda v: min(255, int(v * 1.15))))
+        plate.putalpha(plate.getchannel("A").point(lambda v: min(255, int(v * 0.42))))
     else:
         plate = Image.new("RGBA", (int(pw), int(ph)), (10, 12, 18, 245))
     canvas.alpha_composite(plate, (left, top))
@@ -784,8 +796,8 @@ def render_popup(canvas, st):
         d.text((cx - w / 2, cy - font.size * 0.62), txt, font=font, fill=fill)
 
     put(TXT_TITLE, POP_TITLE, a.font_xl, (242, 245, 252))
-    put(TXT_C1, POP_C1, a.font_m, (212, 202, 202))
-    put(TXT_C2, POP_C2, a.font_m, (232, 224, 224))
+    put(TXT_C1, POP_C1, a.font_m, (226, 118, 128))
+    put(TXT_C2, POP_C2, a.font_m, (232, 132, 142))
 
     # 底部三条警告（Warnings 组挂在 Window 下，底锚 y=90~170）
     small = a.font_xs
