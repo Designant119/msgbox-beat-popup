@@ -78,6 +78,18 @@ POP_TEXT_DY = 0.0                     # 正文用 Window 子节点真值，不�
 POP_TITLE = (0.0, 222.0)
 POP_C1 = (0.0, 40.0)
 POP_C2 = (0.0, -40.0)
+_FLOW_LUM = float(os.environ.get("HATE_FLOW_LUM", "225"))
+_FLOW_AMP = float(os.environ.get("HATE_FLOW_AMP", "33"))
+
+
+def _flow_layers():
+    """两层柔雾的滚动速度/方向。原片亮斑 0.6 秒横移近半个洞宽，
+    折算过来每秒钟要滚过一整个贴图宽度量级，之前 0.034 太慢了。"""
+    spd = float(os.environ.get("HATE_FLOW_SPD", "1.35"))
+    # 两层都走竖向，只差速度，叠出来才是竖直的带而不是斜纹
+    return ((spd, 0.22, 1.00, 1.0), (spd * 0.55, -0.16, 0.55, 0.55))
+
+
 HOLE_GAIN = 0.85                        # 历史常量，_hole_glow 未使用，亮度由 base/mod 决定
 POP_BTN = (0.0, -186.0, 458.0, 140.0)      # ButtonBGLine 下 Yes/No 各 229，真值
 BG = (0, 0, 0)
@@ -799,8 +811,7 @@ def _hole_glow(canvas, st, gain=None):
     if a.flow is not None:
         now = getattr(st, "t_now", 0.0)
         acc = Image.new("L", (bw, bh), 0)
-        for (spd, dirx, diry, wgt) in ((0.034, 0.55, 1.00, 1.0),
-                                       (0.022, -0.42, 0.62, 0.62)):
+        for (spd, dirx, diry, wgt) in _flow_layers():
             tile = a.flow.convert("L").resize((max(bw, a.flow.width), max(bh, a.flow.height)),
                                               Image.BILINEAR)
             tx = int((now * dirx * spd) * tile.width) % tile.width
@@ -811,13 +822,13 @@ def _hole_glow(canvas, st, gain=None):
     else:
         tex = Image.new("L", (bw, bh), 128)
 
-    # 只让纹理轻微调制亮度，别把整片光压出明显明暗块
-    tex = tex.filter(ImageFilter.GaussianBlur(2))
-    mod = tex.point(lambda v: int(242 + (v - 128) * 0.095))
-    base = Image.new("RGB", (bw, bh), (178, 240, 251))
-    body = ImageChops.multiply(base, Image.merge("RGB", (mod, mod, mod)))
-    # multiply 的系数封顶在 242/255，光靠它会比原片暗 10 左右，这里补回来
-    body = ImageChops.add(body, Image.new("RGB", (bw, bh), (11, 13, 12)))
+    # 洞内亮度按原片实测分布摆：均值 225，p5~214、p95~240，色相固定走 181/242/251 的比例
+    tex = tex.filter(ImageFilter.GaussianBlur(5))
+    arr = np.asarray(tex, dtype=np.float32)
+    lum = _FLOW_LUM + (arr - 128.0) / 128.0 * _FLOW_AMP
+    ratio = np.array([181.0, 242.0, 251.0], np.float32) / 224.7
+    rgb = np.clip(lum[..., None] * ratio, 0, 255).astype(np.uint8)
+    body = Image.fromarray(rgb, "RGB")
 
     mask = Image.new("L", canvas.size, 0)
     ImageDraw.Draw(mask).rectangle([x0, y0, x1, y1], fill=255)
