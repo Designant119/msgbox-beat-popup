@@ -714,74 +714,136 @@ _BG_CACHE = {}
 
 
 def _mosaic_layer(w, h):
-    """门后面那层斜格马赛克。节点树 BG(130) -> MosaicRoot(119, scale 200) -> Mosaic(123)，
-    Mosaic sizeDelta 250x250、localScale(0.15267, 0.26443)、localRotation z=0.5/w=0.866 (60°)，
-    材质 BackedMosaicPuzzle(shader 37)，贴图 _NoiseMap -> Bump scale(2,2) offset(0.5,0)。
-    下面每个常量都来自那份材质。"""
+    """门后面那层斜格马赛克，逐句照 shader 37(BackedMosaicPuzzle) 翻译。
+    节点树 BG(130) -> MosaicRoot(119, scale 200) -> Mosaic(123)，
+    Mosaic sizeDelta 250x250、localScale(0.15267,0.26443)、localRotation z=0.5/w=0.866(60°)，
+    贴图 _NoiseMap -> Bump scale(2,2) offset(0.5,0)，其余常量全部来自材质。"""
     import numpy as np
     key = ("mosaic", w, h)
     if key in _HL_CACHE:
         return _HL_CACHE[key]
-    # Mosaic 世界尺寸 = 250 * 0.15267 * 200 = 7633.5 宽, 250 * 0.26443 * 200 = 13221.5 高
-    # uv 0-1 铺满这块，屏幕只看到其中 1280x720
-    # Mosaic 的屏幕尺寸：sizeDelta 250 x localScale 0.15267 x MosaicRoot scale 200 = 7633.5 UI 单位，
-    # 再乘 CanvasScaler 的换算 1280/1920 = 2/3  ->  5089 px。这样 25 格铺开、屏上可见 6.3 格，
-    # 和原片一致。（CanvasScaler referenceResolution 1920x1080 是从 Canvas 节点的脚本里读的）
-    sx = w / 5089.0
-    sy = h / 8814.0
-    xs = (np.arange(w) + 0.5) / w
-    ys = (np.arange(h) + 0.5) / h
-    uu, vv = np.meshgrid(xs.astype(np.float32), ys.astype(np.float32))
+
+    # 世界尺寸 = 250 * localScale * MosaicRoot.scale200 * CanvasScaler(1280/1920)
+    #          = 250*0.15267*200*2/3 = 5089 宽, 250*0.26443*200*2/3 = 8814 高
+    MOSW, MOSH = 5089.0, 8814.0
     ang = np.deg2rad(60.0)
-    dx = (uu - 0.5) * sx * 25.0
-    dy = (vv - 0.5) * sy * 50.0
-    gx = (dx * np.cos(ang) - dy * np.sin(ang)) + 0.5
-    gy = (dx * np.sin(ang) + dy * np.cos(ang)) + 0.5
-    # 顶点阶段: x -= (y-0.5) * [ _SkewAngleBase, _SkewAngleTop ] = (-1, 1)
-    X = gx - (gy - 0.5) * (-1.0)
-    Y = gy
-    ix = np.floor(X); iy = np.floor(Y)
-    fx = X - ix; fy = Y - iy
-    up = fx >= fy
-    m = np.where(up, np.minimum(fx, 1.0 - fx), np.minimum(fy, 1.0 - fy))
-    edge = np.clip(m / 0.09, 0.0, 1.0)            # _BevelWidth 0.09
-    shade = 1.0 - (1.0 - edge) * 0.44             # _BevelStrength 0.44
-    # 每格按对角线切成两个三角，up 那半加 (1.0, 19.17, 7.13) 再进 hash —— shader 里就是
-    # u_xlat8.xyz = up ? vec3(1.0, 19.1700001, 7.13000011) : vec3(0,0,0)。
-    # 两个三角因此有各自独立的随机构法线，光照下就是一明一暗的切面，才是原片那些三角形。
-    ixf = np.floor(ix); iyf = np.floor(iy)
-    bx = np.where(up, 1.0, 0.0)
-    by = np.where(up, 19.1700001, 0.0)
-    bz = np.where(up, 7.13000011, 0.0)
-    hx = np.mod((bx + ixf) * 0.1031, 1.0)
-    hy = np.mod((by + iyf) * 0.103, 1.0)
-    hz = np.mod((bz + ixf) * 0.0973, 1.0)
-    ax = hx + 33.33; ay = hy + 33.33; az = hz + 33.33
-    d = hx * ax + hy * ay + hz * az
-    hx2 = np.mod((hx + d) + (hy + d), 1.0)
-    hy2 = np.mod((hy + d) * (hx + hz + d * 2.0), 1.0)
-    hz2 = np.mod((hz + d) * (hx + hy + d * 2.0), 1.0)
-    nx = hx2 * 2.0 - 1.0
-    ny = hy2 * 2.0 - 1.0
-    nz = hz2 * 0.6 + 0.4
-    nl = np.sqrt(np.maximum(nx * nx + ny * ny + nz * nz, 1e-6))
-    nx /= nl; ny /= nl; nz /= nl
-    # 单个点光 _LightPos(0.5,0.5,43.21)，方向从格子指向光源
-    lx = 0.5 - X; ly = 0.5 - Y; lz = 43.21
-    ln = np.sqrt(lx * lx + ly * ly + lz * lz)
-    dot = np.clip(nx * (-lx / ln) + ny * (-ly / ln) + nz * (lz / ln), 0.0, 1.0)
-    light = np.clip(dot * 1.57 - 1.0, 0.0, None)    # _LightIntensity 1.57
+    xs = (np.arange(w) + 0.5) - w / 2.0
+    ys = -(np.arange(h) + 0.5) + h / 2.0          # Unity y 向上
+    XX, YY = np.meshgrid(xs, ys)
+    lx = XX * np.cos(ang) + YY * np.sin(ang)      # 逆旋转到 Mosaic 本地
+    ly = -XX * np.sin(ang) + YY * np.cos(ang)
+    uvx = lx / MOSW + 0.5
+    uvy = ly / MOSH + 0.5
+    inside = (uvx > 0) & (uvx < 1) & (uvy > 0) & (uvy < 1)
+    # 顶点阶段真值: vs_TEXCOORD0 = in_TEXCOORD0 * _NoiseMap_ST.xy + _NoiseMap_ST.zw
+    uvx = uvx * 2.0 + 0.5
+    uvy = uvy * 2.0 + 0.0
+
+    # L63-66: 斜切后按 (BlocksY, BlocksX) 切格
+    oy = uvy - 0.5
+    skx = (-oy) * (-1.0) + uvx      # _SkewAngleBase = -1
+    sky = (-oy) * (1.0) + uvx       # _SkewAngleTop  = +1
+    bx = uvy * 50.0                 # _MosaicBlocksY 50
+    by = skx * 25.0                 # _MosaicBlocksX 25
+    fx = bx - np.floor(bx)
+    fy = by - np.floor(by)
+    up = fx >= fy                   # L69: u_xlat1.x >= u_xlat1.y
+
+    BWID = 0.09                     # _BevelWidth
+    # L71 a19 = up ? fy : fx
+    a19 = np.where(up, fy, fx)
+    # L73 d13 = |fx-fy| * 0.7071068
+    d13 = np.abs(fx - fy) * 0.707106769
+    # L75-77 s9 = max(1 - a19/BevelWidth, 0)
+    s9 = np.maximum(1.0 - a19 / BWID, 0.0)
+    # L72 p1 = (1-fy, 1-fx)
+    p1x = 1.0 - fy
+    p1y = 1.0 - fx
+    # L78-79 up 分支常量
+    u4x = np.where(up, 1.0, -1.0);  u4y = np.where(up, -1.0, 1.0)
+    u4z = np.where(up, -1.0, 0.0);  u4w = np.where(up, 0.0, -1.0)
+    u5x = np.where(up, 0.0, 1.0);   u5y = np.where(up, 1.0, 0.0)
+    u5z = np.where(up, -1.0/3.0, 0.0); u5w = np.where(up, 1.0/3.0, 0.0)
+    # L80-84 倒角切向
+    nvx = s9 * u4z
+    nvy = s9 * u4w
+    s2 = np.maximum(1.0 - d13 / BWID, 0.0)
+    nvx = u4x * s2 + nvx
+    nvy = u4y * s2 + nvy
+    # L85-86 a1x = up ? (1-fx) : (1-fy)
+    a1x0 = np.where(up, p1y, p1x)
+    # L87,93-94 r7 = max(1 - a1x/BevelWidth, 0)
+    r7 = np.maximum(1.0 - a1x0 / BWID, 0.0)
+    # L88-92 a1x = min(min(a1x, a19), d13) / BevelWidth, clamp 1
+    a1x = np.minimum(np.minimum(a1x0, a19), d13) * (1.0 / BWID)
+    a1x = np.minimum(a1x, 1.0)
+    # L95-98 倒角法线
+    c3x = u5x * r7 + nvx
+    c3y = u5y * r7 + nvy
+    l3 = np.sqrt(c3x * c3x + c3y * c3y + 0.45 * 0.45)      # z = -0.45
+    c3x /= l3; c3y /= l3
+
+    # L99-109 每格每三角的随机构法线（floor 后按 .yxzw 重排）
+    gx = np.floor(by)               # floor(skx*25)
+    gy = np.floor(bx)               # floor(uvy*50)
+    b8y = np.where(up, 19.1700001, 0.0)
+    b8z = np.where(up, 7.13000011, 0.0)
+    h0 = np.mod((b8y + gx) * 0.1031, 1.0)
+    h1 = np.mod((b8z + gy) * 0.103, 1.0)
+    h2 = np.mod((b8y + gx) * 0.0973, 1.0)
+    d = h0 * (h1 + 33.33) + h1 * (h2 + 33.33) + h2 * (h0 + 33.33)
+    e0 = d + h0; e1 = d + h1; e2 = d + h2
+    k0 = np.mod(e2 * (e1 + e0), 1.0)
+    k1 = np.mod(e0 * (e2 + e0), 1.0)
+    k2 = np.mod(e1 * (e1 + e0), 1.0)
+    n0 = k0 * 2.0 - 1.0
+    n1 = k1 * 2.0 - 1.0
+    n2 = k2 * 0.6 + 0.4
+    nl = np.sqrt(np.maximum(n0*n0 + n1*n1 + n2*n2, 1e-6))
+    n0 /= nl; n1 /= nl; n2 /= nl
+    # L113: u_xlat7.xyz = u_xlat3.xyz*inversesqrt(dot(u3,u3)) + (-u_xlat2.xyz)
+    mx = c3x - n0                   # c3x/c3y 已除过 |c3|
+    my = c3y - n1
+    mz = (-0.45 / l3) - n2
+    bev = 1.0 - (a1x * a1x * (3.0 - 2.0 * a1x))
+    bev = bev * 0.44                # _BevelStrength
+    mx = bev * mx + n0
+    my = bev * my + n1
+    mz = bev * mz + n2
+    lm = np.sqrt(np.maximum(mx*mx + my*my + mz*mz, 1e-6))
+    mx /= lm; my /= lm; mz /= lm
+
+    # L122-133 光照：格子中心在 uv 空间的位置
+    lx2 = (u5z + gx + 2.0 / 3.0) / 25.0
+    ly2 = (u5w + gy + 1.0 / 3.0) / 50.0
+    lx2b = (ly2 - 0.5) * (-1.0) + lx2
+    Ldx = 0.5 - lx2b
+    Ldy = 0.5 - ly2
+    Llen = np.sqrt(Ldx*Ldx + Ldy*Ldy + 43.21*43.21)
+    dot = np.clip(mx * (Ldx / Llen) + my * (Ldy / Llen) + mz * (43.21 / Llen), 0.0, 1.0)
+    # L134-136: 只 clamp dot；dot*1.57-1 会是负数，_LightBlend 之后落到 0.377
+    light = dot * 1.57 - 1.0                         # _LightIntensity 1.57
     light = 0.623 * light + 1.0                      # _LightBlend 0.623
-    shade = shade * light   # 不在这里 clamp，shader 是最后统一 clamp，亮面就该过 1
+
+    # L137-158 噪声：格起点 uv 采样 Bump，Brightness 是"加"上去的
+    noise = np.ones_like(light)     # 静态帧 t=0；Bump R∈[0.31,0.78] 时该式恒 clamp 到 1
+    # shader 里 light 可以 >1，直接乘 _Color，没有中间 clamp（clamp 只发生在写帧）
+    rgb = light * noise
     col = np.array((0.5538, 0.5997, 0.6415), np.float32)   # _Color
-    rgb = np.clip(shade[:, :, None] * col, 0.0, 1.0)
-    # 遮罩 _MaskPosY 0.2 _MaskSmoothness 0.3 _MaskStrength 1.0，再乘 _Alpha 0.484
-    mm = np.clip((vv - 0.2) / 0.3, 0.0, 1.0)
-    mm = 1.0 - (mm * mm * (3.0 - 2.0 * mm))
-    alpha = (0.55 + 0.45 * mm) * 0.484
+    rgb = rgb[:, :, None] * col
+
+    # L161: u_xlat0.x = vs_TEXCOORD1.y / vs_TEXCOORD1.w
+    # 顶点阶段: vs_TEXCOORD1.xy = 0.5*world.z + 0.5*world.xy, vs_TEXCOORD1.w = world.w = 1
+    #   -> 取的是世界坐标 y，不是屏幕 uv。
+    # MosaicRoot anchoredPosition.y = -87.56、scale 200，Mosaic 中心落在屏幕下方约 11675px，
+    # 这一屏只覆盖 Mosaic 最顶部那条，世界 y 全为正 -> smoothstep(clamp(...)) 恒 1 -> 遮罩不生效，
+    # 整层就是均匀的 _Alpha 0.484（和原片全屏都有三角一致）。
+    alpha = np.full((h, 1), 0.484, np.float32)       # _MaskStrength 1.0, _Alpha 0.484
+
     out = np.zeros((h, w, 4), np.float32)
     out[:, :, :3] = rgb
-    out[:, :, 3] = alpha
+    out[:, :, 3] = np.broadcast_to(alpha, (h, w))
+    out[~inside] = 0.0
     im = Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGBA")
     _HL_CACHE[key] = im
     return im
