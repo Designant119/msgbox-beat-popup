@@ -73,8 +73,8 @@ POP_HIDE_TIME = 0.25                # ClosePopup 里等的就是 0.25 秒
 
 # 弹窗（PopupCanvas/Window）里的真实坐标
 POP_BG1 = (0.0, 23.0, 1920.0, 500.0)
-POP_SHIFT_Y = -52.0                    # Window 组相对屏幕中心的实测纵向偏移（实机截图反推）
-POP_TEXT_DY = -38.0                   # 正文三行相对按钮再下移（实机逐行对齐测得）
+POP_SHIFT_Y = 0.0                      # 全部用 level35 真值，不再叠实测偏移
+POP_TEXT_DY = 0.0                     # 正文用 Window 子节点真值，不再叠偏移
 POP_TITLE = (0.0, 222.0)
 POP_C1 = (0.0, 40.0)
 POP_C2 = (0.0, -40.0)
@@ -280,7 +280,8 @@ class Assets:
         if self.btn_bg is None:
             face = Image.new("RGBA", (w, h), (232, 236, 244, 255))
         else:
-            face = _fit(self.btn_bg, w, h)
+            # 严格铺满 rect（458x140 -> 305x93），不保持比例，否则比 rect 窄 30px
+            face = self.btn_bg.resize((w, h), Image.LANCZOS)
             r_, g_, b_, a_ = face.split()
             dim = lambda v: int(v * 0.34)
             face = Image.merge("RGBA", (r_.point(dim), g_.point(dim), b_.point(dim), a_))
@@ -828,9 +829,10 @@ def render_popup(canvas, st):
             canvas.alpha_composite(tint, (int(lx + side * hw), int(ly)))
         f = a.font_l
         tw = f.getlength(label)
-        # level35 真值：Yes/No 各 229 宽，pivot 贴中心线；文字子节点再偏 ±22.5
-        # => 文字中心 = 中心线 ∓114.5
-        cx = U(0, 0)[0] + (-114.5 if side == 0 else 114.5) * S
+        # level35 真值：Yes/No 各 229 宽，pivot 贴中心线
+        # Text 是拉伸锚点 (0,0)-(1,1) 且 sizeDelta.x = -45 => rect 宽 184，居中
+        # => 文字中心距中心线 184/2 = 92
+        cx = U(0, 0)[0] + (-92.0 if side == 0 else 92.0) * S
         d.text((cx, ly + h * S / 2), label, font=f, anchor="mm",
                fill=(186, 24, 36) if st.hover_btn == key else (22, 25, 34))
     return canvas
