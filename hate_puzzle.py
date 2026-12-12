@@ -1318,10 +1318,11 @@ def _hole_glow(canvas, st, gain=None):
     _gw = np.asarray(glow, dtype=np.float32)
     _gx = np.arange(canvas.size[0], dtype=np.float32)[None, :]
     _gy = np.arange(canvas.size[1], dtype=np.float32)[:, None]
-    _din = np.minimum(np.minimum(_gx - x0, x1 - _gx), np.minimum(_gy - y0, y1 - _gy))
-    _rim = np.clip(1.0 - _din / 12.0, 0.0, 1.0)
-    _rim = np.where(_din > -2.0, _rim, 0.0)
-    _gw = _gw + (_rim[:, :, None] * 26.0)
+    # 只有上沿有这条亮边（原片 y=70~85 是 246，左右两侧 500/780 反而是 178/174），
+    # 所以只按纵向距离算。
+    _din = _gy - y0
+    _rim = np.clip((26.0 - np.abs(_din)) / 6.0, 0.0, 1.0)
+    _gw = _gw + (_rim[:, :, None] * 34.0)
     glow = Image.fromarray(np.clip(_gw, 0, 255).astype(np.uint8), "RGB")
     out = Image.composite(glow, canvas.convert("RGB"), mask)
 
@@ -1374,9 +1375,14 @@ def _hole_glow(canvas, st, gain=None):
         # 只在洞外生效，洞内那圈亮是 HL 自己的事，别再被外圈雾叠一遍。
         _inside = (xx >= x0) & (xx <= x1) & (yy >= y0) & (yy <= y1)
         _ring = np.where(_inside, 0.0, _ring)
+        # 原片门框上方那团雾只在正中一条：y=50 时 x=640 是 102、x=600 只有 40。
+        # 所以再乘一条以门中线为中心、半宽约 70px 的横向权重。
+        _xw = np.where(_dyo > 0.0,
+                       np.exp(-(((xx - cx) / (W * 0.055)) ** 2)), 1.0)
+        _ring = _ring * _xw
         lift = np.clip((n - 0.40) / 0.55, 0.0, 1.0) * edge * k
         # 门框外那圈柔光是贴图自带的均匀辉光，不带丝状噪声，单独叠一层。
-        lift = lift + _ring * 0.50 * k
+        lift = lift + _ring * 0.80 * k
         add = (lift[:, :, None] * _EDGE_LIFT * np.array([1.0, 1.0, 1.02], np.float32))
         arr = np.asarray(out, dtype=np.float32) / 255.0
         arr = 1.0 - (1.0 - arr) * (1.0 - np.clip(add, 0.0, 1.0))
