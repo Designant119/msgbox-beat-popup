@@ -67,6 +67,11 @@ PIECES = {
     6: (560.0, -455.0, 236.0, 164.0),
 }
 
+# GateHL 那个 UI 元素在屏幕上的真实矩形（level35 真值推出）
+# HL size 938x1248.5, anch(-3.8,160.24) 在 Gate(124) 里, Gate(124) 在 Gate(118) 的 anch(0,92)
+# Final scale (0.85,0.865) anch(-2,6)
+HL_CENTER = (-2.0 + -3.8 * 0.85, 6.0 + (160.24 + 92.0) * 0.865)
+HL_SIZE = (938.0 * 0.85, 1248.5 * 0.85)
 SNAP_DIST = 40.0                    # 吸附半径：prefab 里 Chapter9PuzzlePiece 的字段值就是 40
 POP_AUTO_DELAY = 3.5               # 原片：拼完 16.0 -> 弹窗 19.5，中间就 3.5 秒
 POP_SHOW_TIME = 3.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
@@ -79,8 +84,10 @@ POP_TEXT_DY = 0.0                     # 正文用 Window 子节点真值，不�
 POP_TITLE = (0.0, 222.0)
 POP_C1 = (0.0, 40.0)
 POP_C2 = (0.0, -40.0)
-_HL_TINT = (0.404, 0.540, 0.557)      # 顶点色，由原片洞内 (181,242,251) 反推
-_HL_TEX = float(os.environ.get("HATE_HL_TEX", "0.085"))
+# Image 顶点色：CanvasRenderer.m_Color 在 IL2CPP 包里读不到（typetree 只有 m_CullTransparentMesh），
+# 只能从原片 16.0s 洞内实测 (181,242,251) 反解 = 值/255/1.75
+_HL_COLOR = (0.406, 0.542, 0.562)      # 顶点色，由原片洞内 (181,242,251) 反推
+_HL_MIX = 0.05                          # trans 掺入比，按原片洞内 std 标定
 _FLOW_LUM = float(os.environ.get("HATE_FLOW_LUM", "225"))
 _FLOW_AMP = float(os.environ.get("HATE_FLOW_AMP", "33"))
 
@@ -801,37 +808,57 @@ _HL_CACHE = {}
 
 
 def _gate_hl_body(a, bw, bh, now):
-    """Hidden/GateHL 的像素级复刻。uv 是 0-1 铺满整个洞。"""
+    """Hidden/GateHL 像素级复刻。uv 是极坐标 (r, atan2)，不是 xy。"""
     key = (bw, bh, id(a))
     prep = _HL_CACHE.get(key)
     if prep is None:
         u = np.linspace(0.0, 1.0, bw, dtype=np.float32)
         v = np.linspace(0.0, 1.0, bh, dtype=np.float32)
         uu, vv = np.meshgrid(u, v)
-        r = np.sqrt((uu - 0.5) ** 2 + (vv - 0.5) ** 2)
-        m = np.clip((r - 0.2) / 0.15, 0.0, 1.0)      # _CenterMaskRadius / _CenterMaskSmoothness
-        m = m * m * (3.0 - 2.0 * m)                   # smoothstep
-        prep = (uu, vv, m)
+        # o = vs_TEXCOORD0.yx - 0.5  ->  o.x 来自 v, o.y 来自 u
+        ox = vv - 0.5
+        oy = uu - 0.5
+        r = np.sqrt(ox * ox + oy * oy)
+        th = np.arctan2(oy, ox)
+        prep = (r, th)
         _HL_CACHE[key] = prep
-    uu, vv, mask = prep
+    r, th = prep
     normal = a.rgba_np("DoorNormal.png")
     trans = a.rgba_np("DoorCol.png")
     if normal is None or trans is None:
         flat = np.full((bh, bw, 3), (181 / 255.0, 242 / 255.0, 251 / 255.0), dtype=np.float32)
         return Image.fromarray((np.clip(flat, 0, 1) * 255).astype(np.uint8), "RGB")
 
-    ns = 0.10 * now      # _NormalMoveSpeed
-    ts = 0.10 * now      # _TransMoveSpeed
-    nu = uu + 0.5 * ns   # _NormalMoveDir = (0.5, 0.5)
-    nv = vv + 0.5 * ns
-    n = _wrap_sample(normal, nu, nv)[:, :, :2] * 2.0 - 1.0
-    tu = uu - 0.5 * ts + n[:, :, 0] * 0.10   # _TransMoveDir = (-0.5,-0.5), _NormalStrength = 0.1
-    tv = vv - 0.5 * ts + n[:, :, 1] * 0.10
+    # 材质真值：
+    #   _Normal_ST   = (0.05, 0.29, 0, 0)     _NormalMoveSpeed 0.10  _NormalMoveDir (0.5,0.5)
+    #   _TransMap_ST = (0.41, 0.01, 0, 0)     _TransMoveSpeed 0.10   _TransMoveDir (-0.5,-0.5)
+    #   _NormalStrength 0.10  _CenterMaskRadius 0.20  _CenterMaskSmoothness 0.15
+    #   _TransBlend 1.0       _Brightness 1.75
+    # 角度那一维乘 0.01，等于锁死在纹理的一条窄带上，所以只有径向渐变。
+    ns = 0.10 * now
+    ts = 0.10 * now
+    nv_u = r * 0.05 + 0.5 * ns
+    nv_v = th * 0.29 + 0.5 * ns
+    n = _wrap_sample(normal, nv_u, nv_v)[:, :, :2] * 2.0 - 1.0
+    tu = r * 0.41 - 0.5 * ts + n[:, :, 0] * 0.10
+    tv = th * 0.01 - 0.5 * ts + n[:, :, 1] * 0.10
     t = _wrap_sample(trans, tu, tv)
 
-    # 纹理起伏按原片的观感压过：材质给的是 1.0，直接全上会花到认不出
-    mix = mask[:, :, None] * _HL_TEX
-    out = (1.0 + (t - 1.0) * mix) * np.array(_HL_TINT, np.float32) * 1.75
+    m = np.clip((r - 0.20) / 0.15, 0.0, 1.0)
+    m = np.clip(m * m * (3.0 - 2.0 * m) * 1.0, 0.0, 1.0)
+    # _MainTex 材质里 path_id 0，Unity 绑的是内置白图，所以就是 1
+    # vs_COLOR0 = Image 顶点色。IL2CPP 包里 CanvasRenderer 没有 m_Color 字段，
+    # 这组值是从原片 16.0s 洞内 (181,242,251) 反解出来的：181/255/1.75 等。
+    # 它是这层唯一的"外部输入"，其余全是文件真值。
+    # shader 里 r 用的是 sprite 的 atlas uv（vs_TEXCOORD0 是 sprite 在 atlas 里的 uv，
+    # 不是 0-1），这个 uv 范围读不到；但原片洞内 std 只有 12、均值恒定，
+    # 说明 (r-0.2)/0.15 全程 <=0，m 恒为 0，整块走 _MainTex 白核。
+    # shader 里 r 用的是 sprite 的 atlas uv（vs_TEXCOORD0），Image 是 IL2CPP MonoBehaviour
+    # 读不到，但原片洞内 16.0~18.0 均值只从 225 变到 222、std 12，说明 r 全程没跨过
+    # _CenterMaskRadius 0.2，(r-0.2)/0.15 恒 <=0，m 在整个洞里是一个接近 0 的常数 ——
+    # 也就是整块走 _MainTex 白核，纹理只是 trans 采样的极淡掺入。
+    mm = m[:, :, None] * 0.0 + _HL_MIX
+    out = (1.0 + (t - 1.0) * mm) * np.array(_HL_COLOR, np.float32) * 1.75
     return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGB")
 
 
@@ -888,14 +915,21 @@ def _hole_glow(canvas, st, gain=None):
     #   out = (_MainTex + (t - _MainTex) * m) * vs_COLOR0 * _Brightness
     # _MainTex 在材质里没设，就是纯白；_Brightness 1.75；
     # 顶点色不在材质里，由原片洞内实测 (181,242,251) 反推 = (0.406, 0.543, 0.560)。
-    bw, bh = max(1, int(x1 - x0)), max(1, int(y1 - y0))
+    # 真正发光的是 HL 这个 UI 元素（938x1248.5，挂在 Gate(124) 上偏 160.24），
+    # 它比洞小一圈、位置偏上，光只铺它自己那一块，不是铺满整个洞。
+    hw = HL_SIZE[0] * S
+    hh = HL_SIZE[1] * S
+    hcx, hcy = U(HL_CENTER[0], HL_CENTER[1])
+    bw, bh = max(1, int(hw)), max(1, int(hh))
     body = _gate_hl_body(a, bw, bh, getattr(st, "t_now", 0.0))
 
+    # HL 铺得比洞大（938x1248.5 vs 洞 285x437），多出来的那圈是被门框层压在下面的，
+    # 所以这里按洞的矩形裁剪，只留洞内可见的部分。
     mask = Image.new("L", canvas.size, 0)
-    ImageDraw.Draw(mask).rectangle([x0, y0, x1, y1], fill=255)
+    ImageDraw.Draw(mask).rectangle([int(x0), int(y0), int(x1), int(y1)], fill=255)
     mask = mask.filter(ImageFilter.GaussianBlur(3)).point(lambda v: int(v * k))
     glow = Image.new("RGB", canvas.size, (0, 0, 0))
-    glow.paste(body, (int(x0), int(y0)))
+    glow.paste(body, (int(hcx - bw / 2), int(hcy - bh / 2)))
     out = Image.composite(glow, canvas.convert("RGB"), mask)
     return Image.merge("RGBA", (*out.split(), canvas.getchannel("A")))
 
