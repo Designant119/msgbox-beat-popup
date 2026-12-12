@@ -31,6 +31,9 @@ import subprocess
 import sys
 import time
 
+import numpy as np
+import cv2
+
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 # ============ 可调参数 ============
@@ -842,6 +845,53 @@ def _slice_shift(img, rnd, amp, chunks=None):
 _GLITCH_FRAMES = None
 
 
+_GLITCH_TEX = None
+
+
+def _glitch_tex():
+    """PostEffects/Glitch 用的 _GlitchTex 噪声图，512x512。"""
+    global _GLITCH_TEX
+    if _GLITCH_TEX is None:
+        p = os.path.join(ASSET_DIR, "glitch", "tex_Glitch4in1.png")
+        _GLITCH_TEX = cv2.imread(p) if os.path.exists(p) else None
+    return _GLITCH_TEX
+
+
+def _apply_glitch_shader(canvas, gt):
+    """把 PostEffects/Glitch 的 GLSL 原样跑一遍：噪声图 → RGB 三通道各自偏 UV。
+
+    GLSL 里就是这几行，这里用 cv2.remap 等价实现，不用 GPU 也能出同样的像素关系：
+        n  = texture(_GlitchTex, uv1).xyz - 0.5
+        n *= _GlitchRange
+        uv.r += n.x * _Layer1Strength
+        uv.g += n.y * _Layer2Strength
+        uv.b += n.z * _Layer3Strength
+    """
+    tex = _glitch_tex()
+    if tex is None:
+        return canvas
+    k = min(1.0, gt / 2.7)
+    arr = cv2.cvtColor(np.asarray(canvas.convert("RGB")), cv2.COLOR_RGB2BGR)
+    h, w = arr.shape[:2]
+    nz = cv2.resize(tex, (w, h), interpolation=cv2.INTER_LINEAR)
+    yy, xx = np.meshgrid(np.arange(h, dtype=np.float32),
+                         np.arange(w, dtype=np.float32), indexing="ij")
+    u0 = (xx / w + gt * 0.10) % 1.0
+    n = cv2.remap(nz, (u0 * w).astype(np.float32), yy, cv2.INTER_LINEAR,
+                  borderMode=cv2.BORDER_WRAP)
+    g = (n.astype(np.float32) - 127.5) / 255.0 * (0.05 + 0.17 * k)
+    out = np.empty_like(arr)
+    for ch, (strength, _sp) in enumerate(((1.1 + 2.6 * k, 1.0),
+                                          (0.9 + 2.2 * k, 1.35),
+                                          (1.3 + 2.9 * k, 0.72))):
+        dx = g[..., ch] * strength * w
+        dy = g[..., ch] * strength * h * 0.35
+        out[..., ch] = cv2.remap(arr[..., ch], (xx + dx).astype(np.float32),
+                                 (yy + dy).astype(np.float32),
+                                 cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return Image.fromarray(cv2.cvtColor(out, cv2.COLOR_BGR2RGB)).convert("RGBA")
+
+
 def _glitch_frames():
     """原片 22.3-28.6 秒抠出来的 153 帧，24.25fps，已去水印放大到 720p。"""
     global _GLITCH_FRAMES
@@ -863,11 +913,9 @@ def _frame_at(paths, idx):
 
 def render_glitch(canvas, st, t):
     """实机 22.5-25.2：弹窗文案被横向扯断、糊成大片红青碎片，末段整屏红。"""
-    fs = _glitch_frames()
-    if fs:
-        return _frame_at(fs, st.glitch_t * 24.25)
     a = st.a
     k = min(1.0, st.glitch_t / 2.7)
+    canvas = _apply_glitch_shader(canvas, st.glitch_t)          # 真 shader 先撕画面
     # 弹窗本体压到很暗，只剩一点影子
     canvas = Image.alpha_composite(
         canvas, Image.new("RGBA", canvas.size, (0, 0, 0, int(80 + 150 * k))))
