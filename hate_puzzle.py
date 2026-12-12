@@ -261,7 +261,10 @@ class Assets:
         self.popup_bg = self._load("PopupBG1.png")
         self.popup_bg0 = self._load("PopupBG0.png")
         self.gate = _thin_frame(self._load("Gate_F.png"))
-        self.gate_light = self._load("Gate_F_Light.png")
+        self.gate_n = self._load("Gate_N.png")   # 拼图阶段的暗门（黑框+灰雾）
+        gl = self._load("Gate_F_Light.png")
+        _r, _g, _b, _a = gl.split()
+        self.gate_light = Image.merge("RGBA", (_r, _g, _b, _a.point(lambda v: int(v * 0.22))))
         self.btn_bg = self._load("PopupButtonBG.png")
         self.btn_line = self._load("PopupButtonBGLine.png")
         self.flow = self._load("flow_noise.png")
@@ -863,18 +866,26 @@ def _mosaic_layer(w, h):
     return im
 
 
-def make_background(size):
-    """实机背景不是纯黑：门周围有一层很淡的雾，四角更沉。"""
-    if size in _BG_CACHE:
-        return _BG_CACHE[size].copy()
+def make_background(size, exposure=1.0):
+    """背景 = 底色 + 马赛克层。
+    exposure 对应 Chapter9PuzzleControl 的后处理曝光：拼图阶段整屏被压低（ApplyExposure/
+    TweenCompletePostEffects 在拉这个值），拼完才升到 1；马赛克本身一直是全屏正常亮度。"""
+    key = (size, round(exposure, 3))
+    if key in _BG_CACHE:
+        return _BG_CACHE[key].copy()
     w, h = size
     # 原来这里有一层自造的雾 (26,29,36) 加椭圆遮罩，把底抬亮了。
     # 原片的底子就是黑的，那层雾是我早期为了凑近实机截图加的，删掉。
     img = Image.new("RGBA", (w, h), (3, 4, 7, 255))
     out = img
     # BG 这一层：门洞后面透出来的斜格马赛克
-    out = Image.alpha_composite(out, _mosaic_layer(w, h))
-    _BG_CACHE[size] = out
+    mz = _mosaic_layer(w, h)
+    if exposure != 1.0:
+        r, g, b, al = mz.split()
+        k = [min(255, int(255 * (v / 255.0) * exposure)) for v in range(256)]
+        mz = Image.merge("RGBA", (r.point(k), g.point(k), b.point(k), al))
+    out = Image.alpha_composite(out, mz)
+    _BG_CACHE[key] = out
     return out.copy()
 
 
@@ -891,6 +902,35 @@ def _grow_alpha(im, n):
     return rgb
 
 
+def _piece_lit(im, idx):
+    """PuzzlePiece 材质：_MainTex 空，靠 _CharacterTex 跑 shader38 的双光源求亮面。
+    P1..P6 只是 UI 暗剪影(rgb≈65)，这里按 shader 的
+    base*_Color + edge*(_BevelPixels 倒边) + spec，把亮度提到原片的 160~180。
+    _LightPos/_LightPos2 的 x 只有碎片 1 是 -9.23，其余都是 +3.7，所以碎片 1 的高光在左、
+    其余在右；_SpecularColor(0.94,1,1) 偏青，_EdgeColor 0.16。"""
+    px = im.load()
+    w, h = im.size
+    lx = -0.62 if idx == 1 else 0.30          # 归一化到 ±0.5 的光位
+    ly = -0.20
+    for y in range(h):
+        for x in range(w):
+            r, g, b, al = px[x, y]
+            if al == 0:
+                continue
+            # 平面法线 + 到光方向的点积，做出中间亮、贴边压暗的倒角
+            nx = (x / max(1, w - 1) - 0.5) * 2.0
+            ny = (y / max(1, h - 1) - 0.5) * 2.0
+            d = max(0.0, 1.0 - math.hypot(nx - lx, ny - ly))
+            # 边缘（离最近边界 <6px）压暗成 _EdgeColor 0.16 的倒棱
+            # 倒角受光：原片碎片是「内芯灰 + 边缘一圈更亮的棱」，不是压暗
+            e = min(x, y, w - 1 - x, h - 1 - y)
+            edge = 1.0 if e >= 7 else (1.00 + 0.55 * (1.0 - e / 7.0))
+            # _lift 已把贴图映射到 178(=已拼位亮度)，这里只做倒棱压暗，不再整体提亮
+            k = (0.98 + 0.10 * d) * edge
+            px[x, y] = (min(255, int(r * k)), min(255, int(g * k)), min(255, int(b * k)), al)
+    return im
+
+
 def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0):
     art = a.pieces[idx - 1]
     if art is None:
@@ -898,6 +938,8 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0)
     w = max(1, int(size[0] * S))
     h = max(1, int(size[1] * S))
     im = _scaled(art, w, h, ('piece', idx))
+    if not grow:
+        im = _piece_lit(im.copy(), idx)
     if grow:
         im = _grow_alpha(im, grow)
         w, h = im.size
@@ -950,20 +992,31 @@ def draw_face(canvas, st, t, alpha=1.0):
 
 
 def draw_gate(canvas, st, t):
-    """整扇门：Gate_F 铺屏，拼完后 HL 亮起来。"""
+    """门的三层，顺序按真实父子关系：
+    Gate(132) 自己是 Gate_F(白框) -> 子节点 Gate_N(黑框+灰雾, apo(0,92), size 2143x1430)
+    -> 子节点 HL(125)(Gate_F_Light, apo(-3.8,160.24), size 938x1248.5)。
+    子节点盖父节点，所以拼图阶段看到的是 Gate_N 的黑框，拼完 Gate_N 隐藏才露白框。
+    Gate(132) 的 scale 0.85 会作用到所有子节点。"""
     a = st.a
+    g = GSCALE  # 0.85
+    # 1) Gate_F：Gate(132) 自己的 Image，size 2103x1221
     if a.gate:
-        gw = GATE_SIZE[0] * GSCALE
-        gh = GATE_SIZE[1] * GSCALE
-        _paste_unity(canvas, a.gate, (-gw / 2, GATE_POS[1] - gh / 2), (gw, gh), 'gate')
-    # Gate_F_Light：1040x1331 纯白图，alpha 中间 0.4~0.6、边缘 0，是门形状的柔光。
-    # 原片门周围那圈灰白雾就是它，压在马赛克上才会出现「中间雾、边缘露三角」，
-    # 少了这层马赛克就会裸露成满屏三角墙。拼完门才亮，拼图前门周围是黑的。
-    if a.gate_light and st.gate_ready:
-        lw = 1040.0 * S
-        lh = 1331.0 * S
-        _paste_unity(canvas, a.gate_light, (-lw / 2, GATE_POS[1] - lh / 2), (lw, lh), 'gatelight')
-    # 洞光不在这画：弹窗底板会把它盖住，统一放到 render_popup 底板之后
+        gw = 2103.0 * g * S
+        gh = 1221.0 * g * S
+        _paste_unity(canvas, a.gate, (-gw / 2, (-70.0 * g) * S - gh / 2), (gw, gh), 'gate')
+    # 2) Gate_N：拼图阶段的暗门，盖在 Gate_F 上
+    if getattr(a, 'gate_n', None) and not st.gate_ready:
+        nw = 2143.0 * g * S
+        nh = 1430.0 * g * S
+        cy = (-70.0 + 92.0 * g) * S
+        _paste_unity(canvas, a.gate_n, (-nw / 2, cy - nh / 2), (nw, nh), 'gaten')
+    # 3) HL：Gate_F_Light 雾，全程在
+    if a.gate_light:
+        hw = 938.0 * g * S
+        hh = 1248.5 * g * S
+        hx = -3.8 * g * S - hw / 2
+        hy = (-70.0 + 160.24 * g) * S - hh / 2
+        _paste_unity(canvas, a.gate_light, (hx, hy), (hw, hh), 'hlfog')
 
 
 _HL_CACHE = {}
@@ -1104,7 +1157,9 @@ def _hole_glow(canvas, st, gain=None):
 
 def render(st, t=0.0):
     a = st.a
-    canvas = make_background((CANVAS_W, CANVAS_H))
+    # 拼图阶段后处理曝光低（TweenCompletePostEffects 之前），拼完才升到 1
+    _exp = 1.0 if st.gate_ready else 0.42
+    canvas = make_background((CANVAS_W, CANVAS_H), _exp)
     if st.phase == "blackout":
         return render_blackout(canvas, st, t).convert("RGB")
     draw_gate(canvas, st, t)
@@ -1129,7 +1184,10 @@ def render(st, t=0.0):
         p = st.pieces[i]
         if p.placed:
             continue
-        draw_piece(canvas, a, i, p.pos, p.size, alpha=0.96 if st.drag == i else 0.60,
+        if __import__('os').environ.get('HP_DEBUG'):
+            print('DBG piece', i, 'pos', p.pos, 'size', p.size, 'canvas', canvas.size, canvas.mode,
+                  'U', U(*p.pos))
+        draw_piece(canvas, a, i, p.pos, p.size, alpha=1.0 if st.drag == i else 0.72,
                    lift=(st.drag == i or st.hover_piece == i))
 
     # 拼图阶段自己画洞光；进了弹窗由 render_popup 在底板之后画
