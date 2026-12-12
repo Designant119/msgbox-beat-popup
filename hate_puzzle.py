@@ -68,7 +68,7 @@ PIECES = {
 }
 
 SNAP_DIST = 40.0                    # 吸附半径：prefab 里 Chapter9PuzzlePiece 的字段值就是 40
-POP_SHOW_TIME = 2.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
+POP_SHOW_TIME = 3.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
 POP_HIDE_TIME = 0.25                # ClosePopup 里等的就是 0.25 秒
 
 # 弹窗（PopupCanvas/Window）里的真实坐标
@@ -413,6 +413,7 @@ class State:
         self.particles = []
         self.t0 = time.time()
         self.gate_ready = False
+        self.gate_age = 0.0
         self.gate_pop = 0.0
         self.gate_lit = 0.0
         self.gate_hover = False
@@ -495,6 +496,7 @@ class State:
                 play_se(SE_LAST)
                 self.gate_ready = True
                 self.gate_pop = 0.0
+                self.gate_age = 0.0
             else:
                 play_se(SE_PLACE)
         else:
@@ -502,6 +504,8 @@ class State:
 
     # --- 更新
     def update(self, dt):
+        if self.gate_ready:
+            self.gate_age += dt
         for p in self.pieces.values():
             if p.placed and p.pop < 1.0:
                 p.pop = min(1.0, p.pop + dt * 6.0)
@@ -695,31 +699,47 @@ def draw_gate(canvas, st, t):
 
 
 def _hole_glow(canvas, st, gain=None):
-    """门洞里的光：实机是洞内压暗青 + 洞口上沿一条透光带，不是整洞亮。
-    洞的矩形按 Gate_F.png 里量到的 uv 投影，和门贴图同一套变换。"""
-    gain = HOLE_GAIN if gain is None else gain
-    k = max(0.0, min(1.0, st.gate_pop)) * gain
+    """门洞的光。原片实测：拼完是整块亮青白 (178,240,251)，
+    持平约 2.2 秒后两段压暗到 (86,120,126)，弹窗出来后再降到几乎看不见。
+    洞的矩形按 Gate_F.png 的 uv 投影，注意贴图 y 是图像坐标要翻转。"""
+    if not st.gate_ready:
+        return canvas
+    age = getattr(st, "gate_age", 0.0)
+    # 原片：16.0 起满亮到 18.0，18.5 掉到 0.68，19.0 掉到 0.5，19.5 弹窗
+    if age < 2.0:
+        k = 1.0
+    elif age < 2.5:
+        k = 1.0 - (age - 2.0) / 0.5 * 0.32
+    elif age < 3.0:
+        k = 0.68 - (age - 2.5) / 0.5 * 0.18
+    else:
+        k = 0.5
+    pin = getattr(st, "pop_in", 0.0)
+    if pin > 0.0:
+        # 原片弹窗出来那一下洞内还亮着，约 0.5 秒内压暗
+        k *= max(0.12, 1.0 - pin / 0.5)
+    k *= max(0.0, min(1.0, st.gate_pop))
     if k <= 0:
         return canvas
+
     gw = GATE_SIZE[0] * GSCALE
     gh = GATE_SIZE[1] * GSCALE
     gx0, gy0 = -gw / 2.0, GATE_POS[1] - gh / 2.0
     hx0 = gx0 + (790.0 / 2048.0) * gw
     hx1 = gx0 + (1270.0 / 2048.0) * gw
-    # 贴图 y 是图像坐标（自上而下），Unity y 自下而上，必须翻转
     hy_top = gy0 + (1.0 - 278.0 / 1365.0) * gh
     hy_bot = gy0 + (1.0 - 1015.0 / 1365.0) * gh
     x0, y0 = U(hx0, hy_top)
     x1, y1 = U(hx1, hy_bot)
 
-    hole = Image.new("RGB", canvas.size, (0, 0, 0))
-    d = ImageDraw.Draw(hole)
-    d.rectangle([x0, y0, x1, y1], fill=(20, 62, 84))
-    band = max(4.0, (y1 - y0) * 0.09)
-    d.rectangle([x0, y0, x1, y0 + band], fill=(150, 226, 246))
-    d.rectangle([x0, y1 - band * 0.5, x1, y1], fill=(60, 120, 150))
-    hole = hole.filter(ImageFilter.GaussianBlur(9)).point(lambda v: int(v * k))
-    return Image.merge("RGBA", (*ImageChops.add(canvas.convert("RGB"), hole, scale=1.0, offset=0).split(),
+    # 用覆盖不是加色：碎片本身已经接近 255，加色只会全白，纹理和青都出不来
+    mask = Image.new("L", canvas.size, 0)
+    ImageDraw.Draw(mask).rectangle([x0, y0, x1, y1], fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(3)).point(lambda v: int(v * k))
+    glow = Image.new("RGB", canvas.size, (178, 240, 251))
+    return Image.merge("RGBA", (Image.composite(glow, canvas.convert("RGB"), mask).split()[0],
+                                Image.composite(glow, canvas.convert("RGB"), mask).split()[1],
+                                Image.composite(glow, canvas.convert("RGB"), mask).split()[2],
                                 canvas.getchannel("A")))
 
 
@@ -741,7 +761,8 @@ def render(st, t=0.0):
 
     for i in range(1, 7):
         p = st.pieces[i]
-        if p.placed and st.phase != "final":
+        # 拼完之后整扇门是一块整体，碎片缝不该再露（原片 16s 起洞内是平的）
+        if p.placed and st.phase != "final" and not st.gate_ready:
             x, y, w, h = piece_world(i)
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
             draw_piece(canvas, a, i, (x, y), (w * k, h * k))
@@ -751,6 +772,10 @@ def render(st, t=0.0):
             continue
         draw_piece(canvas, a, i, p.pos, p.size, alpha=0.96 if st.drag == i else 0.60,
                    lift=(st.drag == i or st.hover_piece == i))
+
+    # 拼图阶段自己画洞光；进了弹窗由 render_popup 在底板之后画
+    if st.phase not in ("confirm", "closing", "final", "glitch", "done"):
+        canvas = _hole_glow(canvas, st)
 
     if st.flash > 0:
         canvas = Image.alpha_composite(
@@ -1325,7 +1350,7 @@ def preview(out_dir, fps=30, seconds=16.0):
     for i in range(1, 7):
         plan.append((i, t, t + 0.7))
         t += 0.85
-    gate_t = plan[-1][2] + 0.9
+    gate_t = plan[-1][2] + 3.6
     yes_t = gate_t + POP_SHOW_TIME + 0.15
 
     total = int(fps * seconds)
@@ -1399,7 +1424,7 @@ def selftest():
     st.update(1 / 60)
     check("点门弹窗", st.phase == "confirm")
 
-    # 4. PopupShow 要播 2.5 秒，这段时间按钮点不动
+    # 4. PopupShow 走完之前按钮点不动
     bx, by = POP_BTN[0], POP_BTN[1]
     for _ in range(60):
         st.update(1 / 60)
@@ -1407,7 +1432,7 @@ def selftest():
     st.update(1 / 60)
     check("动画没走完按钮不响应", st.phase == "confirm")
 
-    for _ in range(120):
+    for _ in range(int(POP_SHOW_TIME * 60) + 30):
         st.update(1 / 60)
 
     # 5. 「否」关窗回拼图，不退出
@@ -1420,6 +1445,8 @@ def selftest():
     # 6. 再点门，「是」进故障
     st.on_down(0, 100)
     for _ in range(160):
+        st.update(1 / 60)
+    for _ in range(int(POP_SHOW_TIME * 60) + 30):
         st.update(1 / 60)
     st.on_down(bx + 110, by)          # 右半「是」
     st.update(1 / 60)
