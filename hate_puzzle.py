@@ -1355,11 +1355,6 @@ def render(st, t=0.0):
             canvas = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
 
     if st.phase in ("confirm", "closing", "final", "glitch", "done"):
-        # 这层薄雾只作用在弹窗底下的背景上，弹窗底板和文字要盖在它上面
-        import os as _o
-        _o.environ["HP_HAZEMODE"] = "sides"
-        canvas = _door_haze(canvas, 0.9 if st.gate_ready else 0.0)
-        _o.environ["HP_HAZEMODE"] = "center"
         canvas = render_popup(canvas, st)
 
     if st.phase in ("glitch", "done"):
@@ -1413,6 +1408,10 @@ def render_popup(canvas, st):
     # 这一层就是弹窗一起把背后的门压黑的那块，之前完全漏掉了
     dark = Image.new("RGBA", (W, H), (0, 0, 0, int(round(0.494 * 255 * _BGDIM))))
     canvas.alpha_composite(fade(dark, k))
+    # 雾压在黑底之上、面板之下：原片弹窗时背景全黑，只有屏幕左右两侧浮着两团雾
+    os.environ["HP_HAZEMODE"] = "sides"
+    canvas = _door_haze(canvas, k * 0.95 if st.gate_ready else 0.0)
+    os.environ["HP_HAZEMODE"] = "center"
 
     # ---------- Window/BG0：PopupBG0 = 1x994 竖条，横向拉满，垂直居中 ----------
     if a.popup_bg0:
