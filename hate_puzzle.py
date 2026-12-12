@@ -45,7 +45,7 @@ FPS = 60
 # Gate 挂在 Canvas 上 (0,-70)，下面所有子节点都相对它，pivot 都是左下角
 GATE_POS = (-2.0, 6.0)              # Final 的锚点：门在 1920x1080 场景里的中心
 GATE_SIZE = (2153.5, 1414.26)        # Final/Gate 的 RectTransform size
-PIECE_OFF = (0.0, 8.2)               # 拼图相对门中心的偏移（Gate 132 的 -70 + Gate 124 的 92*0.85）
+PIECE_OFF = (6.0, -38.5)            # 由 Gate_F.png 门洞（贴图 x790-1270 y278-1015）换算到 UI 的中心偏移
 GSCALE = 0.85
 # Gate/_Targets/1..6：六块残片该落的位置（左下角坐标 + 尺寸）
 TARGETS = {
