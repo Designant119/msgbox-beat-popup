@@ -73,10 +73,12 @@ POP_HIDE_TIME = 0.25                # ClosePopup 里等的就是 0.25 秒
 
 # 弹窗（PopupCanvas/Window）里的真实坐标
 POP_BG1 = (0.0, 23.0, 1920.0, 595.0)
+POP_SHIFT_Y = -52.0                    # Window 组相对屏幕中心的实测纵向偏移（实机截图反推）
+POP_TEXT_DY = -38.0                   # 正文三行相对按钮再下移（实机逐行对齐测得）
 POP_TITLE = (0.0, 222.0)
 POP_C1 = (0.0, 40.0)
 POP_C2 = (0.0, -40.0)
-POP_BTN = (0.0, -186.0, 458.0, 140.0)      # 整条按钮底板，左右各 229
+POP_BTN = (0.0, -186.0, 458.0, 140.0)      # ButtonBGLine 下 Yes/No 各 229，真值
 BG = (0, 0, 0)
 INK = (232, 236, 244)
 RED = (255, 42, 52)
@@ -762,6 +764,7 @@ def render_popup(canvas, st):
 
     # BG1：1920x595，挂在 y+23
     bx, by, bw, bh = POP_BG1
+    by = by + POP_SHIFT_Y
     pw, ph = bw * S, bh * S
     px, py = U(bx, by)
     left, top = int(px - pw / 2), int(py - ph / 2 + (1 - k) * 26)
@@ -777,7 +780,7 @@ def render_popup(canvas, st):
 
     def put(txt, xy, font, fill):
         w = font.getlength(txt)
-        cx, cy = U(xy[0], xy[1])
+        cx, cy = U(xy[0], xy[1] + POP_SHIFT_Y + POP_TEXT_DY)
         d.text((cx - w / 2, cy - font.size * 0.62), txt, font=font, fill=fill)
 
     put(TXT_TITLE, POP_TITLE, a.font_xl, (242, 245, 252))
@@ -786,16 +789,17 @@ def render_popup(canvas, st):
 
     # 底部三条警告（Warnings 组挂在 Window 下，底锚 y=90~170）
     small = a.font_xs
-    for txt, uy, col in ((TXT_WT, -370, (196, 190, 190)),
-                         (TXT_W1, -400, (150, 144, 144)),
-                         (TXT_W2, -425, (150, 144, 144)),
-                         (TXT_W3, -450, (150, 144, 144))):
+    for txt, uy, col in ((TXT_WT, -370 + POP_SHIFT_Y, (196, 190, 190)),
+                         (TXT_W1, -400 + POP_SHIFT_Y, (150, 144, 144)),
+                         (TXT_W2, -425 + POP_SHIFT_Y, (150, 144, 144)),
+                         (TXT_W3, -450 + POP_SHIFT_Y, (150, 144, 144))):
         fw = small.getlength(txt)
         cx, cy = U(0, uy)
         d.text((cx - fw / 2, cy - small.size * 0.62), txt, font=small, fill=col)
 
     # 按钮：458x140 整条，左半「否」右半「是」
     x, y, w, h = POP_BTN
+    y += POP_SHIFT_Y
     lx, ly = U(x - w / 2, y + h / 2)
     face = a.button_face(int(w * S), int(h * S))
     canvas.alpha_composite(face, (int(lx), int(ly)))
@@ -996,7 +1000,7 @@ def render_glitch(canvas, st, t):
         _put(_T(TXT_TITLE), POP_TITLE, a.font_xl, (242, 245, 252))
         _put(_T(TXT_C1), POP_C1, a.font_m, (212, 202, 202))
         _put(_T(TXT_C2), POP_C2, a.font_m, (232, 224, 224))
-        for txt, uy, col in ((TXT_WT, -370, (196, 190, 190)),
+        for txt, uy, col in ((TXT_WT, -370 + POP_SHIFT_Y, (196, 190, 190)),
                              (TXT_W1, -400, (150, 144, 144)),
                              (TXT_W2, -425, (150, 144, 144)),
                              (TXT_W3, -450, (150, 144, 144))):
