@@ -45,7 +45,7 @@ FPS = 60
 # Gate 挂在 Canvas 上 (0,-70)，下面所有子节点都相对它，pivot 都是左下角
 GATE_POS = (-2.0, 6.0)              # Final 的锚点：门在 1920x1080 场景里的中心
 GATE_SIZE = (2153.5, 1414.26)        # Final/Gate 的 RectTransform size
-PIECE_OFF = (6.0, -38.5)            # 由 Gate_F.png 门洞（贴图 x790-1270 y278-1015）换算到 UI 的中心偏移
+PIECE_OFF = (6.0, -93.0)           # 拼图包围盒中心对准贴图门洞中心
 GSCALE = 0.85
 # Gate/_Targets/1..6：六块残片该落的位置（左下角坐标 + 尺寸）
 TARGETS = {
@@ -353,9 +353,20 @@ class Piece:
         return (self.pos[0] + self.size[0] / 2, self.pos[1] + self.size[1] / 2)
 
 
+PIECE_SCALE = 1.0                     # 贴图洞比 _Targets 圈出的范围大，按实测把拼图整体放大
+PIECE_CX, PIECE_CY = 1.0, 155.0        # _Targets 六个盒子的包围盒中心
+
+
+def _pz(x, y, w, h):
+    """以拼图包围盒中心为原点整体缩放。"""
+    rx = (x - PIECE_CX) * PIECE_SCALE + PIECE_CX
+    ry = (y - PIECE_CY) * PIECE_SCALE + PIECE_CY
+    return rx, ry, w * PIECE_SCALE, h * PIECE_SCALE
+
+
 def piece_home(idx):
     """Gate/Pieces/1..6 的 anchoredPosition → 世界坐标（pivot 左下）。"""
-    x, y, w, h = PIECES[idx]
+    x, y, w, h = _pz(*PIECES[idx])
     return (GATE_POS[0] + (x + PIECE_OFF[0]) * GSCALE,
             GATE_POS[1] + (y + PIECE_OFF[1]) * GSCALE,
             w * GSCALE, h * GSCALE)
@@ -363,7 +374,7 @@ def piece_home(idx):
 
 def piece_world(idx):
     """_Targets 的 anchoredPosition（pivot 左下）→ 场景世界坐标，已乘 Gate 的 0.85。"""
-    x, y, w, h = TARGETS[idx]
+    x, y, w, h = _pz(*TARGETS[idx])
     return (GATE_POS[0] + (x + PIECE_OFF[0]) * GSCALE,
             GATE_POS[1] + (y + PIECE_OFF[1]) * GSCALE,
             w * GSCALE, h * GSCALE)
