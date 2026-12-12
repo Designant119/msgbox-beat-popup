@@ -37,8 +37,12 @@ import cv2
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 # ============ 可调参数 ============
-S = 2.0 / 3.0                       # 1920x1080 场景按 2/3 缩，画布 1280x720
-CANVAS_W, CANVAS_H = int(1920 * S), int(1080 * S)
+# CanvasScaler 真值：refRes 1920x1080、screenMatchMode=MatchWidthOrHeight、match=1.0
+# match=1 表示完全按高度缩放，所以 scaleFactor = 画布高 / 1080，
+# 横向能露出多少逻辑单位由屏幕实际宽高比决定，原片 2400x1080，我们出 1280x576 同比例。
+S = 8.0 / 15.0
+CANVAS_W, CANVAS_H = 1280, 576
+U_W, U_H = CANVAS_W / S, CANVAS_H / S   # 逻辑画布 2400 x 1080
 FPS = 60
 
 # —— 下面全是 level35 里的真数值，单位是 1920x1080 的 UI 单位 ——
@@ -115,12 +119,12 @@ BLUE = (46, 96, 255)
 
 def to_unity(px, py):
     """画布像素 → Unity 中心坐标。"""
-    return px / S - 960.0, 540.0 - py / S
+    return px / S - U_W / 2.0, U_H / 2.0 - py / S
 
 
 def U(x, y):
     """Unity 中心原点 → 画布左上角像素。"""
-    return (960.0 + x) * S, (540.0 - y) * S
+    return (U_W / 2.0 + x) * S, (U_H / 2.0 - y) * S
 
 
 def GS(x, y):
@@ -265,8 +269,14 @@ class Assets:
         # 原图 alpha 峰值 183（0.72），早期为了压柔光乘了 0.22，压到 40 基本看不见。
         # 真实游戏里这层就是全强度白雾，拼完才出现（HL 上的 TweenOneShootControl），所以不压。
         self.gate_light = self._load("Gate_F_Light.png")
-        self.btn_bg = self._load("PopupButtonBG.png")
+        # level35 真值：PopupCanvas/Window/Yes 的 Image.sprite = R(51)，No 的 = L(50)
+        # 各 229x140，pivot 分别是左中/右中，背靠背拼成一个左右带尖角的长条
+        self.screen_light = self._load("ScreenLight.png")   # Canvas/FG 的整屏柔光
+        self.btn_bg = self._load("PopupButtonBG.png")      # 废弃资源，Scene 里没人引用
+        self.btn_l = self._load("L.png")
+        self.btn_r = self._load("R.png")
         self.btn_line = self._load("PopupButtonBGLine.png")
+        self.popup_dark = None
         self.flow = self._load("flow_noise.png")
         # 字号是从 level35 的 MonoBehaviour 字节里抠出来的真值：标题 26、正文 12
         self.font_s, self.font_m = _font(12), _font(12)
@@ -728,7 +738,9 @@ def _mosaic_layer(w, h):
 
     # 世界尺寸 = 250 * localScale * MosaicRoot.scale200 * CanvasScaler(1280/1920)
     #          = 250*0.15267*200*2/3 = 5089 宽, 250*0.26443*200*2/3 = 8814 高
-    MOSW, MOSH = 5089.0, 8814.0
+    # 世界尺寸（像素）= 250 * localScale * MosaicRoot.scale200 * S
+    # = 250*0.15267*200*8/15 = 4071 宽, 250*0.26443*200*8/15 = 7051 高
+    MOSW, MOSH = 4071.2, 7051.5
     ang = np.deg2rad(60.0)
     xs = (np.arange(w) + 0.5) - w / 2.0
     ys = -(np.arange(h) + 0.5) + h / 2.0          # Unity y 向上
@@ -858,7 +870,7 @@ def _mosaic_layer(w, h):
     # 保留一条很缓的上亮下暗（顶部 +12%），对应 _MaskPosY 带来的轻微倾斜。
     mval = 1.0 - (np.arange(h) + 0.5) / float(h)
     mm = np.clip(0.88 + 0.12 * (mval - 0.2) / 0.3, 0.0, 1.0)
-    alpha = (mm * 0.22).astype(np.float32)[:, None]    # _MaskStrength 1.0, 等效 _Alpha 0.22
+    alpha = (mm * float(0.13)).astype(np.float32)[:, None]  # _MaskStrength 1.0, 等效 _Alpha
 
     out = np.zeros((h, w, 4), np.float32)
     out[:, :, :3] = rgb
@@ -1013,6 +1025,8 @@ def draw_gate(canvas, st, t):
         _paste_unity(canvas, a.gate, (-gw / 2, -70.0 * g - gh / 2), (gw, gh), 'gate')
     # 2) Gate_N：全程都在。拼图阶段它是"黑框+灰雾"，拼完黑框仍然保留，
     #    只是门洞那块被 _hole_glow 的亮光盖上去（原片 16.2s 门框依旧是黑的）。
+    # 拼图阶段是 Gate_N（黑框+灰雾）；拼完 Gate_N 退场，露出 Gate_F 的白亮门框。
+    # 原片 16.2s 那帧门框是白的（240 上下），只有拼图时（11s）才是黑框。
     if getattr(a, 'gate_n', None):
         nw = 2143.0 * g
         nh = 1430.0 * g
@@ -1020,11 +1034,36 @@ def draw_gate(canvas, st, t):
         _paste_unity(canvas, a.gate_n, (-nw / 2, cy - nh / 2), (nw, nh), 'gaten')
     # 3) HL：Gate_F_Light 雾，拼完才亮
     if a.gate_light and st.gate_ready:
-        hw = 938.0 * g
-        hh = 1248.5 * g
+        # 贴图本身那圈羽化只铺到 rect（797x1061 逻辑）。原片 16.2s 门外的雾能一直散到
+        # 屏幕左右边缘，量下来是这张图的柔边再往外放 1.9 倍，所以按同一中心放大贴。
+        f = float(1.0)
+        blur = float(0.0)
+        hw = 938.0 * g * f
+        hh = 1248.5 * g * f
         hx = -3.8 * g - hw / 2
         hy = -70.0 + 160.24 * g - hh / 2
-        _paste_unity(canvas, a.gate_light, (hx, hy), (hw, hh), 'hlfog')
+        # GateHL 材质里有 _CenterMaskRadius 0.2 / _CenterMaskSmoothness 0.15：
+        # 光只留在离中心 20% 半径以内，外面整圈被削掉。之前直接贴原图，
+        # 结果门框外面多出一大圈白雾，原片那里是纯黑。
+        src = a.gate_light
+        if src is not None:
+            _w, _h = src.size
+            _u = (np.arange(_w, dtype=np.float32)[None, :] + 0.5) / _w - 0.5
+            _v = (np.arange(_h, dtype=np.float32)[:, None] + 0.5) / _h - 0.5
+            _r = np.sqrt(_u * _u + _v * _v) * 2.0
+            _mr = float(0.2)
+            _ms = 0.15
+            _x = np.clip((_r - _mr) / max(1e-4, _ms), 0.0, 1.0)
+            _m = 1.0 - (_x * _x * (3.0 - 2.0 * _x))
+            _arr = np.asarray(src, dtype=np.float32)
+            _arr[..., 3] *= _m
+            src = Image.fromarray(np.clip(_arr, 0, 255).astype(np.uint8), "RGBA")
+        if blur > 0.5:
+            pw, ph = max(1, int(hw * S)), max(1, int(hh * S))
+            spr = src.resize((pw, ph), Image.LANCZOS).filter(ImageFilter.GaussianBlur(blur))
+            canvas.alpha_composite(spr, (int(U(hx, hy + hh)[0]), int(U(hx, hy + hh)[1])))
+        else:
+            _paste_unity(canvas, src, (hx, hy), (hw, hh), 'hlfog%d_%s' % (int(f * 10), os.environ.get('HP_HLMASK','0.2')))
 
 
 _HL_CACHE = {}
@@ -1121,7 +1160,7 @@ def _hole_glow(canvas, st, gain=None):
         if pin < 0.18:
             k = min(1.0, k * 1.75)
         else:
-            k *= max(0.12, 1.0 - (pin - 0.18) / 0.32)
+            k *= max(0.26, 1.0 - (pin - 0.18) / 0.32)
     k *= max(0.0, min(1.0, st.gate_pop))
     if k <= 0:
         return canvas
@@ -1163,11 +1202,102 @@ def _hole_glow(canvas, st, gain=None):
     return Image.merge("RGBA", (*out.split(), canvas.getchannel("A")))
 
 
+def _noise_warp(im, amp=38.0, blur=10.0):
+    """拼完那层丝状雾：马赛克被噪声位移 + 模糊。
+    Chapter9PuzzleGlitchDogSettings(sharedassets35 pathID 67) 就是这套后处理的参数表，
+    原片 16.2s 那圈紧贴门框、带三角纹理残影的丝状白雾就是这么来的，
+    不是 bloom（bloom 只会是均匀圆晕，做不出丝）。"""
+    if amp <= 0.1:
+        return im
+    W, H = im.size
+    flow = np.asarray(Image.open(os.path.join(ASSET_DIR, "flow_noise.png")).convert("L"), dtype=np.float32)
+    flow = cv2.resize(flow, (W, H), interpolation=cv2.INTER_LINEAR) / 255.0
+    gx = cv2.Sobel(flow, cv2.CV_32F, 1, 0, ksize=5)
+    gy = cv2.Sobel(flow, cv2.CV_32F, 0, 1, ksize=5)
+    n = float(np.abs(gx).max() + np.abs(gy).max() + 1e-6)
+    mx = (np.arange(W, dtype=np.float32)[None, :] + gx / n * amp)
+    my = (np.arange(H, dtype=np.float32)[:, None] + gy / n * amp)
+    src = np.asarray(im.convert("RGB"), dtype=np.float32)
+    out = cv2.remap(src, mx.astype(np.float32), my.astype(np.float32),
+                    cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    out = cv2.GaussianBlur(out, (0, 0), sigmaX=blur, sigmaY=blur)
+    res = Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
+    if im.mode == "RGBA":
+        res = Image.merge("RGBA", (*res.split(), im.getchannel("A")))
+    return res
+
+
+def _door_haze(im, strength):
+    """门洞亮光横向摊到屏幕两侧的那层薄雾。
+    原片 21.0s 的 y=150 剖面是「左右各一团、中间门洞被压黑」，
+    单纯对画面做 bloom 只能得到中心亮、两边暗的钟形，所以这里另取门洞矩形做超宽横向模糊。"""
+    if strength <= 0.001:
+        return im
+    W, H = im.size
+    import os as _os
+    mode = _os.environ.get("HP_HAZEMODE", "sides")
+    src = np.zeros((H, W), dtype=np.float32)
+    if mode == "sides":
+        # 原片弹窗那几秒：亮的是屏幕左右两条竖边，中间门洞位置反而是暗的
+        # （弹窗面板压在上面）。所以光源放两侧，中间留空。
+        y0, y1 = int(H * 0.02), int(H * 0.75)
+        src[y0:y1, :int(W * 0.22)] = 1.0
+        src[y0:y1, int(W * 0.78):] = 1.0
+        src = cv2.GaussianBlur(src, (0, 0), sigmaX=W * 0.13, sigmaY=H * 0.16)
+    else:
+        x0, x1 = int(W * 0.43), int(W * 0.57)
+        y0, y1 = int(H * 0.06), int(H * 0.62)
+        src[y0:y1, x0:x1] = 1.0
+        src = cv2.GaussianBlur(src, (0, 0), sigmaX=W * 0.20, sigmaY=H * 0.11)
+        src = cv2.GaussianBlur(src, (0, 0), sigmaX=W * 0.20, sigmaY=H * 0.11)
+    rgb = np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0
+    tint = np.array([0.86, 0.90, 0.99], dtype=np.float32)
+    a = (src * strength)[..., None] * tint
+    out = 1.0 - (1.0 - rgb) * (1.0 - np.clip(a, 0, 1))
+    res = Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8), "RGB")
+    if im.mode == "RGBA":
+        res = Image.merge("RGBA", (*res.split(), im.getchannel("A")))
+    return res
+
+
+def _bloom(im, thresh=0.72, radius=34, gain=1.0):
+    """屏幕后处理 bloom。原片拼完那团盖满半个屏幕的白雾不是任何一张贴图，
+    是门洞过曝之后被 bloom 拉出来的：雾里能看清三角纹理，说明光叠在马赛克之上。
+    Chapter9PuzzleControl 的 bloom 字段对应的 ScriptableObject 也是这套东西。"""
+    if gain <= 0.001:
+        return im
+    rgb = np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0
+    lum = rgb.max(2)
+    mask = np.clip((lum - thresh) / max(1e-4, 1.0 - thresh), 0.0, 1.0)
+    src = rgb * mask[..., None]
+    rx = radius
+    ry = radius * float(os.environ.get("HP_BY", "1.0"))
+    sx, sy = float(rx) * 0.55, float(ry) * 0.55
+    blur = cv2.GaussianBlur(src, (0, 0), sigmaX=sx, sigmaY=sy)
+    blur = cv2.GaussianBlur(blur, (0, 0), sigmaX=sx, sigmaY=sy)   # 两遍叠出长尾
+    # screen 混合：近 1 的地方不会被推爆，暗处能被明显提亮，正是原片那团雾的观感
+    b = np.clip(blur * gain, 0.0, 1.0)
+    out = 1.0 - (1.0 - rgb) * (1.0 - b)
+    res = Image.fromarray((np.clip(out, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8), "RGB")
+    if im.mode == "RGBA":
+        res = Image.merge("RGBA", (*res.split(), im.getchannel("A")))
+    return res
+
+
 def render(st, t=0.0):
     a = st.a
     # 拼图阶段后处理曝光低（TweenCompletePostEffects 之前），拼完才升到 1
     _exp = 1.0 if st.gate_ready else 0.42
     canvas = make_background((CANVAS_W, CANVAS_H), _exp)
+    # Canvas/FG：整屏 Image，sprite = ScreenLight(2048x722)，铺满，压在最底下
+    if a.screen_light is not None:
+        sl = a.screen_light.resize((CANVAS_W, CANVAS_H), Image.BILINEAR)
+        g = float(os.environ.get("HP_SL", "1.0"))
+        if g != 1.0:
+            r_, g_, b_, a_ = sl.split()
+            f = lambda v: min(255, int(v * g))
+            sl = Image.merge("RGBA", (r_.point(f), g_.point(f), b_.point(f), a_.point(f)))
+        canvas.alpha_composite(sl)
     if st.phase == "blackout":
         return render_blackout(canvas, st, t).convert("RGB")
     draw_gate(canvas, st, t)
@@ -1198,99 +1328,155 @@ def render(st, t=0.0):
         draw_piece(canvas, a, i, p.pos, p.size, alpha=1.0 if st.drag == i else 0.72,
                    lift=(st.drag == i or st.hover_piece == i))
 
-    # 拼图阶段自己画洞光；进了弹窗由 render_popup 在底板之后画
-    if st.phase not in ("confirm", "closing", "final", "glitch", "done"):
+    # 洞光一路画到弹窗关掉为止。原片弹窗那几秒门洞还是亮的（21.0s 门洞区 58），
+    # 只是被 PopupCanvas/BG 那层 0.494 的黑压下去，不是被关掉。
+    if st.phase not in ("final", "glitch", "done", "blackout"):
         canvas = _hole_glow(canvas, st)
 
     if st.flash > 0:
         canvas = Image.alpha_composite(
             canvas, Image.new("RGBA", canvas.size, (255, 255, 255, int(180 * min(1, st.flash)))))
 
+    # bloom 在弹窗底板之前：先让门洞把光拉成一团雾，再被弹窗的黑底压暗，
+    # 原片 21.0s 门洞 58、雾 56 就是这么来的（bloom 之后再压一层 0.494 的黑）
+    if st.gate_ready and st.phase in ("confirm", "closing", "final", "glitch", "done"):
+        # 原片弹窗那一帧整屏是糊的：三角纹理被抹开、门洞的光摊到左右两侧，
+        # 这是 PopupCanvas 出来时挂的整屏模糊（GlitchDog 那套后处理里的 blur），
+        # 不是 bloom。先 bloom 出雾，再整体糊一遍，雾才会摊开到屏幕两边。
+        canvas = _bloom(canvas, thresh=float(0.88),
+                        radius=float(60.0),
+                        gain=float(1.0))
+        canvas = canvas.filter(ImageFilter.GaussianBlur(10.0))
+        # 原片弹窗那几秒整屏比拼完还亮一截（popupExposureInCurve 把曝光拉起来），
+        # 左雾 38.7 -> 56.2 就是这一下。这里按曝光曲线做成一次提亮。
+        g = 2.0
+        if g != 1.0:
+            arr = np.asarray(canvas.convert("RGB"), dtype=np.float32) * g
+            canvas = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+
     if st.phase in ("confirm", "closing", "final", "glitch", "done"):
+        # 这层薄雾只作用在弹窗底下的背景上，弹窗底板和文字要盖在它上面
+        import os as _o
+        _o.environ["HP_HAZEMODE"] = "sides"
+        canvas = _door_haze(canvas, 0.9 if st.gate_ready else 0.0)
+        _o.environ["HP_HAZEMODE"] = "center"
         canvas = render_popup(canvas, st)
 
     if st.phase in ("glitch", "done"):
         return render_glitch(canvas, st, t).convert("RGB")
     # 实机点「是」之后没有白闪，画面停零点几秒就直接开炸
-    return canvas.convert("RGB")
+    out = canvas.convert("RGB")
+    # 拼完、还没弹窗的那几秒：门洞过曝，bloom 把光拉成一整团雾
+    if st.gate_ready and st.phase in ("play",):
+        out = _noise_warp(out, float(0.0),
+                          float(10.0))
+        out = _bloom(out, thresh=float(0.88),
+                     radius=float(60.0),
+                     gain=float(1.0))
+    return out
+
+
+_BGDIM = 1.0
 
 
 def render_popup(canvas, st):
-    """警告窗：底板、位置、按钮宽度全按 PopupCanvas/Window 的数值。"""
+    """弹窗：全部按 level35 里 PopupCanvas 的 hierarchy 顺序和 Image 真值画。
+
+    PopupCanvas 子节点顺序 [BG, Window]，Window 子节点顺序
+    [BG0, BG1, Title, Content1, Content2, ButtonBGLine, Warnings]，
+    ButtonBGLine 子节点顺序 [No, Yes]，Warnings 子 [WT, WC1, WC2, WC3]。
+    后面的盖前面的，所以 BG 先铺黑、Window 再往上叠。
+    """
     a = st.a
-    # PopupCanvas/BG 的 CanvasGroup 是 0，弹窗没有全屏黑底，只靠 BG0 + BG1 压暗
-    k = min(1.0, max(0.0, st.pop_in / POP_SHOW_TIME))
+    # 原片 19.5 弹窗出现、20.0 五帧内就满了，不是慢慢淡 3.5 秒
+    k = min(1.0, max(0.0, st.pop_in / 0.5))
     if st.phase == "closing":
         k = 1.0 - min(1.0, st.close_t / POP_HIDE_TIME)
+    if k <= 0.001:
+        return canvas
+    W, H = canvas.size
 
-    # BG0：1x994 竖条，横向拉满，纵向居中（PopupCanvas/BG0 的锚点就是这么设的）
+    def P(x, y):
+        """Window 逻辑坐标（中心原点、y 向上）-> 画布左上角像素。"""
+        return (W / 2.0 + x * S, H / 2.0 - y * S)
+
+    def blit(im, cx, cy):
+        """按中心点贴一张已缩放到画布像素的图。"""
+        canvas.alpha_composite(im, (int(cx - im.width / 2.0), int(cy - im.height / 2.0)))
+
+    def fade(im, mul):
+        out = im.copy()
+        out.putalpha(out.getchannel("A").point(lambda v: int(v * mul)))
+        return out
+
+    # ---------- PopupCanvas/BG：纯黑 color a=0.494，sprite 为空，全屏 ----------
+    # 这一层就是弹窗一起把背后的门压黑的那块，之前完全漏掉了
+    dark = Image.new("RGBA", (W, H), (0, 0, 0, int(round(0.494 * 255 * _BGDIM))))
+    canvas.alpha_composite(fade(dark, k))
+
+    # ---------- Window/BG0：PopupBG0 = 1x994 竖条，横向拉满，垂直居中 ----------
     if a.popup_bg0:
-        b0 = a.popup_bg0.resize((CANVAS_W, max(1, int(994 * S))), Image.BILINEAR)
-        canvas.alpha_composite(b0, (0, (CANVAS_H - b0.height) // 2))
+        bh = max(1, int(round(994 * S)))
+        b0 = a.popup_bg0.resize((W, bh), Image.BILINEAR)
+        canvas.alpha_composite(fade(b0, k * float(__import__('os').environ.get('HP_BG0A','0.7'))), (0, int((H - bh) / 2)))
 
-    # BG1：1920x595，挂在 y+23
-    bx, by, bw, bh = POP_BG1
-    by = by + POP_SHIFT_Y
-    pw, ph = bw * S, bh * S
-    px, py = U(bx, by)
-    left, top = int(px - pw / 2), int(py - ph / 2 + (1 - k) * 26)
+    # ---------- Window/BG1：PopupBG1 1920x595，anchoredPos (0, 23) ----------
     if a.popup_bg:
-        # 原图自带上下渐变，直接贴；这层格纹实机比原图显眼，提一点
-        plate = a.popup_bg.resize((int(pw), int(ph)), Image.LANCZOS)
-        plate.putalpha(plate.getchannel("A").point(lambda v: min(255, int(v * 0.42))))
-    else:
-        plate = Image.new("RGBA", (int(pw), int(ph)), (10, 12, 18, 245))
-    canvas.alpha_composite(plate, (left, top))
-
-    # 洞光要在底板之后，否则整块被 0.42 的底板压没，只剩洞的上下边
-    canvas = _hole_glow(canvas, st)
+        w1, h1 = int(round(1920 * S)), int(round(595 * S))
+        im = a.popup_bg.resize((w1, h1), Image.LANCZOS)
+        cx, cy = P(0.0, 23.0)
+        blit(fade(im, k), cx, cy)
 
     d = ImageDraw.Draw(canvas)
 
-    def put(txt, xy, font, fill):
-        w = font.getlength(txt)
-        cx, cy = U(xy[0], xy[1] + POP_SHIFT_Y + POP_TEXT_DY)
-        d.text((cx - w / 2, cy - font.size * 0.62), txt, font=font, fill=fill)
+    def put(txt, ux, uy, font, fill, alpha=1.0):
+        cx, cy = P(ux, uy)
+        col = (fill[0], fill[1], fill[2], int(255 * alpha * k))
+        d.text((cx, cy), txt, font=font, fill=col, anchor="mm")
 
-    put(TXT_TITLE, POP_TITLE, a.font_xl, (242, 245, 252))
-    put(TXT_C1, POP_C1, a.font_m, (226, 118, 128))
-    put(TXT_C2, POP_C2, a.font_m, (232, 132, 142))
+    # ---------- Title / Content1 / Content2（Image.sprite 为空，纯 Text） ----------
+    put(TXT_TITLE, 0.0, 222.0, a.font_xl, (255, 255, 255))
+    put(TXT_C1, 0.0, 40.0, a.font_m, (255, 255, 255))
+    put(TXT_C2, 0.0, -40.0, a.font_m, (255, 255, 255))
 
-    # 底部三条警告（Warnings 组挂在 Window 下，底锚 y=90~170）
-    small = a.font_xs
-    for txt, uy, col in ((TXT_WT, -370 + POP_SHIFT_Y, (196, 190, 190)),
-                         (TXT_W1, -400 + POP_SHIFT_Y, (150, 144, 144)),
-                         (TXT_W2, -425 + POP_SHIFT_Y, (150, 144, 144)),
-                         (TXT_W3, -450 + POP_SHIFT_Y, (150, 144, 144))):
-        fw = small.getlength(txt)
-        cx, cy = U(0, uy)
-        d.text((cx - fw / 2, cy - small.size * 0.62), txt, font=small, fill=col)
-
-    # 按钮：458x140 整条，左半「否」右半「是」
-    x, y, w, h = POP_BTN
-    y += POP_SHIFT_Y
-    lx, ly = U(x - w / 2, y + h / 2)
-    face = a.button_face(int(w * S), int(h * S))
-    canvas.alpha_composite(face, (int(lx), int(ly)))
+    # ---------- Window/ButtonBGLine：PopupButtonBGLine 1920x79，anchoredPos (0,-186) ----------
+    BTN_Y = -186.0
     if a.btn_line:
-        lw, lh = int(1920 * S), max(1, int(79 * S))
+        lw, lh = int(round(1920 * S)), max(1, int(round(79 * S)))
         line = a.btn_line.resize((lw, lh), Image.LANCZOS)
-        canvas.alpha_composite(line, (0, int(U(0, y)[1] - lh / 2)))
-    for key, label, side in (("no", TXT_NO, 0), ("yes", TXT_YES, 1)):
+        cx, cy = P(0.0, BTN_Y)
+        blit(fade(line, k), cx, cy)
+
+    # ---------- ButtonBGLine/No = L(229x140) pivot(1,0.5)，Yes = R pivot(0,0.5) ----------
+    bw, bh = int(round(229 * S)), int(round(140 * S))
+    for key, label, tex, sign in (("no", TXT_NO, a.btn_l, -1), ("yes", TXT_YES, a.btn_r, 1)):
+        if tex is None:
+            continue
+        face = tex.resize((bw, bh), Image.LANCZOS)
         if st.hover_btn == key:
-            hw = int(w * S / 2)
-            half = face.crop((side * hw, 0, (side + 1) * hw, int(h * S)))
-            tint = Image.new("RGBA", half.size, (232, 120, 120, 255))
-            tint.putalpha(half.getchannel("A").point(lambda v: int(v * 0.5)))
-            canvas.alpha_composite(tint, (int(lx + side * hw), int(ly)))
+            hot = Image.new("RGBA", face.size, (255, 236, 236, 255))
+            hot.putalpha(face.getchannel("A").point(lambda v: int(v * 0.35)))
+            face = Image.alpha_composite(face, hot)
+        # pivot 贴中线的那个角：No 右边缘在 x=0，Yes 左边缘在 x=0
+        edge_x = P(0.0, 0.0)[0]
+        left = int(edge_x - bw) if sign < 0 else int(edge_x)
+        top = int(P(0.0, BTN_Y + 70.0)[1])
+        canvas.alpha_composite(fade(face, k), (left, top))
+        # 文字：Text 在 Yes/No 里 anchor 拉伸 sizeDelta.x=-45 => 宽 184，pivot 再偏 22.5
+        # => 中心距中线 92
         f = a.font_l
-        tw = f.getlength(label)
-        # level35 真值：Yes/No 各 229 宽，pivot 贴中心线
-        # Text 是拉伸锚点 (0,0)-(1,1) 且 sizeDelta.x = -45 => rect 宽 184，居中
-        # => 文字中心距中心线 184/2 = 92
-        cx = U(0, 0)[0] + (-92.0 if side == 0 else 92.0) * S
-        d.text((cx, ly + h * S / 2), label, font=f, anchor="mm",
-               fill=(186, 24, 36) if st.hover_btn == key else (22, 25, 34))
+        cx = edge_x + sign * 92.0 * S
+        cy = P(0.0, BTN_Y)[1]
+        d.text((cx, cy), label, font=f, anchor="mm",
+               fill=(186, 24, 36, int(255 * k)) if st.hover_btn == key
+               else (18, 20, 26, int(255 * k)))
+
+    # ---------- Window/Warnings：四个 Text，anchor(0.5,0) pivot(0.5,0) ----------
+    # Window 全屏 1080 高，底边 y=-540，各节点 anchoredPos.y 就是离底边的高度
+    small = a.font_xs
+    for txt, uy in ((TXT_WT, 170.0), (TXT_W1, 140.0), (TXT_W2, 115.0), (TXT_W3, 90.0)):
+        put(txt, 0.0, -540.0 + uy, small, (255, 255, 255), alpha=0.502)
+
     return canvas
 
 
