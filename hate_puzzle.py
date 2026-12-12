@@ -78,6 +78,7 @@ POP_TEXT_DY = 0.0                     # 正文用 Window 子节点真值，不�
 POP_TITLE = (0.0, 222.0)
 POP_C1 = (0.0, 40.0)
 POP_C2 = (0.0, -40.0)
+HOLE_GAIN = 0.85                        # 洞内加色光的实际强度（实机洞内是暗的，只有微蓝）
 POP_BTN = (0.0, -186.0, 458.0, 140.0)      # ButtonBGLine 下 Yes/No 各 229，真值
 BG = (0, 0, 0)
 INK = (232, 236, 244)
@@ -690,22 +691,34 @@ def draw_gate(canvas, st, t):
         gw = GATE_SIZE[0] * GSCALE
         gh = GATE_SIZE[1] * GSCALE
         _paste_unity(canvas, a.gate, (-gw / 2, GATE_POS[1] - gh / 2), (gw, gh), 'gate')
-    if st.gate_ready:
-        canvas = _hole_glow(canvas, st)
+    # 洞光不在这画：弹窗底板会把它盖住，统一放到 render_popup 底板之后
 
 
-def _hole_glow(canvas, st, gain=1.0):
-    """门洞内部那层青蓝光：按洞口矩形做加色叠加。"""
+def _hole_glow(canvas, st, gain=None):
+    """门洞里的光：实机是洞内压暗青 + 洞口上沿一条透光带，不是整洞亮。
+    洞的矩形按 Gate_F.png 里量到的 uv 投影，和门贴图同一套变换。"""
+    gain = HOLE_GAIN if gain is None else gain
     k = max(0.0, min(1.0, st.gate_pop)) * gain
     if k <= 0:
         return canvas
-    ix = 0.140 * 1800.0 * GSCALE
-    iy = 0.270 * 1800.0 * GSCALE * 1365.0 / 2048.0 * 1.18
-    x0, y0 = U(GATE_POS[0] - ix, GATE_POS[1] - 118.0 + iy)
-    x1, y1 = U(GATE_POS[0] + ix, GATE_POS[1] - 118.0 - iy)
+    gw = GATE_SIZE[0] * GSCALE
+    gh = GATE_SIZE[1] * GSCALE
+    gx0, gy0 = -gw / 2.0, GATE_POS[1] - gh / 2.0
+    hx0 = gx0 + (790.0 / 2048.0) * gw
+    hx1 = gx0 + (1270.0 / 2048.0) * gw
+    # 贴图 y 是图像坐标（自上而下），Unity y 自下而上，必须翻转
+    hy_top = gy0 + (1.0 - 278.0 / 1365.0) * gh
+    hy_bot = gy0 + (1.0 - 1015.0 / 1365.0) * gh
+    x0, y0 = U(hx0, hy_top)
+    x1, y1 = U(hx1, hy_bot)
+
     hole = Image.new("RGB", canvas.size, (0, 0, 0))
-    ImageDraw.Draw(hole).rectangle([x0, y0, x1, y1], fill=(86, 200, 226))
-    hole = hole.filter(ImageFilter.GaussianBlur(11)).point(lambda v: int(v * k))
+    d = ImageDraw.Draw(hole)
+    d.rectangle([x0, y0, x1, y1], fill=(20, 62, 84))
+    band = max(4.0, (y1 - y0) * 0.09)
+    d.rectangle([x0, y0, x1, y0 + band], fill=(150, 226, 246))
+    d.rectangle([x0, y1 - band * 0.5, x1, y1], fill=(60, 120, 150))
+    hole = hole.filter(ImageFilter.GaussianBlur(9)).point(lambda v: int(v * k))
     return Image.merge("RGBA", (*ImageChops.add(canvas.convert("RGB"), hole, scale=1.0, offset=0).split(),
                                 canvas.getchannel("A")))
 
@@ -738,19 +751,6 @@ def render(st, t=0.0):
             continue
         draw_piece(canvas, a, i, p.pos, p.size, alpha=0.96 if st.drag == i else 0.60,
                    lift=(st.drag == i or st.hover_piece == i))
-
-    if st.gate_ready and st.gate_lit > 0:
-        gw = 1800.0 * GSCALE
-        gh = gw * 1365.0 / 2048.0 * 1.18
-        k = min(1.0, st.gate_lit ** 1.1)
-        ix, iy = 0.1280 * gw, 0.352 * gh
-        x0, y0 = U(-ix, GATE_POS[1] + iy)
-        x1, y1 = U(ix, GATE_POS[1] - iy)
-        glow_img = Image.new("RGB", canvas.size, (0, 0, 0))
-        ImageDraw.Draw(glow_img).rectangle([x0, y0, x1, y1], fill=(120, 214, 236))
-        glow_img = glow_img.filter(ImageFilter.GaussianBlur(9)).point(lambda v: int(v * k))
-        base = canvas.convert("RGB")
-        canvas.paste(ImageChops.add(base, glow_img, scale=1.0, offset=0), (0, 0))
 
     if st.flash > 0:
         canvas = Image.alpha_composite(
@@ -791,6 +791,9 @@ def render_popup(canvas, st):
     else:
         plate = Image.new("RGBA", (int(pw), int(ph)), (10, 12, 18, 245))
     canvas.alpha_composite(plate, (left, top))
+
+    # 洞光要在底板之后，否则整块被 0.42 的底板压没，只剩洞的上下边
+    canvas = _hole_glow(canvas, st)
 
     d = ImageDraw.Draw(canvas)
 
