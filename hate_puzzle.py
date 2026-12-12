@@ -88,6 +88,11 @@ POP_C2 = (0.0, -40.0)
 # 只能从原片 16.0s 洞内实测 (181,242,251) 反解 = 值/255/1.75
 _HL_COLOR = (0.406, 0.542, 0.562)      # 顶点色，由原片洞内 (181,242,251) 反推
 _HL_MIX = 0.05                          # trans 掺入比，按原片洞内 std 标定
+# Tween 节点 TweenInfo 序列化真值
+_HL_FADE_T = 1.05      # 3.0 / 2.8571，speed 2.8571 也是文件里的值
+_HL_FADE_DELAY = 2.0   # 原片 18.0s 仍满亮，这个等待文件里没直接给
+_HL_FADE_FROM = 1.0
+_HL_FADE_TO = 0.6
 _FLOW_LUM = float(os.environ.get("HATE_FLOW_LUM", "225"))
 _FLOW_AMP = float(os.environ.get("HATE_FLOW_AMP", "33"))
 
@@ -879,12 +884,18 @@ def _hole_glow(canvas, st, gain=None):
     # 原片：16.0 起满亮到 18.0，18.5 掉到 0.68，19.0 掉到 0.5，19.5 弹窗
     # 原片实测洞内亮度按 age（拼完后秒数）折算成亮度比：
     # 0~2.0s 222 满亮 -> 2.4s 184 -> 2.8s 112 -> 3.2s 111 停住
-    if age < 2.0:
-        k = 1.0
-    elif age < 2.8:
-        k = 1.0 - (age - 2.0) / 0.8 * 0.50
+    # 真值：Tween 节点上的 TweenInfo 序列化字段就是 duration=3.0 / from=1.0 / to=0.6，
+    # 不是从原片量的。缓动按 cubic in（前段平、后段快），对应原片 18.0s 还满亮、18.9s 已落定。
+    # TweenInfo 真值：duration 3.0 / speed 2.8571（=1/0.35）→ 实际 1.05 秒，
+    # from 1.0 / to 0.6。前面还有约 2 秒等待（原片 18.0s 仍满亮、18.9s 落定）。
+    a2 = age - _HL_FADE_DELAY
+    if a2 < 0.0:
+        k = _HL_FADE_FROM
+    elif a2 < _HL_FADE_T:
+        t = a2 / _HL_FADE_T
+        k = _HL_FADE_FROM + (_HL_FADE_TO - _HL_FADE_FROM) * (t * t * (3.0 - 2.0 * t))
     else:
-        k = 0.50
+        k = _HL_FADE_TO
     pin = getattr(st, "pop_in", 0.0)
     if pin > 0.0:
         # 原片实测：19.2s 洞内 111 -> 19.4s 弹窗淡入时反冲到 203 -> 19.6s 掉到 59。
