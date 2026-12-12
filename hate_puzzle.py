@@ -724,11 +724,11 @@ def _mosaic_layer(w, h):
         return _HL_CACHE[key]
     # Mosaic 世界尺寸 = 250 * 0.15267 * 200 = 7633.5 宽, 250 * 0.26443 * 200 = 13221.5 高
     # uv 0-1 铺满这块，屏幕只看到其中 1280x720
-    # 注意：按 MosaicRoot scale 200 x Mosaic localScale 0.15267 算出 7633.5 宽，
-    # 但那个尺寸下屏上只有 3.5 格，原片实测 6.4 格（每格约 200px）。这一处还没对上，
-    # 先按画面上量到的密度走，尺寸来源待查。
-    sx = w / 3200.0
-    sy = h / 5540.0
+    # Mosaic 的屏幕尺寸：sizeDelta 250 x localScale 0.15267 x MosaicRoot scale 200 = 7633.5 UI 单位，
+    # 再乘 CanvasScaler 的换算 1280/1920 = 2/3  ->  5089 px。这样 25 格铺开、屏上可见 6.3 格，
+    # 和原片一致。（CanvasScaler referenceResolution 1920x1080 是从 Canvas 节点的脚本里读的）
+    sx = w / 5089.0
+    sy = h / 8814.0
     xs = (np.arange(w) + 0.5) / w
     ys = (np.arange(h) + 0.5) / h
     uu, vv = np.meshgrid(xs.astype(np.float32), ys.astype(np.float32))
@@ -792,12 +792,10 @@ def make_background(size):
     if size in _BG_CACHE:
         return _BG_CACHE[size].copy()
     w, h = size
+    # 原来这里有一层自造的雾 (26,29,36) 加椭圆遮罩，把底抬亮了。
+    # 原片的底子就是黑的，那层雾是我早期为了凑近实机截图加的，删掉。
     img = Image.new("RGBA", (w, h), (3, 4, 7, 255))
-    fog = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(fog).ellipse([w * 0.10, h * -0.05, w * 0.90, h * 0.95], fill=44)
-    fog = fog.filter(ImageFilter.GaussianBlur(110))
-    haze = Image.new("RGBA", (w, h), (26, 29, 36, 255))
-    out = Image.composite(haze, img, fog)
+    out = img
     # BG 这一层：门洞后面透出来的斜格马赛克
     out = Image.alpha_composite(out, _mosaic_layer(w, h))
     _BG_CACHE[size] = out
