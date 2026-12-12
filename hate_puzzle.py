@@ -828,14 +828,18 @@ def render_popup(canvas, st):
             canvas.alpha_composite(tint, (int(lx + side * hw), int(ly)))
         f = a.font_l
         tw = f.getlength(label)
-        # 用底板实际不透明范围定两半的中心，避免胶囊边缘留白导致字偏
-        bb = face.getchannel("A").getbbox()
-        if bb and bb[2] > bb[0]:
-            cw, cx0 = bb[2] - bb[0], lx + bb[0]
+        # 原贴图：不透明区 21-436，中缝最暗 x=225..232，左右半各自中心
+        if a.btn_bg is not None:
+            kk = min(w * S / a.btn_bg.width, h * S / a.btn_bg.height)
+            offx = (w * S - a.btn_bg.width * kk) / 2
+            if a.btn_bg.width == 458:
+                lo, mid, hi = 21, 228.5, 436
+            else:
+                lo, mid, hi = 0, a.btn_bg.width / 2, a.btn_bg.width
+            cx = lx + offx + ((lo + mid) / 2 if side == 0 else (mid + hi) / 2) * kk
         else:
-            cw, cx0 = w * S, lx
-        cx = cx0 + cw * (0.25 + 0.5 * side)
-        d.text((cx - tw / 2, ly + h * S / 2 - f.size * 0.62), label, font=f,
+            cx = lx + w * S * (0.25 + 0.5 * side)
+        d.text((cx, ly + h * S / 2), label, font=f, anchor="mm",
                fill=(186, 24, 36) if st.hover_btn == key else (22, 25, 34))
     return canvas
 
