@@ -1103,33 +1103,127 @@ def _grow_alpha(im, n):
     return rgb
 
 
-def _piece_lit(im, idx):
-    """PuzzlePiece 材质：_MainTex 空，靠 _CharacterTex 跑 shader38 的双光源求亮面。
-    P1..P6 只是 UI 暗剪影(rgb≈65)，这里按 shader 的
-    base*_Color + edge*(_BevelPixels 倒边) + spec，把亮度提到原片的 160~180。
-    _LightPos/_LightPos2 的 x 只有碎片 1 是 -9.23，其余都是 +3.7，所以碎片 1 的高光在左、
-    其余在右；_SpecularColor(0.94,1,1) 偏青，_EdgeColor 0.16。"""
-    px = im.load()
-    w, h = im.size
-    lx = -0.62 if idx == 1 else 0.30          # 归一化到 ±0.5 的光位
-    ly = -0.20
-    for y in range(h):
-        for x in range(w):
-            r, g, b, al = px[x, y]
-            if al == 0:
-                continue
-            # 平面法线 + 到光方向的点积，做出中间亮、贴边压暗的倒角
-            nx = (x / max(1, w - 1) - 0.5) * 2.0
-            ny = (y / max(1, h - 1) - 0.5) * 2.0
-            d = max(0.0, 1.0 - math.hypot(nx - lx, ny - ly))
-            # 边缘（离最近边界 <6px）压暗成 _EdgeColor 0.16 的倒棱
-            # 倒角受光：原片碎片是「内芯灰 + 边缘一圈更亮的棱」，不是压暗
-            e = min(x, y, w - 1 - x, h - 1 - y)
-            edge = 1.0 if e >= 7 else (1.00 + 0.55 * (1.0 - e / 7.0))
-            # _lift 已把贴图映射到 178(=已拼位亮度)，这里只做倒棱压暗，不再整体提亮
-            k = (0.98 + 0.10 * d) * edge
-            px[x, y] = (min(255, int(r * k)), min(255, int(g * k)), min(255, int(b * k)), al)
-    return im
+_BUMP_CACHE = {}
+
+
+def _bump_np():
+    """PuzzlePiece 的 _NormalMap：sharedassets35 pathID 15 Bump，1024²，ASTC_RGB_5x5。"""
+    if "b" in _BUMP_CACHE:
+        return _BUMP_CACHE["b"]
+    p = os.path.join(ASSET_DIR, "Bump.png")
+    a = (np.asarray(Image.open(p).convert("RGB"), dtype=np.float32) / 255.0 * 2.0 - 1.0
+         if os.path.exists(p) else None)
+    _BUMP_CACHE["b"] = a
+    return a
+
+
+def _shift_zero(a, dx, dy):
+    """平移数组，移出边界的部分补 0（对应 shader 里 greaterThanEqual 的越界判定）。"""
+    out = np.zeros_like(a)
+    h, w = a.shape
+    xs0, xs1 = max(0, dx), min(w, w + dx)
+    ys0, ys1 = max(0, dy), min(h, h + dy)
+    xd0, yd0 = max(0, -dx), max(0, -dy)
+    if xs1 > xs0 and ys1 > ys0:
+        out[yd0:yd0 + (ys1 - ys0), xd0:xd0 + (xs1 - xs0)] = a[ys0:ys1, xs0:xs1]
+    return out
+
+
+# ---- shader 38 Unlit/PuzzlePiece 的真值常量（六块材质完全一致的部分）----
+_PP_EDGE_COLOR = np.array((0.1604, 0.1604, 0.1604), np.float32)
+_PP_EDGE_ALPHA = 0.107
+_PP_CENTER_ALPHA = 0.0
+_PP_BEVEL_PIXELS = 5.6
+_PP_BEVEL_FLATNESS = 1.9
+_PP_NORMAL_STRENGTH = 0.1
+_PP_SHININESS = 121.0
+_PP_SPEC1 = np.array((0.9387, 1.0, 1.0), np.float32)
+_PP_SPEC2 = np.array((0.6509, 0.6233, 0.6233), np.float32)
+_PP_LIGHT2 = np.array((-2.1, 4.43, 70.53), np.float32)
+_PP_LIGHT1 = {1: np.array((-9.23, -3.66, 79.3), np.float32)}
+_PP_LIGHT1_DEFAULT = np.array((3.7, -3.32, 79.3), np.float32)
+# _MainTex 为空(默认白图, alpha=1)，Image.color.a 的静态值是 0、由 Tween 推上去。
+# 原片碎片实心区亮度约 160/255，按 over 混合反推 alpha0≈3（alpha0=1 时只有 27）。
+_PP_ALPHA0 = 6.0
+
+
+def _piece_lit(im, idx, world_center=None):
+    """shader 38 逐句：倒边法线 -> 法线图 -> 双光源 Blinn-Phong -> 边缘色/中心色混合。
+
+    _CharacterOpacity=0，所以 _CharacterTex（P1..P6 的 RGB）根本不参与颜色，
+    碎片颜色只由 _EdgeColor、双光源高光和 Image.color 决定。
+    """
+    if im is None:
+        return im
+    W, H = im.size
+    al = np.asarray(im.getchannel("A"), np.float32) / 255.0
+    ys = np.arange(H, dtype=np.float32)[:, None]
+    xs = np.arange(W, dtype=np.float32)[None, :]
+
+    # ---- L124-165 倒边法线 ----
+    d = int(round(_PP_BEVEL_PIXELS))
+    a_lo_x = _shift_zero(al, -d, 0); a_hi_x = _shift_zero(al, d, 0)
+    a_lo_y = _shift_zero(al, 0, -d); a_hi_y = _shift_zero(al, 0, d)
+    gx = a_hi_x - a_lo_x
+    gy = a_hi_y - a_lo_y
+    nb_z = np.full((H, W), _PP_BEVEL_FLATNESS, np.float32)
+    nb_len = np.sqrt(gx * gx + gy * gy + nb_z * nb_z)
+    nbx, nby, nbz = -gx / nb_len, -gy / nb_len, nb_z / nb_len
+
+    # ---- L166-174 法线贴图（worldPos 无关，只用 uv）----
+    bump = _bump_np()
+    if bump is not None:
+        bh, bw = bump.shape[:2]
+        uu = (xs / max(1, W)) * (1.0 / max(1, W)) * bw
+        vv = (ys / max(1, H)) * (1.0 / max(1, H)) * bh
+        uu = np.broadcast_to(uu, (H, W)).astype(np.float32)
+        vv = np.broadcast_to(vv, (H, W)).astype(np.float32)
+        nm = cv2.remap(bump, np.ascontiguousarray(uu), np.ascontiguousarray(vv),
+                       cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+        nx = nbx + nm[..., 0] * _PP_NORMAL_STRENGTH
+        ny = nby + nm[..., 1] * _PP_NORMAL_STRENGTH
+        nz = nbz * nm[..., 2]   # shader: u_xlat0.z * u_xlat16_4.z，Nmap.z 已是 -1~1
+    else:
+        nx, ny, nz = nbx, nby, nbz
+    nl = np.sqrt(nx * nx + ny * ny + nz * nz)
+    nx, ny, nz = nx / nl, ny / nl, nz / nl
+
+    # ---- L176-206 世界空间双光源 ----
+    if world_center is None:
+        world_center = (CANVAS_W / 2.0, CANVAS_H / 2.0)
+    wx = world_center[0] + (xs - W / 2.0)
+    wy = world_center[1] - (ys - H / 2.0)
+    Vx = np.zeros_like(wx); Vy = np.zeros_like(wx); Vz = np.ones_like(wx)
+    L1 = _PP_LIGHT1.get(idx, _PP_LIGHT1_DEFAULT)
+    l1x = L1[0] - wx; l1y = L1[1] - wy; l1z = L1[2] - 0.0
+    l1l = np.sqrt(l1x * l1x + l1y * l1y + l1z * l1z)
+    l1x, l1y, l1z = l1x / l1l, l1y / l1l, l1z / l1l
+    h1x = l1x + Vx; h1y = l1y + Vy; h1z = l1z + Vz
+    h1l = np.sqrt(h1x * h1x + h1y * h1y + h1z * h1z)
+    spec1 = np.clip((nx * h1x + ny * h1y + nz * h1z) / h1l, 0.0, 1.0) ** _PP_SHININESS
+    l2x = _PP_LIGHT2[0] - wx; l2y = _PP_LIGHT2[1] - wy; l2z = _PP_LIGHT2[2] - 0.0
+    l2l = np.sqrt(l2x * l2x + l2y * l2y + l2z * l2z)
+    l2x, l2y, l2z = l2x / l2l, l2y / l2l, l2z / l2l
+    h2x = l2x + Vx; h2y = l2y + Vy; h2z = l2z + Vz
+    h2l = np.sqrt(h2x * h2x + h2y * h2y + h2z * h2z)
+    spec2 = np.clip((nx * h2x + ny * h2y + nz * h2z) / h2l, 0.0, 1.0) ** _PP_SHININESS
+    spec = spec1[..., None] * _PP_SPEC1[None, None, :] + spec2[..., None] * _PP_SPEC2[None, None, :]
+
+    # ---- L207-216 _EdgeColor + spec ----
+    edge_a = np.ones((H, W), np.float32)          # _MainTex.R = 1（默认白图）
+    rgb = edge_a[..., None] * _PP_EDGE_COLOR[None, None, :] + spec
+    alpha0 = np.full((H, W), _PP_ALPHA0, np.float32)
+    rgb = rgb * alpha0[..., None]
+    a_mix = edge_a * (_PP_EDGE_ALPHA - _PP_CENTER_ALPHA) + _PP_CENTER_ALPHA
+    k = alpha0 * a_mix
+    inv = 1.0 - k
+    rgb = rgb + k[..., None]                      # vs_COLOR0.rgb = (1,1,1)
+    out_a = k                                     # _CharacterOpacity = 0
+
+    out = np.zeros((H, W, 4), np.float32)
+    out[..., :3] = np.clip(rgb, 0.0, 1.0)
+    out[..., 3] = np.clip(out_a, 0.0, 1.0) * al   # 最终仍由碎片形状 alpha 收边
+    return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
 
 def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0):
@@ -1140,7 +1234,7 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0)
     h = max(1, int(size[1] * S))
     im = _scaled(art, w, h, ('piece', idx))
     if not grow:
-        im = _piece_lit(im.copy(), idx)
+        im = _piece_lit(im.copy(), idx, (left_bottom[0] + size[0] / 2.0, left_bottom[1] + size[1] / 2.0))
     if grow:
         im = _grow_alpha(im, grow)
         w, h = im.size
@@ -1685,6 +1779,8 @@ def render(st, t=0.0):
     bx0 = min(b[0] for b in _bb); by0 = min(b[1] for b in _bb)
     bx1 = max(b[0] + b[2] for b in _bb); by1 = max(b[1] + b[3] for b in _bb)
     if (not st.gate_ready) and st.phase != "final":
+        # 拼图阶段门洞必须压暗：Gate_N 洞区 alpha=0，不压的话底下马赛克会直接透出来，
+        # 实测会到 (22,38,50)，原片同一点只有 (3,5,9)。
         px0, py0 = U(bx0, by1)
         ImageDraw.Draw(canvas).rectangle(
             [px0, py0, px0 + (bx1 - bx0) * S, py0 + (by1 - by0) * S], fill=(0, 0, 0))
