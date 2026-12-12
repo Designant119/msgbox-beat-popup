@@ -838,11 +838,25 @@ def _mosaic_layer(w, h):
     # MosaicRoot anchoredPosition.y = -87.56、scale 200，Mosaic 中心落在屏幕下方约 11675px，
     # 这一屏只覆盖 Mosaic 最顶部那条，世界 y 全为正 -> smoothstep(clamp(...)) 恒 1 -> 遮罩不生效，
     # 整层就是均匀的 _Alpha 0.484（和原片全屏都有三角一致）。
-    alpha = np.full((h, 1), 0.484, np.float32)       # _MaskStrength 1.0, _Alpha 0.484
+    # Canvas 是 ScreenSpaceCamera(m_RenderMode=1)，m_PlaneDistance=100，
+    # 所以 world.z = 100；vs_TEXCOORD1.y/w = 0.5*(world.z + world.y) = 0.5*(100 + wy)，
+    # wy 是相对屏幕中心的世界 y（Unity 向上）。
+    # mm = smoothstep(clamp(((0.5*(100+wy)) - 0.2) / 0.3))，边界落在 wy ≈ -99.6，
+    # 也就是屏幕中心往下约 100px 以下是透明的，上面才有马赛克。
+    # vs_TEXCOORD1.y/w = 0.5*(world.z + world.y)：Canvas 是 ScreenSpaceCamera(m_RenderMode=1)、
+    # m_PlaneDistance=100，world.z=100；wy 是世界 y。屏幕中心 wy=0 -> 50，底部 wy=-360 -> -130。
+    # 边界 (y-0.2)/0.3 = 0.2 落在 wy≈-99.6，即屏幕中心往下约 100px 以下是透明（透出底色 3,4,7），
+    # 和原片「下半截纯黑、上面才有三角」对得上。
+    plane_z = 100.0
+    wy = (h / 2.0 - (np.arange(h) + 0.5))
+    mval = 0.5 * (plane_z + wy)
+    mm = np.clip((mval - 0.2) / 0.3, 0.0, 1.0)        # _MaskPosY 0.2, _MaskSmoothness 0.3
+    mm = mm * mm * (3.0 - 2.0 * mm)
+    alpha = (mm * 0.484).astype(np.float32)[:, None]  # _MaskStrength 1.0, _Alpha 0.484
 
     out = np.zeros((h, w, 4), np.float32)
     out[:, :, :3] = rgb
-    out[:, :, 3] = np.broadcast_to(alpha, (h, w))
+    out[:, :, 3] = np.broadcast_to(alpha, (h, w)) if alpha.ndim == 2 else alpha[:, :, 0]
     out[~inside] = 0.0
     im = Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGBA")
     _HL_CACHE[key] = im
