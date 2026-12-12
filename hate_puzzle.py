@@ -942,6 +942,13 @@ def draw_gate(canvas, st, t):
         gw = GATE_SIZE[0] * GSCALE
         gh = GATE_SIZE[1] * GSCALE
         _paste_unity(canvas, a.gate, (-gw / 2, GATE_POS[1] - gh / 2), (gw, gh), 'gate')
+    # Gate_F_Light：1040x1331 纯白图，alpha 中间 0.4~0.6、边缘 0，是门形状的柔光。
+    # 原片门周围那圈灰白雾就是它，压在马赛克上才会出现「中间雾、边缘露三角」，
+    # 少了这层马赛克就会裸露成满屏三角墙。拼完门才亮，拼图前门周围是黑的。
+    if a.gate_light and st.gate_ready:
+        lw = 1040.0 * S
+        lh = 1331.0 * S
+        _paste_unity(canvas, a.gate_light, (-lw / 2, GATE_POS[1] - lh / 2), (lw, lh), 'gatelight')
     # 洞光不在这画：弹窗底板会把它盖住，统一放到 render_popup 底板之后
 
 
