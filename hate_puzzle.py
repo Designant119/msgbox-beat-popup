@@ -1043,8 +1043,11 @@ def _mosaic_layer(w, h, t=0.0):
     # 「格子左下角的 uv」，噪声是「每格采一个值」，格内没有渐变。
     # 上一版把 floor 去掉按连续 uv 采，整片亮度变成一大块一大块的斑，三角格边界全糊，
     # 就是那种「不规则形状」。这里把 floor 加回来。
-    ax = gSk / 25.0
-    ay = gV / 50.0
+    # 除数是 (MosaicBlocksX, MosaicBlocksY, MosaicBlocksX, MosaicBlocksY) = (25, 50, 25, 50)
+    # 被除数 u_xlat0 = (v*50, skb*25, skt*25, v*50)，所以除完是：
+    #   .x = gV/25   .y = gSk/50   .z = gSky/25   .w = gW/50
+    ax = gV / 25.0
+    ay = gSk / 50.0
     az = gSky / 25.0
     aw = gW / 50.0
     mv = 0.05 * 0.5                               # _NoiseSpeed * _NoiseMoveDirection.xy
@@ -1063,9 +1066,14 @@ def _mosaic_layer(w, h, t=0.0):
     col = np.array((0.5537557601928711, 0.5997219681739807, 0.6415094137191772), np.float32)
     rgb = (light * val)[:, :, None] * col
 
-    # 遮罩：vs_TEXCOORD1.y/w = ndc.z + 1，正交相机下是常数。
-    # Material _MaskPosY 0.2 / _MaskSmoothness 0.3 -> 常数 1 -> mask = 1 -> alpha = _Alpha
-    alpha = np.full((h, w), 0.48399999737739563, dtype=np.float32)
+    # 竖直遮罩（shader 末尾）：vs_TEXCOORD1.y/vs_TEXCOORD1.w = 0.5+0.5*ndc.y = 屏幕 uv y(0底1顶)
+    # t = (y - _MaskPosY) / _MaskSmoothness = (y - 0.2) / 0.3
+    # smoothstep(t) = t^2(3-2t)，alpha = smoothstep * _Alpha(0.484)
+    # 所以屏幕底部 20% 全透明，20%~50% 渐入，50% 以上满 alpha
+    yy = (np.arange(h, dtype=np.float32) + 0.5) / float(h)     # 0 底 1 顶
+    ty = np.clip((yy - 0.20000000298023224) / 0.30000001192092896, 0.0, 1.0)
+    ms = ty * ty * (3.0 - 2.0 * ty) * 1.0 + (1.0 - 1.0)
+    alpha = (ms * 0.48399999737739563)[:, None] * np.ones((1, w), np.float32)
 
     out = np.zeros((h, w, 4), np.float32)
     out[:, :, :3] = rgb
