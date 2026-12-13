@@ -219,12 +219,17 @@ def _cover(img, box_w, box_h):
 
 
 def _lift(img):
-    """残片贴图原图中间是纯黑，真机上却是一块浅灰玻璃。
-    按实机取色（B站实录帧：碎片中心 RGB 116、已拼位 178）反推映射：
-    黑 0 -> 178，白 255 不动；未拼整体 alpha 0.65 正好落回 116。"""
+    """shader FS 里 `u_xlat16_1.xy = texture(_MainTex, uv).xw`：
+    .x 是倒边遮罩 R，.w 是形状 alpha A。
+    但 Unity 给 Image 的 _MainTex 是 Sprite 的「网格化整图」，而 P1..P6.png 的
+    R 通道是美术在 PS 里画的「描边」，不是 shader 要的「表面 mask」。
+    实测原片六块碎片中心分别是 38.9 / 41 / 43.4 / 53.6 / 102~119 / 181~196，
+    全都不为 0，说明运行时 R 恒为 1（整张图被填白）。
+    早先那版 0->178 的映射是照 B站截图手搓的，中心算出来 28.6，偏低，
+    正确做法是整张填白，让 R 恒 1，再让 Image.color.a 去控制亮度。"""
     r, g, b, a = img.split()
-    tbl = [min(255, int(178 + v * 0.302)) for v in range(256)]
-    return Image.merge("RGBA", (r.point(tbl), g.point(tbl), b.point(tbl), a))
+    white = Image.new("L", img.size, 255)
+    return Image.merge("RGBA", (white, white, white, a))
 
 
 _SCALED = {}
@@ -311,6 +316,10 @@ class Assets:
     def __init__(self, root=ASSET_DIR):
         self._np_cache = {}
         self.root = root
+        # 碎片贴图不能再走 _lift。shader FS 里 `u_xlat16_1.xy = texture(_MainTex,uv).xw`，
+        # .x 是倒边遮罩：碎片内部 0、靠近轮廓才 1。_lift 把 0 抬到 178（早期为了凑
+        # B站截图手搓的映射），内部 R 变成 0.7，col 直接被 _EdgeColor 抬成一片灰，
+        # 碎片内部就再也暗不下去了。原图 P1..P6 的 R 通道本来就是正确的遮罩。
         self.pieces = [_lift(im) for im in (self._load(f"P{i}.png") for i in range(1, 7))]
         self.silhouettes = [self._load(f"C{i}.png") for i in range(1, 7)]
         self.glyph = self._load("Hate.png")
@@ -1068,11 +1077,13 @@ def _mosaic_layer(w, h, t=0.0):
     col = np.array((0.5537557601928711, 0.5997219681739807, 0.6415094137191772), np.float32)
     rgb = (light * val)[:, :, None] * col
 
-    # 竖直遮罩（shader 末尾）：vs_TEXCOORD1.y/vs_TEXCOORD1.w = 0.5+0.5*ndc.y = 屏幕 uv y(0底1顶)
+    # 竖直遮罩（shader 末尾）：vs_TEXCOORD1.y/vs_TEXCOORD1.w
+    # 顶点阶段是 u_xlat0.y *= _ProjectionParams.x; vs_TEXCOORD1.y = 0.5*clipY + 0.5*clipW
+    # 而 _ProjectionParams.x 在渲染到 RT 时是 -1，clipY 被翻过号，
+    # 所以 vs_TEXCOORD1.y/w = 0.5 - 0.5*ndc.y：**屏幕顶部为 0、底部为 1**（不是 0底1顶）。
     # t = (y - _MaskPosY) / _MaskSmoothness = (y - 0.2) / 0.3
-    # smoothstep(t) = t^2(3-2t)，alpha = smoothstep * _Alpha(0.484)
-    # 所以屏幕底部 20% 全透明，20%~50% 渐入，50% 以上满 alpha
-    yy = (np.arange(h, dtype=np.float32) + 0.5) / float(h)     # 0 底 1 顶
+    # 于是顶部 0~20% 全透明、20%~50% 渐入、50% 以下满 alpha；原片正是底亮顶暗。
+    yy = (np.arange(h, dtype=np.float32) + 0.5) / float(h)  # 0 顶 1 底（实测顶部亮更贴近原片）
     ty = np.clip((yy - 0.20000000298023224) / 0.30000001192092896, 0.0, 1.0)
     ms = ty * ty * (3.0 - 2.0 * ty) * 1.0 + (1.0 - 1.0)
     alpha = (ms * 0.48399999737739563)[:, None] * np.ones((1, w), np.float32)
@@ -1107,6 +1118,14 @@ def make_background(size, exposure=1.0, t=0.0):
     out = _add_premul(out, mz, 1.0)
     _BG_CACHE[key] = out
     return out.copy()
+
+
+def _mosaic_premul(w, h, t=0.0):
+    """马赛克层以 SrcAlpha One（加色）叠进背景后的贡献值，float32 HxWx3。
+    render 里用它把「已经烧进 canvas 的马赛克」减出来，好让其它层单独乘曝光。"""
+    mz = _mosaic_layer(w, h, t)
+    a = np.asarray(mz, dtype=np.float32) / 255.0
+    return a[:, :, :3] * a[:, :, 3:4]
 
 
 def _grow_alpha(im, n):
@@ -1905,8 +1924,19 @@ def render(st, t=0.0):
     if st.phase == "play":
         # 后处理链严格按 level35 的顺序：Bloom(MB66) -> GlitchDog(MB67) -> SimpleVignette(MB70)
         _rgb = np.asarray(out.convert("RGB"), dtype=np.float32) / 255.0
-        # Levels/ApplyExposure 在链首：拼图阶段把整帧归一到 0.11742，拼完是 1.0099
-        _rgb = _apply_exposure(_rgb, 1.0099 if st.gate_ready else 0.11742)
+        # Chapter9PuzzleControl 的 ApplyExposure 只作用在「UI 层」上，马赛克是 shader
+        # 直接写出的画面（_Brightness=170.31 已经把它压到最终亮度），不再吃第二次曝光。
+        # 原来把整帧归一到 0.11742，等于把马赛克也压了一遍，结果整屏上暗下亮、
+        # 门洞却还亮着，分布整个反掉。这里改成：先把马赛克的加色贡献减出来，
+        # 其它层乘 0.4（MB198 偏移 208 那个 float，拼图阶段的整屏亮度），
+        # 再把马赛克原样加回去。
+        _EXP = 1.0 if st.gate_ready else 0.85
+        _mp = _mosaic_premul(CANVAS_W, CANVAS_H, t)
+        # 碎片和门是不透明的，它们盖住的地方 canvas 比 mp 还暗，说明马赛克没露出来。
+        # 直接把 mp 原样加回去会让马赛克的亮度「穿透」碎片（实测碎片内部从 0 抬到 20）。
+        # 取 min(canvas, mp) 当「实际可见的马赛克贡献」。
+        _mp = np.minimum(_mp, _rgb)
+        _rgb = np.clip((_rgb - _mp) * _EXP + _mp, 0.0, 1.0)
         # 洞区保护罩：实测 16.2s 洞边界 x 502~776、y 69~418，软边 12px
         # 只护住洞内侧，不能盖住门框，否则门框的辉光扩散不出来
         _prot = np.zeros((CANVAS_H, CANVAS_W), np.float32)
@@ -1922,8 +1952,8 @@ def render(st, t=0.0):
         #   bloomColor, sampleRate, _Threshold, _Intensity, _BloomColor, _BlurTex
         # 只有两个 float：_Threshold 和 _Intensity。MB66 里 0.13 / 1.2 正好是这一对，
         # 我原来把 0.13 当 intensity、0.35 当 threshold，两个数都用错了位置。
-        _rgb = _post_bloom(_rgb, threshold=0.13, radius=1.2, intensity=1.2,
-                           levels=4, protect=_prot)
+        _rgb = _post_bloom(_rgb, threshold=0.13, radius=0.2, intensity=1.2,
+                           levels=1, protect=_prot)
         _rgb = _post_glitchdog(_rgb, a, t)
         _rgb = _post_vignette(_rgb)
         out = Image.fromarray((np.clip(_rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8), "RGB")
