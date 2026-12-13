@@ -1211,7 +1211,7 @@ _PP_LIGHT1_DEFAULT = np.array((79.3, -79.3, 79.3), np.float32)
 _PP_ALPHA0 = 8.0
 
 
-def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None):
+def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=False):
     """shader 38 逐句：倒边法线 -> 法线图 -> 双光源 Blinn-Phong -> 边缘色/中心色混合。
 
     _CharacterOpacity=0，所以 _CharacterTex（P1..P6 的 RGB）根本不参与颜色，
@@ -1337,8 +1337,9 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None):
     # 引擎里描边那条白线实际是靠 R（_MainTex.x，描边=255）打出来的，颜色取
     # _SpecularColor=(0.939,1,1) 青白、_SpecularColor2=(0.651,0.623,0.623) 暖粉，
     # 用 R 的高次幂把它限制在描边一圈：R^8 在内部 (0.568)^8=0.011、描边 (1)^8=1。
-    bev = (R ** 8.0)[..., None] * (_PP_SPEC1[None, None, :] * 0.46
-                                   + _PP_SPEC2[None, None, :] * 0.10)
+    _bw = 0.0 if no_edge else 1.0
+    bev = (R ** 8.0)[..., None] * (_PP_SPEC1[None, None, :] * 0.46 * _bw
+                                   + _PP_SPEC2[None, None, :] * 0.10 * _bw)
     col = (spec + bev + R[..., None] * _PP_EDGE_COLOR[None, None, :]) * Aa[..., None]
     alpha_mix = R * (_PP_EDGE_ALPHA - CA) + CA
     k = Aa * alpha_mix
@@ -1351,7 +1352,7 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None):
     return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
 
-def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0, placed=False):
+def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0, placed=False, no_edge=False):
     art = a.pieces[idx - 1]
     if art is None:
         return
@@ -1362,7 +1363,9 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0,
         # 放进洞里的碎片是「半透明玻璃」：原片 2.37s 洞里那块是亮的白三角，
         # 就是背后 Gate_F_Light 的门后光透过 alpha≈0.55 的碎片顶上来的。
         im = _piece_lit(im.copy(), idx, (left_bottom[0] + size[0] / 2.0, left_bottom[1] + size[1] / 2.0),
-                        base_a=(0.55 if placed else None), tex_size=art.size)
+                        base_a=(1.0 if no_edge else 0.55) if placed else None,
+                        tex_size=art.size,
+                        no_edge=no_edge)
     if grow:
         im = _grow_alpha(im, grow)
         w, h = im.size
@@ -1372,7 +1375,7 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0,
     px, py = U(left_bottom[0], left_bottom[1])
     # 描边外那圈柔光：原片描边是「2~3px 白线 + 外侧一圈雾」，不是硬边。
     # 取自 _MainTex 的 R（描边=255）高次幂，blur 之后按 0.5 叠回去。
-    if not grow:
+    if not grow and not no_edge:
         _r = im.getchannel("R").point(lambda v: int(255 * ((v / 255.0) ** 4)))
         _g = Image.new("RGBA", (w + 48, h + 48), (198, 210, 214, 0))
         _galpha = Image.new("L", (w + 48, h + 48), 0)
@@ -2021,7 +2024,8 @@ def render(st, t=0.0):
             # 一块块叠进门里），不能回原位。之前这里在 home 位置补了一份 alpha 0.42
             # 的母体，看起来就像「拼好的碎片又飞回去了」。
             x, y, w, h = piece_world(i)
-            draw_piece(canvas, a, i, (x, y), (w, h), placed=True)
+            # 原片拼完后洞内是一整片平滑的灰雾，没有碎缝。描边关掉，六块才融成一体。
+            draw_piece(canvas, a, i, (x, y), (w, h), placed=True, no_edge=True)
     for i in range(1, 7):
         p = st.pieces[i]
         if p.placed:
@@ -2709,11 +2713,14 @@ def preview(out_dir, fps=30, seconds=16.0, start=None, end=None):
     _MUTE = True
     cues = []
 
+    # 原片时序：1.5~4.9s 都是在门前试探（拖起来又放回去），第一块真正嵌进门洞
+    # 是 5.0s，之后大约每 0.45 秒一块，7.6s 六块齐。之前从 0.8s 就开始一块接一块
+    # 地吸附，3.4s 时门里已经塞了三块，跟原片那一帧（门里是空的）完全对不上。
     plan = []
-    t = 0.8
+    t = 4.9
     for i in range(1, 7):
-        plan.append((i, t, t + 0.7))
-        t += 0.85
+        plan.append((i, t, t + 0.42))
+        t += 0.45
     gate_t = plan[-1][2] + 3.6
     yes_t = gate_t + POP_SHOW_TIME + 0.15
 
