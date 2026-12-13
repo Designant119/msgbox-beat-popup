@@ -1034,10 +1034,13 @@ def _mosaic_layer(w, h, t=0.0):
     # ---------------- L187-208 每格噪声 -> 三角明暗 ----------------
     # u_xlat0 = u_xlat0 / (25, 50, 25, 50) -> 格子左下角的 uv
     # L173: u_xlat0 /= (25,50,25,50)，之后 u_xlat0.xy=(floor(skewBase*25)/25, floor(v*50)/50)
-    ax = gSk / 25.0
-    ay = gV / 50.0
-    az = gSky / 25.0
-    aw = gW / 50.0
+    # shader L172: u_xlat0 = u_xlat0 / (_MosaicBlocksX, _MosaicBlocksY, _MosaicBlocksX, _MosaicBlocksY)
+    # u_xlat0 除之前是 (v*50, skb*25, skt*25, v*50)，所以除完是 (v*2, skb*0.5, skt, v)
+    # 这里没有 floor：噪声按连续 uv 采样，我原来多套了一层 floor，整片格子全偏了
+    ax = v * 2.0
+    ay = skb * 0.5
+    az = skt
+    aw = v
     mv = 0.05 * 0.5                               # _NoiseSpeed * _NoiseMoveDirection.xy
     n1 = _sample_repeat(_noise_dome_np(), ax + t * mv, ay + t * mv)   # u_xlat0.xy
     n2 = _sample_repeat(_noise_dome_np(), az + t * mv, aw + t * mv)   # u_xlat12.xy
@@ -1212,14 +1215,16 @@ def _piece_lit(im, idx, world_center=None):
     # ---- L207-216 _EdgeColor + spec ----
     # _MainTex 在运行时被 UI Image 换成碎片 sprite 的贴图，R 通道就是倒边强度（0~1 的灰度）
     edge_a = np.asarray(im.getchannel("R"), np.float32) / 255.0
-    rgb = edge_a[..., None] * _PP_EDGE_COLOR[None, None, :] + spec
-    alpha0 = np.full((H, W), _PP_ALPHA0, np.float32)
-    rgb = rgb * alpha0[..., None]
-    a_mix = edge_a * (_PP_EDGE_ALPHA - _PP_CENTER_ALPHA) + _PP_CENTER_ALPHA
-    k = alpha0 * a_mix
-    inv = 1.0 - k
-    rgb = rgb + k[..., None]                      # vs_COLOR0.rgb = (1,1,1)
-    out_a = k                                     # _CharacterOpacity = 0
+    # UI 结构：这块碎片由两层叠成
+    #   底层 = Image 的 sprite（P 图本身，那块灰玻璃），alpha 0.65（Image.color.a 的运行时值）
+    #   上层 = shader38 的输出：edge_a*_EdgeColor + 双光源 spec，加色叠上去
+    # 我原来把 shader38 当成整块碎片的唯一来源，又拿 _PP_ALPHA0=8 硬撑亮度，那是在凑原片。
+    base_rgb = np.asarray(im.convert("RGB"), np.float32) / 255.0
+    base_a = float(__import__("os").environ.get("HP_BASE_A", "0.65"))
+    layer = edge_a[..., None] * _PP_EDGE_COLOR[None, None, :] + spec
+    rgb = base_rgb * base_a + layer
+    # 边缘那一圈把底图的不透明度补满：edge_a=1 处 a→1，内部保持 base_a
+    out_a = base_a + edge_a * (1.0 - base_a)
 
     out = np.zeros((H, W, 4), np.float32)
     out[..., :3] = np.clip(rgb, 0.0, 1.0)
@@ -1764,7 +1769,8 @@ def _post_glitchdog(rgb, a, t, P=None):
 def render(st, t=0.0):
     a = st.a
     # 拼图阶段后处理曝光低（TweenCompletePostEffects 之前），拼完才升到 1
-    _exp = 1.0 if st.gate_ready else 0.42
+    # MB196 组1 的第一个值就是曝光：0.11742，组3 拼完是 1.0099
+    _exp = 1.0 if st.gate_ready else 0.11742
     canvas = make_background((CANVAS_W, CANVAS_H), _exp, t)
     # Canvas/FG：整屏 Image，sprite = ScreenLight(2048x722)，铺满，压在最底下
     if a.screen_light is not None:
@@ -1784,12 +1790,10 @@ def render(st, t=0.0):
     _bb = [piece_world(i) for i in range(1, 7)]
     bx0 = min(b[0] for b in _bb); by0 = min(b[1] for b in _bb)
     bx1 = max(b[0] + b[2] for b in _bb); by1 = max(b[1] + b[3] for b in _bb)
-    if (not st.gate_ready) and st.phase != "final":
-        # 拼图阶段门洞必须压暗：Gate_N 洞区 alpha=0，不压的话底下马赛克会直接透出来，
-        # 实测会到 (22,38,50)，原片同一点只有 (3,5,9)。
-        px0, py0 = U(bx0, by1)
-        ImageDraw.Draw(canvas).rectangle(
-            [px0, py0, px0 + (bx1 - bx0) * S, py0 + (by1 - by0) * S], fill=(0, 0, 0))
+    # 这里原来铺过一块纯黑矩形盖住六块之间的缝，已经删掉。
+    # 依据：Gate_N 是 UI Image（sprite pathID 30，默认 UI/Default 材质，没有额外压暗），
+    # 它的洞心 alpha 是 0，本来就该让底下的马赛克透出来；洞心的暗来自拼图阶段
+    # 曝光 override（MB196 组1 的第一值 0.11742 一带）而不是一层黑。
 
     for i in range(1, 7):
         p = st.pieces[i]
@@ -2440,7 +2444,7 @@ class TkShell:
         root.mainloop()
 
 # ---------------------------------------------------------------- 预览
-def preview(out_dir, fps=30, seconds=16.0):
+def preview(out_dir, fps=30, seconds=16.0, start=None, end=None):
     """没有 Windows 也能看：按固定时间表把流程走一遍，存 PNG 帧。
     预览只出画面，不真起声卡；音效时间轴打到 stdout 给合成音轨用。"""
     global _MUTE
@@ -2458,8 +2462,11 @@ def preview(out_dir, fps=30, seconds=16.0):
     yes_t = gate_t + POP_SHOW_TIME + 0.15
 
     total = int(fps * seconds)
+    f0 = 0 if start is None else max(0, int(round(start * fps)))
+    f1 = total if end is None else min(total, int(round(end * fps)))
     global _VT
-    for f in range(total):
+    # 状态要从 0 一路推进到 f0，但 f0 之前的帧不落盘（只更新 state）
+    for f in range(0, f1):
         now = f / fps
         _VT = now
         for idx, t0, t1 in plan:
@@ -2482,7 +2489,8 @@ def preview(out_dir, fps=30, seconds=16.0):
             if now >= yes_t:
                 st.start_final()
         st.update(1.0 / fps)
-        render(st, now).save(os.path.join(out_dir, f"f{f:05d}.png"))
+        if f >= f0:
+            render(st, now).save(os.path.join(out_dir, f"f{f:05d}.png"))
     print("帧数", total, "弹窗", round(gate_t, 2), "同意", round(yes_t, 2))
     for c in _CUES:
         print("CUE %.3f %s %s" % (c[0], c[1], "loop" if c[2] else ""))
@@ -2593,7 +2601,13 @@ def main(argv):
             j = argv.index("--seconds")
             if len(argv) > j + 1:
                 secs = float(argv[j + 1])
-        preview(out, seconds=secs)
+        st_ = None
+        en_ = None
+        if "--start" in argv:
+            st_ = float(argv[argv.index("--start") + 1])
+        if "--end" in argv:
+            en_ = float(argv[argv.index("--end") + 1])
+        preview(out, seconds=secs, start=st_, end=en_)
         return 0
     state = State(Assets())
     try:
