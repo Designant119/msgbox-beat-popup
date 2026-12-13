@@ -921,7 +921,7 @@ def _mosaic_layer(w, h, t=0.0):
     if key in _HL_CACHE:
         return _HL_CACHE[key]
 
-    MOSW, MOSH = 4071.2, 7051.5
+    MOSW, MOSH = 7328.16, 12692.7
     ang = np.deg2rad(60.0)
     xs = (np.arange(w) + 0.5) - w / 2.0
     ys = -(np.arange(h) + 0.5) + h / 2.0          # Unity y 向上
@@ -988,7 +988,9 @@ def _mosaic_layer(w, h, t=0.0):
     # 直接用 -0.45 会让 mz 恒负、dot 恒 0、整片格子 light 恒 0.62（这就是之前
     # 三角内部一片均匀的原因）。原片每格是「中心亮、边缘暗」的倒角高光，
     # 说明法线朝观察者，这里取 +0.45。
-    c3z = 0.449999988
+    # shader 字面是 -0.45。上一版我改成 +0.45 让法线朝观察者，确实点亮了，
+    # 但三角之间就没了暗缝、整片糊平。原片是一格一格带暗缝的浮雕，按 shader 用负值。
+    c3z = -0.449999988
     l3 = np.sqrt(c3x * c3x + c3y * c3y + c3z * c3z)
     nx_ = c3x / l3
     ny_ = c3y / l3
