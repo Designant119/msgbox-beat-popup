@@ -1468,6 +1468,16 @@ def draw_gate(canvas, st, t):
     if fade > 0.01:
         _paste_center(canvas, getattr(a, "gate_n", None), GATEN_C, GATEN_SZ, "gaten", fade)
 
+    # Gate_F_Light：门后那圈白雾。拼完时 Gate_N 淡出，这层要顶上来，
+    # 原片 7.0s 洞口四周仍是「向内渐暗的灰白」（洞心 (0,5,10) 仍是黑）。
+    # 洞那块矩形挖空，只留门框内侧到洞口之间那圈雾。
+    if getattr(a, "gate_light", None) is not None:
+        gl_a = 0.18 * max(0.0, min(1.0, st.gate_lit))
+        if gl_a > 0.01:
+            # 原片 7.0s 洞口内侧是一整圈「向内渐暗」的灰白，洞心才归黑。
+            # 所以这层不挖洞、alpha 压到 0.30（贴图中心 66 * 0.3 = 20 灰阶）。
+            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", gl_a)
+
     # HL：GateHL 是 SrcAlpha One 的加色层，挂在 Gate(132) 下、Final 之下
     kw = max(1, int(round(HL_SIZE[0] * S)))
     kh = max(1, int(round(HL_SIZE[1] * S)))
@@ -1476,6 +1486,13 @@ def draw_gate(canvas, st, t):
         px, py = U(*_center_lb(HL_CENTER, HL_SIZE))
         layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
         layer.paste(body, (int(px), int(py)))
+        # HL 贴图 938x1248.5 比门洞(505x713.8)大一圈，底部会溢到门外，
+        # 原片门外没有这块彩条。按门洞矩形裁一刀（只在洞内加色）。
+        mx0, my0 = U(FACE_C[0] - FACE_SZ[0] / 2.0, FACE_C[1] + FACE_SZ[1] / 2.0)
+        mx1, my1 = U(FACE_C[0] + FACE_SZ[0] / 2.0, FACE_C[1] - FACE_SZ[1] / 2.0)
+        msk = Image.new("L", canvas.size, 0)
+        ImageDraw.Draw(msk).rectangle([int(mx0), int(my0), int(mx1), int(my1)], fill=255)
+        layer.putalpha(ImageChops.multiply(layer.getchannel("A"), msk))
         canvas = _add_premul(canvas, layer, max(0.0, min(1.0, st.gate_pop)))
 
     # ---------- Final(131) 分支 ----------
