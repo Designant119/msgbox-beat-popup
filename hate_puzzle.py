@@ -1323,7 +1323,13 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None):
     #   R_in = 0.5686  ->  col = 0.0912 + 0.0608 = 0.152  ->  38.8 灰
     # 原片同一帧里亮的那几块是鼠标悬停态，参数不在包内（只有 Chapter9PuzzlePiece.state
     # 那个枚举），不能拿原片亮度去反推成材质值。
-    _PP_CA = {i: 0.0 for i in range(1, 7)}
+    # level35 MB212~217 那三组 76 字节里，第三个 float 就是运行时推给
+    # _CenterAlpha 的落点：五块 0.349073、第 4 块 0.557025。
+    # 它同时决定两件事：col 内部抬高（1*k）和 alpha 变半透（a=A*(1-k)+k），
+    # 所以碎片内部会「亮」并且「透出背后的三角」，这就是原片那种玻璃感。
+    _PP_CA_OTHER = 0.349073
+    _PP_CA = {1: _PP_CA_OTHER, 2: _PP_CA_OTHER, 3: _PP_CA_OTHER,
+              4: 0.557025, 5: _PP_CA_OTHER, 6: _PP_CA_OTHER}
     CA = _PP_CA.get(idx, _PP_CENTER_ALPHA)
     Aa = al * base_a
     # 倒角高光：shader 的 spec=pow(N·H,121) 在 _BevelFlatness=1.9 下几何上永远达不到
@@ -1490,7 +1496,7 @@ def draw_gate(canvas, st, t):
         # 它整块盖在门洞上，直接叠会把洞心抬到 55。这里先把「洞」那块矩形挖掉，
         # 只留门框外侧那圈雾。
         if getattr(a, "gate_light", None) is not None:
-            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", 0.25, hole=FACE_C + FACE_SZ)
+            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", 0.55, hole=FACE_C + FACE_SZ)
         # Face 不能再满不透明：那样门洞是一块死黑的硬矩形，原片洞里还有一层
         # Gate_N 的蓝灰（贴图中心 28,46,61）在透。改成 0.55 让它透出来。
         _pin_alpha = 0.55
@@ -2006,15 +2012,16 @@ def render(st, t=0.0):
     for i in range(1, 7):
         p = st.pieces[i]
         # 拼完之后整扇门是一块整体，碎片缝不该再露（原片 16s 起洞内是平的）
-        if p.placed and st.phase != "final" and not st.gate_ready:
+        if p.placed and st.phase != "final":
             x, y, w, h = piece_world(i)
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
             draw_piece(canvas, a, i, (x, y), (w * k, h * k), placed=True)
         if p.placed and st.gate_ready and st.phase != "final":
-            # 原片 7.2/7.8s 外围那六块碎片并没有消失：它们变暗留在原位，
-            # 拼上去的那份在门洞里另外留一份残影。之前拼完就把碎片整个吞掉，
-            # 画面一下只剩一扇空门。
-            draw_piece(canvas, a, i, tuple(p.home), tuple(p.size), alpha=0.42)
+            # 拼完的碎片必须留在洞里（原片 5.0s 是一块、7.2s 两块、7.8s 三块，
+            # 一块块叠进门里），不能回原位。之前这里在 home 位置补了一份 alpha 0.42
+            # 的母体，看起来就像「拼好的碎片又飞回去了」。
+            x, y, w, h = piece_world(i)
+            draw_piece(canvas, a, i, (x, y), (w, h), placed=True)
     for i in range(1, 7):
         p = st.pieces[i]
         if p.placed:
