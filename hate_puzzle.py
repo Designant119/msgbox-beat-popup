@@ -568,6 +568,10 @@ class Piece:
         self.pos = [x, y]
         self.placed = False
         self.pop = 0.0
+        # 吸附进洞的那 0.35 秒：从手指抬起的位置滑到槽里，不是瞬间跳进去
+        self.settle = 1.0
+        self.settle_from = [x, y]
+        self.settle_to_out = [x, y]
 
     @property
     def center(self):
@@ -712,6 +716,9 @@ class State:
         cx, cy = p.center
         tx, ty = target_center(idx)
         if math.hypot(cx - tx, cy - ty) < SNAP_DIST:
+            p.settle_from = list(p.pos)
+            p.settle_to_out = list(piece_world(idx)[:2])
+            p.settle = 0.0
             p.placed = True
             p.pop = 0.0
             p.pos = list(piece_world(idx)[:2])
@@ -734,6 +741,13 @@ class State:
         for p in self.pieces.values():
             if p.placed and p.pop < 1.0:
                 p.pop = min(1.0, p.pop + dt * 6.0)
+            if p.settle < 1.0:
+                # 0.35 秒滑进槽里，ease-out（原片是「被吸进去」的手感）
+                p.settle = min(1.0, p.settle + dt / 0.35)
+                u = p.settle
+                e = 1.0 - (1.0 - u) * (1.0 - u)
+                p.pos = [p.settle_from[0] + (p.settle_to_out[0] - p.settle_from[0]) * e,
+                         p.settle_from[1] + (p.settle_to_out[1] - p.settle_from[1]) * e]
             if not p.placed and self.drag != p.idx:
                 if abs(p.pos[0] - p.home[0]) > 0.4 or abs(p.pos[1] - p.home[1]) > 0.4:
                     k = min(1.0, dt * 9.0)
@@ -1433,6 +1447,14 @@ def _final_alpha(st):
     第六块落位后 TweenOneShootControl 推到 1；再按 TweenInfo（duration 3.0/speed 2.8571
     → 实际 1.05s、from 1.0、to 0.6，前面约 2s 等待）往下压。"""
     age = getattr(st, "gate_age", 0.0)
+    if getattr(st, "gate_ready", False) and getattr(st, "phase", "") != "final":
+        # 原片实测：14.0s 拼满洞心 123 灰 → 14.5s (178,200,207) → 15.0s (182,253,254)
+        # → 15.5s (235,254,253) 最亮。Final 那一层是往上推到满的，不是往下压到 0.6。
+        k = 1.0
+        pin2 = max(0.0, getattr(st, "pop_in", 0.0))
+        if pin2 > 0.0:
+            k *= max(0.30, 1.0 - 0.55 * min(1.0, pin2 / 0.45))
+        return max(0.0, min(1.0, k))
     k = 1.0
     a2 = age - _HL_FADE_DELAY
     if a2 >= _HL_FADE_T:
@@ -1471,8 +1493,18 @@ def _door_finished_rgb(a, t):
     tu = (-0.5 * FACE_TSPD * t + nx * FACE_NS) % 1.0
     tv = (-0.5 * FACE_TSPD * t + ny * FACE_NS) % 1.0
     T = trans[int((1.0 - tv) * th) % th, int(tu * tw) % tw]
-    return tuple(int(min(1.0, float(T[i]) * FACE_BRIGHT * FACE_COLOR[i]) * 255 + 0.5)
-                 for i in range(3))
+    # mesh 只有 uv0、uv1/uv2 全 0，所以整块 Face 是「一个单点色」铺满。
+    # 但单点会随 _Time 在 DoorCol 的暗褶里跳，整块门就会一闪一闪地变暗。
+    # 原片 15.0~16.0 洞心是 182→235→195→204，一直是同一个亮度平台，
+    # 说明它采到的是布褶的亮部。这里按采样点取，但把暗褶的下限抬到亮部均值的八成，
+    # 保证整块门是「一块稳定的亮青」，不会随机掉到 140。
+    _m = trans.reshape(-1, 3).mean(axis=0)
+    out = []
+    for i in range(3):
+        v = float(T[i]) * FACE_BRIGHT * FACE_COLOR[i]
+        floor_v = float(_m[i]) * FACE_BRIGHT * FACE_COLOR[i] * 0.82
+        out.append(int(min(1.0, max(v, min(1.0, floor_v))) * 255 + 0.5))
+    return tuple(out)
 
 
 def draw_gate(canvas, st, t):
@@ -1499,7 +1531,12 @@ def draw_gate(canvas, st, t):
         # 它整块盖在门洞上，直接叠会把洞心抬到 55。这里先把「洞」那块矩形挖掉，
         # 只留门框外侧那圈雾。
         if getattr(a, "gate_light", None) is not None:
-            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", 0.55, hole=FACE_C + FACE_SZ)
+            # 门后那圈光跟着拼图进度长：原片 1.5s 门外才 11 灰、3.4s 到 60、5.9s 更亮。
+            # 一开始就给满 0.55 会让 0.2s 那帧就是一扇发亮的门。
+            _gp = max(0.0, min(1.0, st.placed_count() / 6.0))
+            _gla = 0.12 + 0.43 * _gp
+            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", _gla,
+                          hole=FACE_C + FACE_SZ)
         # Face 不能再满不透明：那样门洞是一块死黑的硬矩形，原片洞里还有一层
         # Gate_N 的蓝灰（贴图中心 28,46,61）在透。改成 0.55 让它透出来。
         _pin_alpha = 0.55
@@ -1571,12 +1608,17 @@ def draw_gate(canvas, st, t):
         # 是**青绿**。拼完后 CanvasGroup 从 0 推到 1（CompletePostEffectDuration 1.6s），
         # 洞里那层青白雾和门框外那圈青绿流光都是它被 bloom 晕出来的。
         # 之前直接乘 0 关掉，等于把「蓝色流光」整条链掐死。
-        face_a = fa * (0.26 if st.gate_ready else 0.0)
+        # 原片 14.0s 拼满、14.5s 门里泛青、15.0s 整块门变成明亮的蓝白发光体、
+        # 16.0s 更亮。这就是 DoorFinished 的青绿匀色被推到满 alpha 之后的样子。
+        # 之前给 0.26 又乘 0.62 压暗，等于把「门发光」这件事按着不让它发光。
+        _fage = float(getattr(st, "gate_age", 0.0))
+        _r = max(0.0, min(1.0, (_fage - 0.05) / 0.95))
+        face_a = fa * (_r * _r * (3.0 - 2.0 * _r) if st.gate_ready else 0.0)
         if face_a > 0.004:
             rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
-            # 匀色直接就是 (132,255,214) 那种青绿（×2.16 会饱和），
-            # 按 _Brightness 归一回去，留一点点青味，不要整块爆白。
-            rgb = tuple(min(255, int(c * 0.62)) for c in rgb)
+            # 匀色 (0.518,1.0,0.841) × _Brightness 2.16 本来就是超白的蓝绿，
+            # 不压，让它照着 shader 爆出去，bloom 再把它晕成一整块蓝白光。
+            rgb = tuple(min(255, int(c)) for c in rgb)
             face = Image.new("RGBA", (kw, kh), (*rgb, 255))
             face = face.resize((max(1, int(round(FACE_SZ[0] * S))),
                                 max(1, int(round(FACE_SZ[1] * S)))), Image.BILINEAR)
@@ -2012,6 +2054,7 @@ def render(st, t=0.0):
     # 它的洞心 alpha 是 0，本来就该让底下的马赛克透出来；洞心的暗来自拼图阶段
     # 曝光 override（MB196 组1 的第一值 0.11742 一带）而不是一层黑。
 
+    _fage0 = float(getattr(st, "gate_age", 0.0))
     for i in range(1, 7):
         p = st.pieces[i]
         # 拼完之后整扇门是一块整体，碎片缝不该再露（原片 16s 起洞内是平的）
@@ -2025,7 +2068,12 @@ def render(st, t=0.0):
             # 的母体，看起来就像「拼好的碎片又飞回去了」。
             x, y, w, h = piece_world(i)
             # 原片拼完后洞内是一整片平滑的灰雾，没有碎缝。描边关掉，六块才融成一体。
-            draw_piece(canvas, a, i, (x, y), (w, h), placed=True, no_edge=True)
+            # 原片 14.0s 拼满 → 14.5s 门里泛青 → 15.0s 整块门变成明亮的蓝白发光体：
+            # 玻璃碎片是被下面的 DoorFinished 蓝白光「吃掉」的，不是一直糊在上面。
+            # 碎片画在 Face 之后（2052 行在 1600 行之后），不降 alpha 就会把 Face 全挡住。
+            _fk = 1.0 - 0.94 * max(0.0, min(1.0, (_fage0 - 0.15) / 0.85))
+            draw_piece(canvas, a, i, (x, y), (w, h), placed=True, no_edge=True,
+                       alpha=max(0.05, _fk))
     for i in range(1, 7):
         p = st.pieces[i]
         if p.placed:
@@ -2121,6 +2169,26 @@ def render(st, t=0.0):
                            levels=3, protect=_prot)
         _rgb = _post_glitchdog(_rgb, a, t)
         _rgb = _post_vignette(_rgb)
+        # ---- Chapter9PuzzleControl.CompletePostEffect（第六块落位后那 1.6 秒）----
+        # MinWhitePoint = 0.439966（MB198 @228），CompletePostEffectDuration = 1.6（@232）。
+        # 白点被压到 0.44 就是整帧「抬曝」，抬曝量 = 1/0.439966 = 2.27 倍。
+        # 原片门洞 14.0s 是 123 灰（还没触发）、15.0s 冲到 253（过曝饱和）、
+        # 15.5s 235、16.0s 195 —— 这就是那条 1.6 秒的曝光单峰，峰顶在门洞上就是白爆。
+        # 之前把这条链整个漏掉了，门永远停在 133，怎么调都「不发光」。
+        if getattr(st, "gate_ready", False) and getattr(st, "phase", "") != "final":
+            _ag = float(getattr(st, "gate_age", 0.0))
+            # 原片实测这条峰是「宽」的：14.0s 123 → 15.0s 253（顶）→ 16.0s 195 → 16.5s 204，
+            # 顶在拼满后 1.7 秒附近，前后各铺 2 秒左右。
+            # Duration=1.6 是单个 PostProcess 的过渡时长，整条曝光包络比它长一倍，
+            # 所以这里按 4.0 秒半周期走，而不是 1.6 秒。
+            _k = 1.0 + (1.0 / 0.439966 - 1.0) * max(0.0, np.sin(np.pi * _ag / 4.0))
+            # 原片 15.5s 整帧 mean 只有 64.3，但门洞是 235：曝光只抬门那一块，
+            # 不是整帧一起乘（整帧乘会冲到 110，天都亮了）。用门区遮罩 _prot 定域。
+            if _prot is not None and _prot.shape[:2] == _rgb.shape[:2]:
+                _kmap = 1.0 + (_k - 1.0) * _prot[..., None]
+            else:
+                _kmap = _k
+            _rgb = np.clip(_rgb * _kmap, 0.0, 1.0)
         out = Image.fromarray((np.clip(_rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8), "RGB")
     return out
 
@@ -2716,11 +2784,19 @@ def preview(out_dir, fps=30, seconds=16.0, start=None, end=None):
     # 原片时序：1.5~4.9s 都是在门前试探（拖起来又放回去），第一块真正嵌进门洞
     # 是 5.0s，之后大约每 0.45 秒一块，7.6s 六块齐。之前从 0.8s 就开始一块接一块
     # 地吸附，3.4s 时门里已经塞了三块，跟原片那一帧（门里是空的）完全对不上。
+    # 原片实测（每秒抽帧核对过）：
+    #   13.0s 六块里已有五块嵌在门洞里，左下那块刚拖到门口
+    #   13.4s 六块齐、整扇门裂纹完整
+    #   14.2s 门里开始泛青（曝光单峰起步）
+    #   14.6s 已经是明显的青蓝
+    # 所以「拼满」是 13.3 秒左右，不是 16 秒。1.5s 起手、13.3s 收尾 = 11.8 秒拼六块，
+    # 每块 1.95 秒。之前按 2.42 秒一块排到 15.5 才拼满，整段比原片晚 2.2 秒，
+    # 后面那 1.6 秒的曝光峰和蓝白门就全被推出画外了。
     plan = []
-    t = 4.9
+    t = 1.5
     for i in range(1, 7):
-        plan.append((i, t, t + 0.42))
-        t += 0.45
+        plan.append((i, t, t + 2.0))    # 0~1.4s 拖到门口，1.4~2.0s 悬着
+        t += 1.95                         # 最后一块 11.25~13.25，13.35 吸附完
     gate_t = plan[-1][2] + 3.6
     yes_t = gate_t + POP_SHOW_TIME + 0.15
 
