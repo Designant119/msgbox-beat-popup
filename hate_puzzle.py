@@ -834,8 +834,11 @@ def _center_lb(center, size):
     return (center[0] - size[0] / 2.0, center[1] - size[1] / 2.0)
 
 
-def _paste_center(canvas, img, center, size, key=None, alpha=1.0):
-    """按中心点贴图（真值 RectTransform 直接用）。"""
+def _paste_center(canvas, img, center, size, key=None, alpha=1.0, hole=None):
+    """按中心点贴图（真值 RectTransform 直接用）。
+
+    hole=(cx, cy, w, h) 会在贴图局部把这块矩形挖成透明，用来做
+    「门后柔光只留框外一圈」这种效果。"""
     if img is None:
         return canvas
     w = max(1, int(round(size[0] * S)))
@@ -845,6 +848,18 @@ def _paste_center(canvas, img, center, size, key=None, alpha=1.0):
         al = im.getchannel("A").point(lambda v: int(v * max(0.0, min(1.0, alpha))))
         im = im.copy()
         im.putalpha(al)
+    if hole is not None:
+        hx, hy, hw, hh = hole
+        # 世界坐标 -> 本贴图局部像素
+        lx = (hx - hw / 2.0 - (center[0] - size[0] / 2.0)) * S
+        ly = (center[1] + size[1] / 2.0 - (hy + hh / 2.0)) * S
+        hw_px = max(1, int(round(hw * S)))
+        hh_px = max(1, int(round(hh * S)))
+        mask = Image.new("L", im.size, 255)
+        ImageDraw.Draw(mask).rectangle(
+            [int(lx), int(ly), int(lx) + hw_px, int(ly) + hh_px], fill=0)
+        im = im.copy()
+        im.putalpha(ImageChops.multiply(im.getchannel("A"), mask))
     return _paste_unity(canvas, im, _center_lb(center, size))
 
 
@@ -1427,11 +1442,13 @@ def draw_gate(canvas, st, t):
         # 之前这里直接 return，把整支 Final 关掉了，所以门框一直是灰的、没有白线。
         _paste_center(canvas, getattr(a, "gate_n", None), GATEN_C, GATEN_SZ, "gaten", 0.4)
         # Gate_F_Light 是门后那圈白雾（1040x1331，中心 255@66、四周渐隐）。
-        # 必须先画：门洞中心也被它盖住，之后 Face 那一层黑把中心压回去，
-        # 只有门框外侧那圈雾留下来。原来放在最后画，直接把门洞抬到 55。
+        # 它整块盖在门洞上，直接叠会把洞心抬到 55。这里先把「洞」那块矩形挖掉，
+        # 只留门框外侧那圈雾。
         if getattr(a, "gate_light", None) is not None:
-            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", 0.62)
-        _pin_alpha = 1.0
+            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", 0.62, hole=FACE_C + FACE_SZ)
+        # Face 不能再满不透明：那样门洞是一块死黑的硬矩形，原片洞里还有一层
+        # Gate_N 的蓝灰（贴图中心 28,46,61）在透。改成 0.55 让它透出来。
+        _pin_alpha = 0.55
         kw0 = max(1, int(round(HL_SIZE[0] * S)))
         kh0 = max(1, int(round(HL_SIZE[1] * S)))
         rgb0 = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
