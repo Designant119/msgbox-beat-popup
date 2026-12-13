@@ -1482,11 +1482,16 @@ def draw_gate(canvas, st, t):
     fa = _final_alpha(st)
     if fa > 0.004:
         # Face：DoorFinished 的均匀色，RectTransform 505x713.8，不透明
-        rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
-        face = Image.new("RGBA", (kw, kh), (*rgb, 255))
-        face = face.resize((max(1, int(round(FACE_SZ[0] * S))),
-                            max(1, int(round(FACE_SZ[1] * S)))), Image.BILINEAR)
-        _paste_center(canvas, face, FACE_C, FACE_SZ, None, fa)
+        # 原片 6.0~8.0s 洞心实测 (0,5,10)(2,8,12)：拼完后洞里仍是 Gate_N 的蓝灰，
+        # 说明 Face(DoorFinished) 的 CanvasGroup 在拼完这一段还是 0，没被推上去。
+        # 之前把 fa 直接喂给 Face，整块门洞被 DoorFinished 的亮青 (181,255,255) 填满。
+        face_a = fa * 0.0
+        if face_a > 0.004:
+            rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
+            face = Image.new("RGBA", (kw, kh), (*rgb, 255))
+            face = face.resize((max(1, int(round(FACE_SZ[0] * S))),
+                                max(1, int(round(FACE_SZ[1] * S)))), Image.BILINEAR)
+            _paste_center(canvas, face, FACE_C, FACE_SZ, None, face_a)
         # Gate_F：门板（中间有洞，alpha 低），盖住 Face 的非洞区域
         _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", fa)
     return canvas
