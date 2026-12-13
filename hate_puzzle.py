@@ -1050,12 +1050,8 @@ def _mosaic_layer(w, h, t=0.0):
     ay = gSk / 50.0
     az = gSky / 25.0
     aw = gW / 50.0
-    # 材质 _NoiseMap 的 ST = scale(2,2) offset(0.5,0)，顶点阶段就乘进去了：
-    # vs_TEXCOORD0.xy = in_TEXCOORD0.xy * _NoiseMap_ST.xy + _NoiseMap_ST.zw
-    ax = ax * 2.0 + 0.5
-    ay = ay * 2.0
-    az = az * 2.0 + 0.5
-    aw = aw * 2.0
+    # 注意：u/v 在函数开头已经是 u0*2+0.5 / v0*2，_NoiseMap_ST 只乘那一次。
+    # 这里绝不能再乘第二遍，否则噪声坐标被压成 4 倍，采出来的值全乱。
     mv = 0.05 * 0.5                               # _NoiseSpeed * _NoiseMoveDirection.xy
     n1 = _sample_repeat(_noise_dome_np(), ax + t * mv, ay + t * mv)   # u_xlat0.xy
     n2 = _sample_repeat(_noise_dome_np(), az + t * mv, aw + t * mv)   # u_xlat12.xy
@@ -1170,7 +1166,7 @@ _PP_LIGHT1_DEFAULT = np.array((3.7, -3.32, 79.3), np.float32)
 _PP_ALPHA0 = 8.0
 
 
-def _piece_lit(im, idx, world_center=None, base_a=None):
+def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None):
     """shader 38 逐句：倒边法线 -> 法线图 -> 双光源 Blinn-Phong -> 边缘色/中心色混合。
 
     _CharacterOpacity=0，所以 _CharacterTex（P1..P6 的 RGB）根本不参与颜色，
@@ -1197,8 +1193,16 @@ def _piece_lit(im, idx, world_center=None, base_a=None):
     bump = _bump_np()
     if bump is not None:
         bh, bw = bump.shape[:2]
-        uu = (xs / max(1, W)) * (1.0 / max(1, W)) * bw
-        vv = (ys / max(1, H)) * (1.0 / max(1, H)) * bh
+        # _MainTex_TexelSize.zw 用的是「纹理原始像素尺寸」，不是屏幕上的显示尺寸
+        tw, th = (tex_size if tex_size else im.size)
+        # shader: t = uv * _MainTex_TexelSize.zw * _NormalMap_TexelSize.xy * _NormalMap_ST
+        #         _TexelSize.zw 是 (width, height), _NormalMap_TexelSize.xy 是 (1/bw, 1/bh)
+        #         -> t.x = uv.x * W / bw,  t.y = uv.y * H / bh
+        # 我原来写成了 uv * (1/W) * bw，等于把比例整个倒过来，采到的法线完全是错的。
+        # uv.x = xs/W  ->  t.x = xs / bw
+        # uv.y = 1 - ys/H, 纹理 v 从底数 -> 采样行 row = (1 - t.y) * bh = bh - (H-1-ys)
+        uu = (xs / float(W)) * (float(tw) / float(bw))
+        vv = (float(bh) - 1.0) - (float(th) - (ys / float(H)) * float(th))
         uu = np.broadcast_to(uu, (H, W)).astype(np.float32)
         vv = np.broadcast_to(vv, (H, W)).astype(np.float32)
         nm = cv2.remap(bump, np.ascontiguousarray(uu), np.ascontiguousarray(vv),
@@ -1269,7 +1273,7 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0,
     im = _scaled(art, w, h, ('piece', idx))
     if not grow:
         im = _piece_lit(im.copy(), idx, (left_bottom[0] + size[0] / 2.0, left_bottom[1] + size[1] / 2.0),
-                        base_a=(1.0 if placed else None))
+                        base_a=(1.0 if placed else None), tex_size=art.size)
     if grow:
         im = _grow_alpha(im, grow)
         w, h = im.size
