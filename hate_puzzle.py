@@ -1039,15 +1039,14 @@ def _mosaic_layer(w, h, t=0.0):
     light = 0.6230000257492065 * light + 1.0     # _LightBlend
 
     # ---------------- L187-208 每格噪声 -> 三角明暗 ----------------
-    # u_xlat0 = u_xlat0 / (25, 50, 25, 50) -> 格子左下角的 uv
-    # L173: u_xlat0 /= (25,50,25,50)，之后 u_xlat0.xy=(floor(skewBase*25)/25, floor(v*50)/50)
-    # shader L172: u_xlat0 = u_xlat0 / (_MosaicBlocksX, _MosaicBlocksY, _MosaicBlocksX, _MosaicBlocksY)
-    # u_xlat0 除之前是 (v*50, skb*25, skt*25, v*50)，所以除完是 (v*2, skb*0.5, skt, v)
-    # 这里没有 floor：噪声按连续 uv 采样，我原来多套了一层 floor，整片格子全偏了
-    ax = v * 2.0
-    ay = skb * 0.5
-    az = skt
-    aw = v
+    # shader L117 先做过 u_xlat0 = floor(u_xlat0.yxzw)，所以 L172 除完拿到的是
+    # 「格子左下角的 uv」，噪声是「每格采一个值」，格内没有渐变。
+    # 上一版把 floor 去掉按连续 uv 采，整片亮度变成一大块一大块的斑，三角格边界全糊，
+    # 就是那种「不规则形状」。这里把 floor 加回来。
+    ax = gSk / 25.0
+    ay = gV / 50.0
+    az = gSky / 25.0
+    aw = gW / 50.0
     mv = 0.05 * 0.5                               # _NoiseSpeed * _NoiseMoveDirection.xy
     n1 = _sample_repeat(_noise_dome_np(), ax + t * mv, ay + t * mv)   # u_xlat0.xy
     n2 = _sample_repeat(_noise_dome_np(), az + t * mv, aw + t * mv)   # u_xlat12.xy
