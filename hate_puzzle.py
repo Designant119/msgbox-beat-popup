@@ -1908,8 +1908,15 @@ def render(st, t=0.0):
         _prot = cv2.GaussianBlur(_prot, (0, 0), 10.0)
         # MB196 按阶段切 override：拼图阶段那一组只让碎片倒边那圈白线起 bloom，
         # 拼完那一组才让整块门洞过曝。
-        _th = 0.50 if not st.gate_ready else 0.35
-        _rgb = _post_bloom(_rgb, threshold=_th, radius=1.2, intensity=0.13,
+        # MB66 的 11 个 float 是 0, 1, 0.13, 0, 1, 1.2, 1, 1, 1, 0, 0.25，
+        # 但字段顺序还没解出来（BloomSettings|ShaderIDs 只给了 _Threshold/_Intensity/
+        # _BloomColor/_BlurTex 四个名字，和这 11 个数对不上）。试过把首值 0 当 threshold，
+        # 整帧 mean 直接冲到 113，说明它不是。字段表没解出来之前不猜，先用能站住的 0.50。
+        # BloomSettings 的字段串（metadata string 区 1202891）按声明顺序是
+        #   bloomColor, sampleRate, _Threshold, _Intensity, _BloomColor, _BlurTex
+        # 只有两个 float：_Threshold 和 _Intensity。MB66 里 0.13 / 1.2 正好是这一对，
+        # 我原来把 0.13 当 intensity、0.35 当 threshold，两个数都用错了位置。
+        _rgb = _post_bloom(_rgb, threshold=0.13, radius=1.2, intensity=1.2,
                            levels=4, protect=_prot)
         _rgb = _post_glitchdog(_rgb, a, t)
         _rgb = _post_vignette(_rgb)
