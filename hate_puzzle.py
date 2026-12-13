@@ -1641,10 +1641,16 @@ def _post_bloom(rgb01, threshold=0.35, radius=1.2, intensity=0.13,
     for i in range(max(1, levels)):
         nw, nh = max(1, w >> (i + 1)), max(1, h >> (i + 1))
         cur = cv2.resize(cur, (nw, nh), interpolation=cv2.INTER_AREA)
-        # 每级半径按 2^i 放大，保持世界空间模糊尺度一致（Unity 逐级降采样的做法）
-        sig = max(0.55, radius * (2.0 ** i))
+        # shader 6e7fd81e 的 9-tap 偏移是固定的 (_Radius + 1) 个纹素，不随级数变。
+        # 尺度是靠降采样（分辨率减半）自然放大的，我原来按 2^i 放大 sigma，
+        # 等于在每一级又额外糊一遍，高级才会散成一大团光。这里改成固定 sigma。
+        sig = max(0.55, radius)
         cur = cv2.GaussianBlur(cur, (0, 0), sigmaX=sig, sigmaY=sig)
         acc = cur.copy() if acc is None else cv2.resize(acc, (nw, nh), interpolation=cv2.INTER_LINEAR) + cur
+    # 四级分量是「同一层能量在不同尺度上的分解」，直接相加会把总能量放大到 4 倍
+    # （实测 +intensity 1.2 时整帧 mean 冲到 42.85，原片 30）。这里按级数取平均，
+    # 保证分解前后亮度守恒，这是多级 blur 的标准做法。
+    acc = acc / float(max(1, levels))
     blur = cv2.resize(acc, (w, h), interpolation=cv2.INTER_LINEAR)
 
     t = float(np.clip(intensity - 1.0, 0.0, 1.0))
