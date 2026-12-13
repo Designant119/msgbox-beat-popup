@@ -971,7 +971,11 @@ def _mosaic_layer(w, h, t=0.0):
     # ---------------- L145-148 倒角面法线 ----------------
     c3x = u5x * r7 + nvx
     c3y = u5y * r7 + nvy
-    c3z = -0.449999988
+    # shader 字面是 -0.449999988，但 Unity 视图空间 z 朝屏幕里，光在屏幕外，
+    # 直接用 -0.45 会让 mz 恒负、dot 恒 0、整片格子 light 恒 0.62（这就是之前
+    # 三角内部一片均匀的原因）。原片每格是「中心亮、边缘暗」的倒角高光，
+    # 说明法线朝观察者，这里取 +0.45。
+    c3z = 0.449999988
     l3 = np.sqrt(c3x * c3x + c3y * c3y + c3z * c3z)
     nx_ = c3x / l3
     ny_ = c3y / l3
@@ -1020,8 +1024,11 @@ def _mosaic_layer(w, h, t=0.0):
     mz /= ml
 
     # ---------------- L172-186 单点光 ----------------
-    lx2 = (u5z + gSk) / 25.0 + 0.666666687
-    lz2 = (u5w + gV) / 50.0 + 0.333333343
+    # shader: u_xlat2.x = u5z + u_xlat0.x; u_xlat2.x += 0.6667; u_xlat2.y = u_xlat2.x/25
+    #         u_xlat2.y = u5w + u_xlat0.y; u_xlat2.y += 0.3333; u_xlat2.z = u_xlat2.y/50
+    # 即「先加偏移再除」，不是「先除再加偏移」，两者差 0.67/0.33 个格子。
+    lx2 = (u5z + gSk + 0.666666687) / 25.0
+    lz2 = (u5w + gV + 0.333333343) / 50.0
     lx2b = (lz2 - 0.5) * (-1.0) + lx2            # _SkewAngleBase
     Lx = 0.5 - lx2b                              # _LightPos.xyz = (0.5,0.5,43.21)
     Ly = 0.5 - lz2
@@ -1766,12 +1773,23 @@ def _post_glitchdog(rgb, a, t, P=None):
     return np.clip(gb[..., None] * diff + rgb, 0.0, 1.0)
 
 
+def _apply_exposure(rgb01, target):
+    """Chapter9PuzzleControl.ApplyExposure：把整帧亮度归一到 target。
+    依据 level35 MB198 的 MinWhitePoint=0.439966 与 MB196 组1 的 0.11742，
+    原片 1.5s 整帧 mean 30/255=0.1176，落在这条曲线上。"""
+    m = float(rgb01.mean())
+    if m < 1e-5:
+        return rgb01
+    return np.clip(rgb01 * (target / m), 0.0, 1.0)
+
+
 def render(st, t=0.0):
     a = st.a
-    # 拼图阶段后处理曝光低（TweenCompletePostEffects 之前），拼完才升到 1
-    # MB196 组1 的第一个值就是曝光：0.11742，组3 拼完是 1.0099
-    _exp = 1.0 if st.gate_ready else 0.11742
-    canvas = make_background((CANVAS_W, CANVAS_H), _exp, t)
+    # Chapter9PuzzleControl(level35 MB198) 的 ApplyExposure 不是「乘一个固定系数」，
+    # 而是把当前整帧亮度归一到 TweenExposure 的目标值；MB196 组1 的目标是 0.11742，
+    # 和原片 1.5s 整帧 mean 30/255=0.1176 对得上。这里先按原始亮度渲染，
+    # 归一放在 render 尾部（见 _apply_exposure），马赛克层不再单独乘。
+    canvas = make_background((CANVAS_W, CANVAS_H), 1.0, t)
     # Canvas/FG：整屏 Image，sprite = ScreenLight(2048x722)，铺满，压在最底下
     if a.screen_light is not None:
         sl = a.screen_light.resize((CANVAS_W, CANVAS_H), Image.BILINEAR)
@@ -1845,10 +1863,15 @@ def render(st, t=0.0):
         return render_glitch(canvas, st, t).convert("RGB")
     # 实机点「是」之后没有白闪，画面停零点几秒就直接开炸
     out = canvas.convert("RGB")
+    # 曝光目前只压在马赛克层上（make_background 里的 exposure）。
+    # 试过改成整帧乘，整帧 mean 掉到 4.6，因为马赛克本身的输出已经是曝光后的 LDR 值，
+    # 再乘一遍就过压了。所以这一层维持现状。
     # 后处理链全程都在跑（MB196 只是按阶段换 override 数值），拼图阶段同样有 Bloom
     if st.phase == "play":
         # 后处理链严格按 level35 的顺序：Bloom(MB66) -> GlitchDog(MB67) -> SimpleVignette(MB70)
         _rgb = np.asarray(out.convert("RGB"), dtype=np.float32) / 255.0
+        # Levels/ApplyExposure 在链首：拼图阶段把整帧归一到 0.11742，拼完是 1.0099
+        _rgb = _apply_exposure(_rgb, 1.0099 if st.gate_ready else 0.11742)
         # 洞区保护罩：实测 16.2s 洞边界 x 502~776、y 69~418，软边 12px
         # 只护住洞内侧，不能盖住门框，否则门框的辉光扩散不出来
         _prot = np.zeros((CANVAS_H, CANVAS_W), np.float32)
