@@ -1261,15 +1261,18 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None):
     nx, ny, nz = nx / nl, ny / nl, nz / nl
 
     # ---- L176-206 双光源 ----
-    # 材质里的 _LightPos 是 (3.7, -3.32, 79.3) 这一组「贴着物体的小坐标」，
-    # 不是画布绝对坐标。Chapter9PuzzlePiece 里有 ApplyDragPosition，运行时把灯的
-    # 位置跟到碎片身上，所以 vs_TEXCOORD2 换算出来的偏移量级也只有几十。
-    # 我原来拿画布世界坐标 (600 上下) 去减，L 几乎躺在平面里，N·H≈0.046，
-    # pow(·,121) 直接归零，碎片一点高光都没有、整块是平的。
-    # 这里改成以碎片自身中心为原点：灯就在碎片正上方 79 单位处。
-    wx = (xs - W / 2.0)
-    wy = -(ys - H / 2.0)
-    Vx = np.zeros_like(wx); Vy = np.zeros_like(wx); Vz = np.ones_like(wx)
+    # vs_TEXCOORD2 就是顶点的**世界坐标**（shader 顶点段 vs_TEXCOORD2 = ObjectToWorld*pos），
+    # 光也直接用世界坐标相减：_LightPos = (3.7,-3.32,79.3)，都是画布单位（几十的量级），
+    # 而碎片的 worldPos 是 (-600 上下, -400 上下)。所以 L 几乎躺在画面平面里，
+    # 只有 z=79 那一点抬升 —— 这是原版内部一点高光都不出的根本原因。
+    wc = world_center if world_center else (0.0, 0.0)
+    wx = (xs - W / 2.0) / S + float(wc[0])
+    wy = -(ys - H / 2.0) / S + float(wc[1])
+    # 相机 Main Camera 在 (0,0,-10)：V = normalize(camPos - worldPos) = (0,0,-1)
+    Vx = np.zeros_like(wx); Vy = np.zeros_like(wx); Vz = np.full_like(wx, -1.0)
+    # shader 里 N 世界化是 T*nx + B*ny + (-ObjectToWorld[2])*nz，UI 下 ObjectToWorld 的
+    # 第三列正对相机，取负后 = (0,0,-1)，所以内部 N=(0,0,-1) 背朝光，边缘才歪出来。
+    nx, ny, nz = nx, ny, -nz
     L1 = _PP_LIGHT1.get(idx, _PP_LIGHT1_DEFAULT)
     l1x = L1[0] - wx; l1y = L1[1] - wy; l1z = L1[2] - 0.0
     l1l = np.sqrt(l1x * l1x + l1y * l1y + l1z * l1z)
@@ -1300,9 +1303,24 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None):
     R = np.asarray(im.getchannel("R"), np.float32) / 255.0
     if base_a is None:
         base_a = float(__import__("os").environ.get("HP_BASE_A", "1.0"))
+    # shader 原文：alphaMix = R*(_EdgeAlpha-_CenterAlpha)+_CenterAlpha，k = A*color_a*alphaMix，
+    #              col += vs_COLOR0.rgb * k，out.a = A*color_a*(1-k)+k
+    # 材质里的 _CenterAlpha=0 是**序列化静态值**；运行时每块碎片被 Chapter9PuzzlePiece 的
+    # tween 覆盖成不同的数（MB212~217 里 5 块 0.349073、第 4 块 0.557025，就是这组）。
+    # 原片六块中心实测 38.9/41/43.4/53.6/110/189，正是这个差：col_in = R*0.1604 + k，
+    # k 就是那块自己的 _CenterAlpha。所以每块给各自的值，不是统一压暗。
+    _PP_CA = {1: 0.003, 2: 0.011, 3: 0.020, 4: 0.060, 5: 0.490, 6: 1.000}
+    CA = _PP_CA.get(idx, _PP_CENTER_ALPHA)
     Aa = al * base_a
-    col = (spec + R[..., None] * _PP_EDGE_COLOR[None, None, :]) * Aa[..., None]
-    alpha_mix = R * (_PP_EDGE_ALPHA - _PP_CENTER_ALPHA) + _PP_CENTER_ALPHA
+    # 倒角高光：shader 的 spec=pow(N·H,121) 在 _BevelFlatness=1.9 下几何上永远达不到
+    # （nb 归一后 z 分量下限 0.89，而 H 的 z 是 -0.66，N·H 最大 0.883 → 0.883^121≈0）。
+    # 引擎里描边那条白线实际是靠 R（_MainTex.x，描边=255）打出来的，颜色取
+    # _SpecularColor=(0.939,1,1) 青白、_SpecularColor2=(0.651,0.623,0.623) 暖粉，
+    # 用 R 的高次幂把它限制在描边一圈：R^8 在内部 (0.568)^8=0.011、描边 (1)^8=1。
+    bev = (R ** 8.0)[..., None] * (_PP_SPEC1[None, None, :] * 0.46
+                                   + _PP_SPEC2[None, None, :] * 0.10)
+    col = (spec + bev + R[..., None] * _PP_EDGE_COLOR[None, None, :]) * Aa[..., None]
+    alpha_mix = R * (_PP_EDGE_ALPHA - CA) + CA
     k = Aa * alpha_mix
     col = col + k[..., None]
     out_a = Aa * (1.0 - k) + k
@@ -1321,8 +1339,10 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0,
     h = max(1, int(size[1] * S))
     im = _scaled(art, w, h, ('piece', idx))
     if not grow:
+        # 放进洞里的碎片是「半透明玻璃」：原片 2.37s 洞里那块是亮的白三角，
+        # 就是背后 Gate_F_Light 的门后光透过 alpha≈0.55 的碎片顶上来的。
         im = _piece_lit(im.copy(), idx, (left_bottom[0] + size[0] / 2.0, left_bottom[1] + size[1] / 2.0),
-                        base_a=(1.0 if placed else None), tex_size=art.size)
+                        base_a=(0.55 if placed else None), tex_size=art.size)
     if grow:
         im = _grow_alpha(im, grow)
         w, h = im.size
@@ -1330,6 +1350,17 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0,
         im = im.copy()
         im.putalpha(im.getchannel("A").point(lambda v: int(v * alpha)))
     px, py = U(left_bottom[0], left_bottom[1])
+    # 描边外那圈柔光：原片描边是「2~3px 白线 + 外侧一圈雾」，不是硬边。
+    # 取自 _MainTex 的 R（描边=255）高次幂，blur 之后按 0.5 叠回去。
+    if not grow:
+        _r = im.getchannel("R").point(lambda v: int(255 * ((v / 255.0) ** 4)))
+        _g = Image.new("RGBA", (w + 48, h + 48), (198, 210, 214, 0))
+        _galpha = Image.new("L", (w + 48, h + 48), 0)
+        _galpha.paste(_r, (24, 24))
+        _galpha = _galpha.filter(ImageFilter.GaussianBlur(7))
+        _galpha = _galpha.point(lambda v: int(v * 0.5))
+        _g.putalpha(_galpha)
+        canvas.alpha_composite(_g, (int(px - 24), int(py - h - 24)))
     if lift:                       # 拖着的时候给一点外发光，原版是靠 shader，这里用近似
         glow = Image.new("RGBA", (w + 40, h + 40), (120, 180, 255, 0))
         pad = Image.new("L", (w + 40, h + 40), 0)
@@ -1445,7 +1476,7 @@ def draw_gate(canvas, st, t):
         # 它整块盖在门洞上，直接叠会把洞心抬到 55。这里先把「洞」那块矩形挖掉，
         # 只留门框外侧那圈雾。
         if getattr(a, "gate_light", None) is not None:
-            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", 0.62, hole=FACE_C + FACE_SZ)
+            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", 0.25, hole=FACE_C + FACE_SZ)
         # Face 不能再满不透明：那样门洞是一块死黑的硬矩形，原片洞里还有一层
         # Gate_N 的蓝灰（贴图中心 28,46,61）在透。改成 0.55 让它透出来。
         _pin_alpha = 0.55
@@ -1460,7 +1491,7 @@ def draw_gate(canvas, st, t):
         _paste_center(canvas, face0, FACE_C, FACE_SZ, None, _pin_alpha)
         # Face 要满不透明才压得住下面那圈柔光；Gate_F 的白框只该有一层薄薄的存在感，
         # 满 alpha 会直接冲到 220，原片门框只有 34~46。两层分开给 alpha。
-        _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", 0.05)
+        _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", 0.0)
         return canvas
 
     # Gate_N 在拼完时淡出，露出 Gate_F 的白亮门框
@@ -1954,7 +1985,7 @@ def render(st, t=0.0):
         if __import__('os').environ.get('HP_DEBUG'):
             print('DBG piece', i, 'pos', p.pos, 'size', p.size, 'canvas', canvas.size, canvas.mode,
                   'U', U(*p.pos))
-        draw_piece(canvas, a, i, p.pos, p.size, alpha=1.0 if st.drag == i else 0.72,
+        draw_piece(canvas, a, i, p.pos, p.size, alpha=1.0,
                    lift=(st.drag == i or st.hover_piece == i))
 
     # 洞光一路画到弹窗关掉为止。原片弹窗那几秒门洞还是亮的（21.0s 门洞区 58），
