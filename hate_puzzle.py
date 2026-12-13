@@ -1494,8 +1494,11 @@ def draw_gate(canvas, st, t):
         _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", 0.0)
         return canvas
 
-    # Gate_N 在拼完时淡出，露出 Gate_F 的白亮门框
-    fade = max(0.0, 1.0 - st.gate_lit)
+    # 门框本体是 Gate_N：贴图边框 (46,46,46)@255、中心是 (28,46,61) 的暗蓝灰。
+    # 原片 7.8s 门框是**一条深黑细线**加外面一圈白雾，说明 Gate_N 拼完后不但没淡出，
+    # 反而是它把门板压成黑的。之前用 1-gate_lit 让它淡到 0，门框就变成 Gate_F 的白板
+    # 了，所以「我的门怎么变了」。
+    fade = max(0.0, min(1.0, 0.46 + 0.26 * st.gate_lit))
     if fade > 0.01:
         _paste_center(canvas, getattr(a, "gate_n", None), GATEN_C, GATEN_SZ, "gaten", fade)
 
@@ -1517,12 +1520,20 @@ def draw_gate(canvas, st, t):
         px, py = U(*_center_lb(HL_CENTER, HL_SIZE))
         layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
         layer.paste(body, (int(px), int(py)))
-        # HL 贴图 938x1248.5 比门洞(505x713.8)大一圈，底部会溢到门外，
-        # 原片门外没有这块彩条。按门洞矩形裁一刀（只在洞内加色）。
-        mx0, my0 = U(FACE_C[0] - FACE_SZ[0] / 2.0, FACE_C[1] + FACE_SZ[1] / 2.0)
-        mx1, my1 = U(FACE_C[0] + FACE_SZ[0] / 2.0, FACE_C[1] - FACE_SZ[1] / 2.0)
+        # HL 的 s=smoothstep((r-0.2)/0.15) 让 DoorCol 流纹从中心往外渐入、0.35 半径外全量，
+        # 那圈流纹就是「拼完之后门里往外涌的彩光」。但贴图 938x1248.5 比门板
+        # (Gate_F 2153.5x1414.26) 还高，直接铺会溢出画面底部出一条彩带。
+        # 游戏里它挂在 Gate(132) 下，被门板矩形裁住 —— 按 Gate_F 的矩形裁。
+        # 只保留「门洞外扩 70px」这一圈。原片 7.8s 有彩光的位置全在这一圈里
+        # （框外 y=60 是 (118,147,152)、x=500 y=300 是 (165,181,183)），
+        # 再往外画面底部是没有光的 —— 那里是 HL 贴图 r>0.35 的满强度流纹，
+        # 游戏里被门板挡掉，我这边会溢成一条彩带。
+        fx0, fy0 = U(FACE_C[0] - FACE_SZ[0] / 2.0, FACE_C[1] + FACE_SZ[1] / 2.0)
+        fx1, fy1 = U(FACE_C[0] + FACE_SZ[0] / 2.0, FACE_C[1] - FACE_SZ[1] / 2.0)
+        pad = 70
         msk = Image.new("L", canvas.size, 0)
-        ImageDraw.Draw(msk).rectangle([int(mx0), int(my0), int(mx1), int(my1)], fill=255)
+        ImageDraw.Draw(msk).rectangle([int(fx0) - pad, int(fy0) - pad,
+                                       int(fx1) + pad, int(fy1) + pad], fill=255)
         layer.putalpha(ImageChops.multiply(layer.getchannel("A"), msk))
         canvas = _add_premul(canvas, layer, max(0.0, min(1.0, st.gate_pop)))
 
@@ -1533,15 +1544,22 @@ def draw_gate(canvas, st, t):
         # 原片 6.0~8.0s 洞心实测 (0,5,10)(2,8,12)：拼完后洞里仍是 Gate_N 的蓝灰，
         # 说明 Face(DoorFinished) 的 CanvasGroup 在拼完这一段还是 0，没被推上去。
         # 之前把 fa 直接喂给 Face，整块门洞被 DoorFinished 的亮青 (181,255,255) 填满。
-        face_a = fa * 0.0
+        # DoorFinished 的匀色 = DoorCol 采样 × _Brightness 2.16 × vs_COLOR0(0.518,1.0,0.841)，
+        # 是**青绿**。拼完后 CanvasGroup 从 0 推到 1（CompletePostEffectDuration 1.6s），
+        # 洞里那层青白雾和门框外那圈青绿流光都是它被 bloom 晕出来的。
+        # 之前直接乘 0 关掉，等于把「蓝色流光」整条链掐死。
+        face_a = fa * (0.26 if st.gate_ready else 0.0)
         if face_a > 0.004:
             rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
+            # 匀色直接就是 (132,255,214) 那种青绿（×2.16 会饱和），
+            # 按 _Brightness 归一回去，留一点点青味，不要整块爆白。
+            rgb = tuple(min(255, int(c * 0.62)) for c in rgb)
             face = Image.new("RGBA", (kw, kh), (*rgb, 255))
             face = face.resize((max(1, int(round(FACE_SZ[0] * S))),
                                 max(1, int(round(FACE_SZ[1] * S)))), Image.BILINEAR)
             _paste_center(canvas, face, FACE_C, FACE_SZ, None, face_a)
-        # Gate_F：门板（中间有洞，alpha 低），盖住 Face 的非洞区域
-        _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", fa)
+        # Gate_F 是白色门板（253,250,255），拼完段它只能留一点点，否则门框是白的。
+        _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", fa * 0.06)
     return canvas
 
 
@@ -2034,7 +2052,14 @@ def render(st, t=0.0):
         # 门洞却还亮着，分布整个反掉。这里改成：先把马赛克的加色贡献减出来，
         # 其它层乘 0.4（MB198 偏移 208 那个 float，拼图阶段的整屏亮度），
         # 再把马赛克原样加回去。
-        _EXP = 1.0 if st.gate_ready else 1.0
+        # ApplyExposure 的尖峰：MB198 里 MinWhitePoint=0.43997、CompletePostEffectDuration=1.6，
+        # 拼完那一刻整屏被推亮再回落（原片 7.2s 门框外 62、7.8s 118、8.1s 回到 91，
+        # 正是 1.6 秒的一条单峰曲线）。不乘这一段，门外那圈雾永远起不来。
+        _EXP = 1.0
+        if st.gate_ready:
+            age = float(getattr(st, "gate_age", 0.0))
+            if 0.0 < age < 1.6:
+                _EXP = 1.0 + 0.88 * math.sin(math.pi * (age / 1.6))
         _mp = _mosaic_premul(CANVAS_W, CANVAS_H, t)
         # 碎片和门是不透明的，它们盖住的地方 canvas 比 mp 还暗，说明马赛克没露出来。
         # 直接把 mp 原样加回去会让马赛克的亮度「穿透」碎片（实测碎片内部从 0 抬到 20）。
@@ -2046,6 +2071,12 @@ def render(st, t=0.0):
         _prot = np.zeros((CANVAS_H, CANVAS_W), np.float32)
         _prot[69:419, 502:777] = 1.0
         _prot = cv2.GaussianBlur(_prot, (0, 0), 10.0)
+        # ApplyExposure 的尖峰只把「门框外那圈雾」抬上去；洞内原片 7.8s 洞心仍是
+        # (23,28,33)，说明洞区不吃这一档。用同一张洞区保护罩把抬升抹回洞里。
+        if _EXP > 1.001:
+            _w = (_prot * 0.88)[..., None]
+            _rgb = _rgb * (1.0 - _w) + np.clip((_rgb - _mp) / max(_EXP, 1e-6) + _mp,
+                                               0.0, 1.0) * _w
         # MB196 按阶段切 override：拼图阶段那一组只让碎片倒边那圈白线起 bloom，
         # 拼完那一组才让整块门洞过曝。
         # MB66 的 11 个 float 是 0, 1, 0.13, 0, 1, 1.2, 1, 1, 1, 0, 0.25，
