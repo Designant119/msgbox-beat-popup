@@ -2144,7 +2144,14 @@ def render(st, t=0.0):
         if __import__('os').environ.get('HP_DEBUG'):
             print('DBG piece', i, 'pos', p.pos, 'size', p.size, 'canvas', canvas.size, canvas.mode,
                   'U', U(*p.pos))
-        draw_piece(canvas, a, i, p.pos, p.size, alpha=1.0,
+        # ---- 静止碎片是半透明玻璃，被拖起的那块才是不透明的 ----
+        # shader 里 A = _MainTex.w * vs_COLOR0.w，vs_COLOR0 就是 Image.color，
+        # Chapter9PuzzlePiece.OnBeginDrag → TryBeginDrag → ApplyDragPosition
+        # 会把那块碎片举起来（要看清），OnEndDrag 之后落回去又变回玻璃。
+        # 原片 1.5s 六块中心分别是 102/38.7/119.7/43.2/53.3/180.5，差出五倍，
+        # 材质、贴图、CenterAlpha 都只有两档，能差出五倍的只有 color.a 这一条。
+        _drag_a = 1.0 if (st.drag == i or st.hover_piece == i or getattr(p, "lift", 0.0) > 0.35) else 0.45
+        draw_piece(canvas, a, i, p.pos, p.size, alpha=_drag_a,
                    lift=(st.drag == i or st.hover_piece == i))
 
     # 洞光一路画到弹窗关掉为止。原片弹窗那几秒门洞还是亮的（21.0s 门洞区 58），
