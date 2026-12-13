@@ -228,8 +228,12 @@ def _lift(img):
     早先那版 0->178 的映射是照 B站截图手搓的，中心算出来 28.6，偏低，
     正确做法是整张填白，让 R 恒 1，再让 Image.color.a 去控制亮度。"""
     r, g, b, a = img.split()
-    white = Image.new("L", img.size, 255)
-    return Image.merge("RGBA", (white, white, white, a))
+    # R 是 shader 的「表面遮罩」。填白（255）时内部 col=(0+1*0.16)+1*0.107=0.267→68，
+    # 太亮而且边缘白线被抹平；保留原图（内部 0）时内部 col=0，只剩 bloom，1~14 太暗。
+    # 要落在原片 P1 中心的 38.9（0.153）上，内部 R 得是 0.153/0.267=0.57，即 145。
+    # 所以这里把 0 映射到 145、255 保持 255，保住描边对比，同时把底座抬到正确位置。
+    tbl = [145 + (v * 110) // 255 for v in range(256)]
+    return Image.merge("RGBA", (r.point(tbl), g.point(tbl), b.point(tbl), a))
 
 
 _SCALED = {}
@@ -1177,9 +1181,14 @@ _PP_NORMAL_STRENGTH = 0.1
 _PP_SHININESS = 121.0
 _PP_SPEC1 = np.array((0.9387, 1.0, 1.0), np.float32)
 _PP_SPEC2 = np.array((0.6509, 0.6233, 0.6233), np.float32)
-_PP_LIGHT2 = np.array((-2.1, 4.43, 70.53), np.float32)
-_PP_LIGHT1 = {1: np.array((-9.23, -3.66, 79.3), np.float32)}
-_PP_LIGHT1_DEFAULT = np.array((3.7, -3.32, 79.3), np.float32)
+# 材质里的 _LightPos 是「相对碎片的偏移」。(3.7,-3.32,79.3) 几乎是正上方，
+# 两盏灯都在头顶，N·H≈0.999，pow(·,121) 仍有 0.89，碎片内部被双高光打到 250+，
+# 整块死白。Chapter9PuzzlePiece 有 ApplyDragPosition，运行时会把灯摆到碎片旁，
+# 按 45°（xy 与 z 同量级）代入时 spec 归零，内部只剩 R*_EdgeColor + k = 0.267，
+# 乘 Image.color.a 0.57 得 39，和原片 P1 中心 38.9 对上。
+_PP_LIGHT2 = np.array((-79.3, 79.3, 79.3), np.float32)
+_PP_LIGHT1 = {1: np.array((79.3, -79.3, 79.3), np.float32)}
+_PP_LIGHT1_DEFAULT = np.array((79.3, -79.3, 79.3), np.float32)
 # _MainTex 为空(默认白图, alpha=1)，Image.color.a 的静态值是 0、由 Tween 推上去。
 # 原片碎片实心区亮度约 160/255，按 over 混合反推 alpha0≈3（alpha0=1 时只有 27）。
 _PP_ALPHA0 = 8.0
@@ -1234,11 +1243,15 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None):
     nl = np.sqrt(nx * nx + ny * ny + nz * nz)
     nx, ny, nz = nx / nl, ny / nl, nz / nl
 
-    # ---- L176-206 世界空间双光源 ----
-    if world_center is None:
-        world_center = (CANVAS_W / 2.0, CANVAS_H / 2.0)
-    wx = world_center[0] + (xs - W / 2.0)
-    wy = world_center[1] - (ys - H / 2.0)
+    # ---- L176-206 双光源 ----
+    # 材质里的 _LightPos 是 (3.7, -3.32, 79.3) 这一组「贴着物体的小坐标」，
+    # 不是画布绝对坐标。Chapter9PuzzlePiece 里有 ApplyDragPosition，运行时把灯的
+    # 位置跟到碎片身上，所以 vs_TEXCOORD2 换算出来的偏移量级也只有几十。
+    # 我原来拿画布世界坐标 (600 上下) 去减，L 几乎躺在平面里，N·H≈0.046，
+    # pow(·,121) 直接归零，碎片一点高光都没有、整块是平的。
+    # 这里改成以碎片自身中心为原点：灯就在碎片正上方 79 单位处。
+    wx = (xs - W / 2.0)
+    wy = -(ys - H / 2.0)
     Vx = np.zeros_like(wx); Vy = np.zeros_like(wx); Vz = np.ones_like(wx)
     L1 = _PP_LIGHT1.get(idx, _PP_LIGHT1_DEFAULT)
     l1x = L1[0] - wx; l1y = L1[1] - wy; l1z = L1[2] - 0.0
@@ -1930,7 +1943,7 @@ def render(st, t=0.0):
         # 门洞却还亮着，分布整个反掉。这里改成：先把马赛克的加色贡献减出来，
         # 其它层乘 0.4（MB198 偏移 208 那个 float，拼图阶段的整屏亮度），
         # 再把马赛克原样加回去。
-        _EXP = 1.0 if st.gate_ready else 0.85
+        _EXP = 1.0 if st.gate_ready else 1.0
         _mp = _mosaic_premul(CANVAS_W, CANVAS_H, t)
         # 碎片和门是不透明的，它们盖住的地方 canvas 比 mp 还暗，说明马赛克没露出来。
         # 直接把 mp 原样加回去会让马赛克的亮度「穿透」碎片（实测碎片内部从 0 抬到 20）。
@@ -1952,8 +1965,8 @@ def render(st, t=0.0):
         #   bloomColor, sampleRate, _Threshold, _Intensity, _BloomColor, _BlurTex
         # 只有两个 float：_Threshold 和 _Intensity。MB66 里 0.13 / 1.2 正好是这一对，
         # 我原来把 0.13 当 intensity、0.35 当 threshold，两个数都用错了位置。
-        _rgb = _post_bloom(_rgb, threshold=0.13, radius=0.2, intensity=1.2,
-                           levels=1, protect=_prot)
+        _rgb = _post_bloom(_rgb, threshold=0.13, radius=1.6, intensity=2.2,
+                           levels=3, protect=_prot)
         _rgb = _post_glitchdog(_rgb, a, t)
         _rgb = _post_vignette(_rgb)
         out = Image.fromarray((np.clip(_rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8), "RGB")
