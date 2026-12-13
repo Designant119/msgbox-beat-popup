@@ -245,6 +245,23 @@ def _lift(img):
 # 正好贴住原片碎片内部那层灰白（P1 实测 102、P6 190 那两块是鼠标悬停态）。
 _PP_CHAR_OP = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0, 6: 0.0}
 
+_PP_SNAP_DUR = 1.009832   # MB212 @100 snapDuration
+
+
+def _placed_base_a(p=1.0):
+    """碎片进洞后那层 base_a。
+
+    shader 里 alpha 只由 A = MainTex.w * COLOR0.w 决定，材质里没有第二条路。
+    碎片在门外是 1.0（透明玻璃也看得清），进洞后被门后的光「托」着看，
+    原片 5.9s 洞内上/下是 (38,44,48)/(49,55,60)，是半透明玻璃压出来的。
+    0.55 这个落点本身没错，错的是它一落位就瞬间从 1.0 跳到 0.55，
+    看起来就是「拼上去啪一下暗掉」。Chapter9PuzzlePiece 的 snapDuration
+    是 1.009832 秒的缓动，alpha 应该跟着这条缓动一起走。
+    """
+    e = max(0.0, min(1.0, p if not hasattr(p, 'settle') else p.settle))
+    e = 1.0 - (1.0 - e) * (1.0 - e)          # ease-out，和位置那条同一条曲线
+    return 1.0 - 0.45 * e
+
 _TRI_FACE = 0.6267
 _TRI_GRID = 0.2065
 _TRI_GLOW = 0.9592
@@ -757,7 +774,11 @@ class State:
                 p.pop = min(1.0, p.pop + dt * 6.0)
             if p.settle < 1.0:
                 # 0.35 秒滑进槽里，ease-out（原片是「被吸进去」的手感）
-                p.settle = min(1.0, p.settle + dt / 0.35)
+                # snapDuration 的真值：MB212 @100 = 1.009832 秒。
+                # 原来写 0.35，「被吸进去」那一下太快，而且下面 base_a 是从
+                # 1.0 直接跳到 0.55，碎片落到门上的瞬间会「啪」一下暗掉。
+                # 游戏里这一秒是缓过去的，alpha 跟着一起缓。
+                p.settle = min(1.0, p.settle + dt / _PP_SNAP_DUR)
                 u = p.settle
                 e = 1.0 - (1.0 - u) * (1.0 - u)
                 p.pos = [p.settle_from[0] + (p.settle_to_out[0] - p.settle_from[0]) * e,
@@ -1419,7 +1440,7 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
 
-def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0, placed=False, no_edge=False):
+def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0, placed=False, no_edge=False, snap_p=1.0):
     art = a.pieces[idx - 1]
     if art is None:
         return
@@ -1430,7 +1451,7 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0,
         # 放进洞里的碎片是「半透明玻璃」：原片 2.37s 洞里那块是亮的白三角，
         # 就是背后 Gate_F_Light 的门后光透过 alpha≈0.55 的碎片顶上来的。
         im = _piece_lit(im.copy(), idx, (left_bottom[0] + size[0] / 2.0, left_bottom[1] + size[1] / 2.0),
-                        base_a=(1.0 if no_edge else 0.55) if placed else None,
+                        base_a=(1.0 if no_edge else _placed_base_a(snap_p)) if placed else None,
                         tex_size=art.size,
                         no_edge=no_edge)
     if grow:
@@ -2123,8 +2144,14 @@ def render(st, t=0.0):
         # 拼完之后整扇门是一块整体，碎片缝不该再露（原片 16s 起洞内是平的）
         if p.placed and st.phase != "final":
             x, y, w, h = piece_world(i)
+            # 吸附那 1.009832 秒里，碎片要真的从抬起的位置滑进槽，
+            # 而不是从栖位「瞬移」到槽（瞬移看起来就是啪一下没了 + 啪一下暗了）。
+            # p.pos 在 update 里已经按 ease-out 从 settle_from 插到 settle_to_out。
+            if getattr(p, "settle", 1.0) < 1.0 and p.pop < 1.0:
+                x, y = p.pos
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
-            draw_piece(canvas, a, i, (x, y), (w * k, h * k), placed=True)
+            draw_piece(canvas, a, i, (x, y), (w * k, h * k), placed=True,
+                       snap_p=getattr(p, "settle", 1.0))
         if p.placed and st.gate_ready and st.phase != "final":
             # 拼完的碎片必须留在洞里（原片 5.0s 是一块、7.2s 两块、7.8s 三块，
             # 一块块叠进门里），不能回原位。之前这里在 home 位置补了一份 alpha 0.42
