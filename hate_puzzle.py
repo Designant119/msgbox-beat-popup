@@ -1453,9 +1453,14 @@ def _gate_hl_body(a, bw, bh, now):
 
     s = np.clip((r - 0.20) / 0.15, 0.0, 1.0)
     s = s * s * (3.0 - 2.0 * s)
-    rgb = base_rgb + (T - base_rgb) * s[:, :, None]
+    # shader 是 col = mix(base, T, s)，rgb 和 a 都要 mix；之前 a 少这一层
+    rgb = base_rgb + (T[:, :, :3] - base_rgb) * s[:, :, None]
+    T_a = T[:, :, 3] if T.shape[2] > 3 else np.float32(1.0)
+    col_a = base_a + (T_a - base_a) * s
+    # pass 状态 rtBlend0: srcBlend=5(SrcAlpha) destBlend=1(One)，即 Blend SrcAlpha One
+    # 所以最终贡献 = rgb * a，alpha 必须参与，_Brightness 对两者都乘
     out_rgb = np.clip(rgb * 1.75, 0.0, 1.0)
-    out_a = np.clip(base_a * _HL_ALPHA * 1.75, 0.0, 1.0)
+    out_a = np.clip(col_a * _HL_ALPHA * 1.75, 0.0, 1.0)
     out = np.dstack([out_rgb, out_a])
     return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
