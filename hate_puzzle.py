@@ -921,7 +921,7 @@ def _mosaic_layer(w, h, t=0.0):
     if key in _HL_CACHE:
         return _HL_CACHE[key]
 
-    MOSW, MOSH = 7328.16, 12692.7
+    MOSW, MOSH = 4071.2, 7051.5
     ang = np.deg2rad(60.0)
     xs = (np.arange(w) + 0.5) - w / 2.0
     ys = -(np.arange(h) + 0.5) + h / 2.0          # Unity y 向上
