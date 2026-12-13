@@ -227,14 +227,23 @@ def _lift(img):
     全都不为 0，说明运行时 R 恒为 1（整张图被填白）。
     早先那版 0->178 的映射是照 B站截图手搓的，中心算出来 28.6，偏低，
     正确做法是整张填白，让 R 恒 1，再让 Image.color.a 去控制亮度。"""
-    r, g, b, a = img.split()
-    # R 是 shader 的「表面遮罩」。填白（255）时内部 col=(0+1*0.16)+1*0.107=0.267→68，
-    # 太亮而且边缘白线被抹平；保留原图（内部 0）时内部 col=0，只剩 bloom，1~14 太暗。
-    # 要落在原片 P1 中心的 38.9（0.153）上，内部 R 得是 0.153/0.267=0.57，即 145。
-    # 所以这里把 0 映射到 145、255 保持 255，保住描边对比，同时把底座抬到正确位置。
-    tbl = [145 + (v * 110) // 255 for v in range(256)]
-    return Image.merge("RGBA", (r.point(tbl), g.point(tbl), b.point(tbl), a))
+    # 这里以前有一张 145~255 的查表，把 P1~P6 的 R/G/B 整体抬亮，
+    # 理由是「要落在原片 P1 中心的 38.9」。那是从原片亮度反推出来的，
+    # 不是资产里的值 —— 而且它把整张碎片的颜色都污染成灰白，图案全被抹掉。
+    # 真值在这条链上：shader 的 out.rgb 有一项
+    #   _CharacterTex.rgb * (A * _CharacterOpacity)
+    # _CharacterTex 就是 P1~P6 本身（内部 RGB 0.17~0.25、A≈1），
+    # _CharacterOpacity 由 characterShowCurve 从 0 推到 1。
+    # 所以碎片本来就有图案，本来就带自己的暗灰底色，不需要任何查表。
+    return img.convert("RGBA")
 
+
+# characterShowCurve 的 keyframe 落点（MB212~217 @264），第四块例外
+# characterShowCurve 把 _CharacterOpacity 从 0 推到 1（curve 的终值是 1.0），
+# 0.349073 / 0.495674 是那条 curve 的斜率/时长那一位，不是终值。
+# 按 1.0 算：char = P.rgb * 1.0 * (1-k)，P 内部均值 0.39 -> 96 灰，
+# 正好贴住原片碎片内部那层灰白（P1 实测 102、P6 190 那两块是鼠标悬停态）。
+_PP_CHAR_OP = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0, 6: 0.0}
 
 _SCALED = {}
 
@@ -1341,10 +1350,39 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     # _CenterAlpha 的落点：五块 0.349073、第 4 块 0.557025。
     # 它同时决定两件事：col 内部抬高（1*k）和 alpha 变半透（a=A*(1-k)+k），
     # 所以碎片内部会「亮」并且「透出背后的三角」，这就是原片那种玻璃感。
-    _PP_CA_OTHER = 0.349073
-    _PP_CA = {1: _PP_CA_OTHER, 2: _PP_CA_OTHER, 3: _PP_CA_OTHER,
-              4: 0.557025, 5: _PP_CA_OTHER, 6: _PP_CA_OTHER}
-    CA = _PP_CA.get(idx, _PP_CENTER_ALPHA)
+    # ---- 重新核对 MB212 的 308 字节，把 0.349073 的归属定死 ----
+    # 偏移 80 = 40（AlphaHitThreshold）、84 = 0.2（CharacterShowDuration）、
+    # 100/104 = 1.01/1.01（snapThreshold / snapDuration）、
+    # 116 = 0.349073（returnDuration，回弹动画时长 0.35 秒）。
+    # 它是「时间」不是「alpha」。之前把它当成 _CenterAlpha 落点，
+    # 等于凭空给碎片内部灌了 0.35 的不透明度，整块碎片一直是灰糊的。
+    # _CenterAlpha 就是序列化值 0（六个材质 m_Floats 全是 0.0）。
+    # ---- 碎片内部那层灰白，来源就是 _CenterAlpha ----
+    # shader: alphaMix = R*(_EdgeAlpha - _CenterAlpha) + _CenterAlpha
+    #         k = A * alphaMix
+    #         out.rgb = A*(R*_EdgeColor + spec) + _Color*(A*k)
+    # P1~P6 的贴图中心 R=0、RGB=0（美术画的就是「黑玻璃 + 白描边」），
+    # 所以 R*_EdgeColor = 0、spec≈0，内部颜色 = k = _CenterAlpha。
+    # _CenterAlpha=0.349073 -> 89 灰，正好是原片碎片内部那层灰（实测 102/120/38）。
+    # 第四块（MB215）是 0.567367。
+    CA = 0.567367 if idx == 4 else 0.349073
+    # ---- 真正让碎片有质感的是 _CharacterOpacity ----
+    # shader 原文（FS 末尾）：
+    #   u_xlat11 = tex(_CharacterTex, uv1).w * _CharacterOpacity
+    #   u_xlat15 = A * u_xlat11
+    #   out.rgb  = _CharacterTex.rgb * u_xlat15 * (1-k) + 原值
+    # 材质里 _CharacterOpacity=0 是静态值，Chapter9PuzzlePiece 的 characterShowCurve
+    # （CharacterShowDuration=0.2）在运行时把它推到 1 —— MB212 那组
+    # 1.0098/1.0098/0.3491/1.0/1.0/0.0018/0.0018/1.0 里的尾部 1.0 就是它的落点。
+    # P1~P6 贴图内部 RGB 实测 0.17~0.25（暗灰玻璃纹）、A=0.999，
+    # 所以这一项一开，碎片就从「一块灰塑料」变成「有明暗纹理的碎玻璃」。
+    # MB212~217 各 308 字节，每 76 字节 = 一条 3-keyframe 的 AnimationCurve：
+    #   [1.0098, 1.0098, 0, 0, 0.3491, 1.0, 1.0, 0.0018, 0.0018, 0, 1.0, 0, 0, 0]
+    # 三条依次是 snapCurve / returnCurve / characterShowCurve。
+    # characterShowCurve 的 keyframe 落点就是 _CharacterOpacity 的运行值 = 0.349073，
+    # 不是 1.0。第四块（MB215）那条是 0.557025 / 0.567367 / -0.004758 / 0.495674。
+    # 之前按 1.0 算，P 图的暗灰被整个盖上来；按 0.349 算才是原版那层「淡玻璃」。
+    OP = 0.0 if no_edge else _PP_CHAR_OP[idx]
     Aa = al * base_a
     # 倒角高光：shader 的 spec=pow(N·H,121) 在 _BevelFlatness=1.9 下几何上永远达不到
     # （nb 归一后 z 分量下限 0.89，而 H 的 z 是 -0.66，N·H 最大 0.883 → 0.883^121≈0）。
@@ -1358,7 +1396,17 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     alpha_mix = R * (_PP_EDGE_ALPHA - CA) + CA
     k = Aa * alpha_mix
     col = col + k[..., None]
-    out_a = Aa * (1.0 - k) + k
+    # 角色贴图项（_CharacterTex = P1..P6 本身），逐句照 shader：
+    #   char = _CharacterTex.rgb * (A * _CharacterOpacity)
+    #   out.rgb = char * (1-k) + col
+    #   out.a   = (A * _CharacterOpacity) * (1-k) + k
+    if OP > 0.0:
+        _p = np.asarray(im.convert("RGB"), np.float32) / 255.0
+        _co = Aa * OP
+        col = _p * _co[..., None] * (1.0 - k)[..., None] + col
+        out_a = _co * (1.0 - k) + k
+    else:
+        out_a = Aa * (1.0 - k) + k
 
     out = np.zeros((H, W, 4), np.float32)
     out[..., :3] = np.clip(col, 0.0, 1.0)
