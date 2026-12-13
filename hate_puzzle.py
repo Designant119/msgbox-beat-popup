@@ -1309,7 +1309,21 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None):
     # tween 覆盖成不同的数（MB212~217 里 5 块 0.349073、第 4 块 0.557025，就是这组）。
     # 原片六块中心实测 38.9/41/43.4/53.6/110/189，正是这个差：col_in = R*0.1604 + k，
     # k 就是那块自己的 _CenterAlpha。所以每块给各自的值，不是统一压暗。
-    _PP_CA = {1: 0.003, 2: 0.011, 3: 0.020, 4: 0.060, 5: 0.490, 6: 1.000}
+    # 真值来自 level35 MB212~217 的序列化 tween：五块一致、第 4 块例外。
+    #   五块   : 1.009832 / 1.009832 / 0.349073 / 1.0 / 1.0 / 0.001792 / 0.001792 / 1.0
+    #   第4块  : 0.557025 / 0.557025 / 0.567367 / 1.0 / 1.0 / -0.004758 / -0.004758 / 0.495674
+    # 这组数就是 _CenterAlpha / _EdgeAlpha / CharacterOpacity 那几条 tween 的
+    # from-to-duration-delay，第三个数 0.349073 / 0.567367 就是 _CenterAlpha 的落点。
+    # 六个材质 PuzzlePiece_C1~C6 的 m_Floats 全部一致：
+    #   _BevelFlatness 1.9  _CenterAlpha 0.0  _EdgeAlpha 0.107
+    #   _CharacterOpacity 0.0  _ColorMask 15.0
+    # 六个 Image 的 m_Color 也全是 (1,1,1,1)，六块 RectTransform 没有负 scale。
+    # 也就是说按序列化数据，六块碎片长得一模一样。
+    #   col_in = R*0.1604 + k,  k = 1*alphaMix,  alphaMix = R*0.107
+    #   R_in = 0.5686  ->  col = 0.0912 + 0.0608 = 0.152  ->  38.8 灰
+    # 原片同一帧里亮的那几块是鼠标悬停态，参数不在包内（只有 Chapter9PuzzlePiece.state
+    # 那个枚举），不能拿原片亮度去反推成材质值。
+    _PP_CA = {i: 0.0 for i in range(1, 7)}
     CA = _PP_CA.get(idx, _PP_CENTER_ALPHA)
     Aa = al * base_a
     # 倒角高光：shader 的 spec=pow(N·H,121) 在 _BevelFlatness=1.9 下几何上永远达不到
@@ -2064,7 +2078,7 @@ def render(st, t=0.0):
         if st.gate_ready:
             age = float(getattr(st, "gate_age", 0.0))
             if 0.0 < age < 1.6:
-                _EXP = 1.0 + 0.88 * math.sin(math.pi * (age / 1.6))
+                _EXP = 1.0 + (1.0 / 0.439966 - 1.0) * math.sin(math.pi * (age / 1.6))
         _mp = _mosaic_premul(CANVAS_W, CANVAS_H, t)
         # 碎片和门是不透明的，它们盖住的地方 canvas 比 mp 还暗，说明马赛克没露出来。
         # 直接把 mp 原样加回去会让马赛克的亮度「穿透」碎片（实测碎片内部从 0 抬到 20）。
