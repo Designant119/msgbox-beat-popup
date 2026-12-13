@@ -1996,6 +1996,11 @@ def render(st, t=0.0):
             x, y, w, h = piece_world(i)
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
             draw_piece(canvas, a, i, (x, y), (w * k, h * k), placed=True)
+        if p.placed and st.gate_ready and st.phase != "final":
+            # 原片 7.2/7.8s 外围那六块碎片并没有消失：它们变暗留在原位，
+            # 拼上去的那份在门洞里另外留一份残影。之前拼完就把碎片整个吞掉，
+            # 画面一下只剩一扇空门。
+            draw_piece(canvas, a, i, tuple(p.home), tuple(p.size), alpha=0.42)
     for i in range(1, 7):
         p = st.pieces[i]
         if p.placed:
