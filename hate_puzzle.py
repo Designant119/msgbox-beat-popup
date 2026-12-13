@@ -257,9 +257,9 @@ def _thin_frame(img):
     只剩最亮的核心，边缘渐变被削掉，框自然变细。"""
     # 只削「框芯」，框外那圈低 alpha 的柔光是原片门外白雾的来源，必须原样保留。
     r, g, b, a = img.split()
-    tb = [min(255, int(255 * (v / 255.0) ** 1.45)) for v in range(256)]
-    hi = a.point(lambda v: v if v >= 132 else 0)
-    lo = a.point(lambda v: v if v < 132 else 0)
+    tb = [min(255, int(255 * (v / 255.0) ** 1.0)) for v in range(256)]
+    hi = a.point(lambda v: v if v >= 60 else 0)
+    lo = a.point(lambda v: v if v < 60 else 0)
     core = hi.point(tb)
     merged = Image.eval(core, lambda v: v)
     import numpy as _np
@@ -1418,11 +1418,30 @@ def draw_gate(canvas, st, t):
 
     # ---------- Gate(132) 分支 ----------
     if not st.gate_ready:
-        # 拼图阶段只有 Gate_N（暗框 + 灰雾），Final 的 CanvasGroup alpha=0 整支不画。
-        # Chapter9PuzzleControl(MB198) 偏移 208 处那个 float 0.4 是 Gate 的淡入起点，
-        # 不是一上来就满不透明：贴图边框 (46,46,46)，满 alpha 叠出来 46，原片只有 12，
-        # 0.4 叠出来约 20，才对得上「暗框」而不是「灰白框」。
+        # 拼图阶段：Gate_N 打底（暗框 + 灰雾），Final 也要画。
+        # 原片 1.5s 门框是「细白线 + 外圈柔光」，那不是 Gate_N 的边框
+        # （贴图边框只有 46,46,46 的深灰，乘 0.4 出来 18），而是 Gate_F 门板自带的白框
+        # （Gate_F.png 在 y=0.2 处是 253,250,255 @255，中心是透明洞）。
+        # 之前这里直接 return，把整支 Final 关掉了，所以门框一直是灰的、没有白线。
         _paste_center(canvas, getattr(a, "gate_n", None), GATEN_C, GATEN_SZ, "gaten", 0.4)
+        # Gate_F_Light 是门后那圈白雾（1040x1331，中心 255@66、四周渐隐）。
+        # 必须先画：门洞中心也被它盖住，之后 Face 那一层黑把中心压回去，
+        # 只有门框外侧那圈雾留下来。原来放在最后画，直接把门洞抬到 55。
+        if getattr(a, "gate_light", None) is not None:
+            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", 0.62)
+        _pin_alpha = 1.0
+        kw0 = max(1, int(round(HL_SIZE[0] * S)))
+        kh0 = max(1, int(round(HL_SIZE[1] * S)))
+        rgb0 = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
+        # 拼图阶段门洞是纯黑的，DoorFinished 的采样色要压到几乎 0
+        rgb0 = tuple(int(c * 0.06) for c in rgb0)
+        face0 = Image.new("RGBA", (kw0, kh0), (*rgb0, 255))
+        face0 = face0.resize((max(1, int(round(FACE_SZ[0] * S))),
+                              max(1, int(round(FACE_SZ[1] * S)))), Image.BILINEAR)
+        _paste_center(canvas, face0, FACE_C, FACE_SZ, None, _pin_alpha)
+        # Face 要满不透明才压得住下面那圈柔光；Gate_F 的白框只该有一层薄薄的存在感，
+        # 满 alpha 会直接冲到 220，原片门框只有 34~46。两层分开给 alpha。
+        _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", 0.05)
         return canvas
 
     # Gate_N 在拼完时淡出，露出 Gate_F 的白亮门框
