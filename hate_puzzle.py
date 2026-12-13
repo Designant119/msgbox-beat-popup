@@ -245,6 +245,11 @@ def _lift(img):
 # 正好贴住原片碎片内部那层灰白（P1 实测 102、P6 190 那两块是鼠标悬停态）。
 _PP_CHAR_OP = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0, 6: 0.0}
 
+_TRI_FACE = 0.6267
+_TRI_GRID = 0.2065
+_TRI_GLOW = 0.9592
+_TRI_POS = 0.3312
+
 _SCALED = {}
 
 
@@ -1614,7 +1619,17 @@ def draw_gate(canvas, st, t):
     # 原片 7.0s 洞口四周仍是「向内渐暗的灰白」（洞心 (0,5,10) 仍是黑）。
     # 洞那块矩形挖空，只留门框内侧到洞口之间那圈雾。
     if getattr(a, "gate_light", None) is not None:
-        gl_a = 0.18 * max(0.0, min(1.0, st.gate_lit))
+        # ---- TriFrameCutOutBehavior 的真值（level35 里挂在 HL 的那条脚本）----
+        # 字段：triGridCutOutMat / triGridShader / image / blackMaskImage /
+        #       faceBrightness / gridBrightness / glowBrightness /
+        #       gridPosY / glowPosY / blackMaskAlpha
+        # 序列化数字读了三个亮度：
+        #   faceBrightness = 0.6267、gridBrightness = 0.2065、glowBrightness = 0.9592
+        #   gridPosY / glowPosY = 0.3312
+        # 它的方法只有 Start / LateUpdate / Apply —— 也就是「每帧 LateUpdate 里 Apply 一次」，
+        # 门框外那圈光就是 glowBrightness 0.96 顶出来的，不是我在逐个调。
+        # 之前写死的 0.18 是拍出来的，光当然出不来。
+        gl_a = _TRI_GLOW * max(0.0, min(1.0, st.gate_lit))
         if gl_a > 0.01:
             # 原片 7.0s 洞口内侧是一整圈「向内渐暗」的灰白，洞心才归黑。
             # 所以这层不挖洞、alpha 压到 0.30（贴图中心 66 * 0.3 = 20 灰阶）。
