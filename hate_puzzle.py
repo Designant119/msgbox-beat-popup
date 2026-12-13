@@ -1157,7 +1157,7 @@ _PP_LIGHT1_DEFAULT = np.array((3.7, -3.32, 79.3), np.float32)
 _PP_ALPHA0 = 8.0
 
 
-def _piece_lit(im, idx, world_center=None):
+def _piece_lit(im, idx, world_center=None, base_a=None):
     """shader 38 逐句：倒边法线 -> 法线图 -> 双光源 Blinn-Phong -> 边缘色/中心色混合。
 
     _CharacterOpacity=0，所以 _CharacterTex（P1..P6 的 RGB）根本不参与颜色，
@@ -1219,27 +1219,35 @@ def _piece_lit(im, idx, world_center=None):
     spec2 = np.clip((nx * h2x + ny * h2y + nz * h2z) / h2l, 0.0, 1.0) ** _PP_SHININESS
     spec = spec1[..., None] * _PP_SPEC1[None, None, :] + spec2[..., None] * _PP_SPEC2[None, None, :]
 
-    # ---- L207-216 _EdgeColor + spec ----
-    # _MainTex 在运行时被 UI Image 换成碎片 sprite 的贴图，R 通道就是倒边强度（0~1 的灰度）
-    edge_a = np.asarray(im.getchannel("R"), np.float32) / 255.0
-    # UI 结构：这块碎片由两层叠成
-    #   底层 = Image 的 sprite（P 图本身，那块灰玻璃），alpha 0.65（Image.color.a 的运行时值）
-    #   上层 = shader38 的输出：edge_a*_EdgeColor + 双光源 spec，加色叠上去
-    # 我原来把 shader38 当成整块碎片的唯一来源，又拿 _PP_ALPHA0=8 硬撑亮度，那是在凑原片。
-    base_rgb = np.asarray(im.convert("RGB"), np.float32) / 255.0
-    base_a = float(__import__("os").environ.get("HP_BASE_A", "0.65"))
-    layer = edge_a[..., None] * _PP_EDGE_COLOR[None, None, :] + spec
-    rgb = base_rgb * base_a + layer
-    # 边缘那一圈把底图的不透明度补满：edge_a=1 处 a→1，内部保持 base_a
-    out_a = base_a + edge_a * (1.0 - base_a)
+    # ---- L737-765 最终颜色合成（逐句照 FS 原文）----
+    #   R = _MainTex.x（倒边遮罩，内部 0、边缘 1）
+    #   A = _MainTex.w（碎片形状 alpha）
+    #   color_a = vs_COLOR0.w（Image.color.a）
+    #   spec = pow(N·H1,121)*_SpecularColor + pow(N·H2,121)*_SpecularColor2
+    #   col  = R*_EdgeColor + spec
+    #   col *= A*color_a
+    #   alphaMix = R*(_EdgeAlpha-_CenterAlpha)+_CenterAlpha
+    #   k    = A*color_a*alphaMix
+    #   col += vs_COLOR0.rgb * k
+    #   out.a = A*color_a*(1-k) + k
+    # 注意 P 图自己的 RGB 不参与：shader 只取 .x 和 .w，_CharacterOpacity=0。
+    R = np.asarray(im.getchannel("R"), np.float32) / 255.0
+    if base_a is None:
+        base_a = float(__import__("os").environ.get("HP_BASE_A", "1.0"))
+    Aa = al * base_a
+    col = (spec + R[..., None] * _PP_EDGE_COLOR[None, None, :]) * Aa[..., None]
+    alpha_mix = R * (_PP_EDGE_ALPHA - _PP_CENTER_ALPHA) + _PP_CENTER_ALPHA
+    k = Aa * alpha_mix
+    col = col + k[..., None]
+    out_a = Aa * (1.0 - k) + k
 
     out = np.zeros((H, W, 4), np.float32)
-    out[..., :3] = np.clip(rgb, 0.0, 1.0)
-    out[..., 3] = np.clip(out_a, 0.0, 1.0) * al
+    out[..., :3] = np.clip(col, 0.0, 1.0)
+    out[..., 3] = np.clip(out_a, 0.0, 1.0)
     return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
 
-def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0):
+def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0, placed=False):
     art = a.pieces[idx - 1]
     if art is None:
         return
@@ -1247,7 +1255,8 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0)
     h = max(1, int(size[1] * S))
     im = _scaled(art, w, h, ('piece', idx))
     if not grow:
-        im = _piece_lit(im.copy(), idx, (left_bottom[0] + size[0] / 2.0, left_bottom[1] + size[1] / 2.0))
+        im = _piece_lit(im.copy(), idx, (left_bottom[0] + size[0] / 2.0, left_bottom[1] + size[1] / 2.0),
+                        base_a=(1.0 if placed else None))
     if grow:
         im = _grow_alpha(im, grow)
         w, h = im.size
@@ -1360,8 +1369,11 @@ def draw_gate(canvas, st, t):
 
     # ---------- Gate(132) 分支 ----------
     if not st.gate_ready:
-        # 拼图阶段只有 Gate_N（暗框 + 灰雾），Final 的 CanvasGroup alpha=0 整支不画
-        _paste_center(canvas, getattr(a, "gate_n", None), GATEN_C, GATEN_SZ, "gaten")
+        # 拼图阶段只有 Gate_N（暗框 + 灰雾），Final 的 CanvasGroup alpha=0 整支不画。
+        # Chapter9PuzzleControl(MB198) 偏移 208 处那个 float 0.4 是 Gate 的淡入起点，
+        # 不是一上来就满不透明：贴图边框 (46,46,46)，满 alpha 叠出来 46，原片只有 12，
+        # 0.4 叠出来约 20，才对得上「暗框」而不是「灰白框」。
+        _paste_center(canvas, getattr(a, "gate_n", None), GATEN_C, GATEN_SZ, "gaten", 0.4)
         return canvas
 
     # Gate_N 在拼完时淡出，露出 Gate_F 的白亮门框
@@ -1819,7 +1831,7 @@ def render(st, t=0.0):
         if p.placed and st.phase != "final" and not st.gate_ready:
             x, y, w, h = piece_world(i)
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
-            draw_piece(canvas, a, i, (x, y), (w * k, h * k))
+            draw_piece(canvas, a, i, (x, y), (w * k, h * k), placed=True)
     for i in range(1, 7):
         p = st.pieces[i]
         if p.placed:
