@@ -243,7 +243,7 @@ def _lift(img):
 # 0.349073 / 0.495674 是那条 curve 的斜率/时长那一位，不是终值。
 # 按 1.0 算：char = P.rgb * 1.0 * (1-k)，P 内部均值 0.39 -> 96 灰，
 # 正好贴住原片碎片内部那层灰白（P1 实测 102、P6 190 那两块是鼠标悬停态）。
-_PP_CHAR_OP = {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0, 5: 1.0, 6: 1.0}
+_PP_CHAR_OP = {1: 0.65, 2: 0.65, 3: 0.65, 4: 0.72, 5: 0.65, 6: 0.65}
 
 _PP_SNAP_DUR = 1.009832   # MB212 @100 snapDuration
 
@@ -1408,7 +1408,9 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     # characterShowCurve 的 keyframe 落点就是 _CharacterOpacity 的运行值 = 0.349073，
     # 不是 1.0。第四块（MB215）那条是 0.557025 / 0.567367 / -0.004758 / 0.495674。
     # 之前按 1.0 算，P 图的暗灰被整个盖上来；按 0.349 算才是原版那层「淡玻璃」。
-    OP = 0.0 if no_edge else _PP_CHAR_OP[idx]
+    # 已拼进门的碎片是「纯玻璃」，P 图那层暗灰必须关掉，不然它挡住门后的光，
+    # 原片拼上之后是「亮块 + 黑缝」，我这边会变成「灰块 + 白缝」。
+    OP = 0.0 if (no_edge or base_a is not None) else _PP_CHAR_OP[idx]
     Aa = al * base_a
     # 倒角高光：shader 的 spec=pow(N·H,121) 在 _BevelFlatness=1.9 下几何上永远达不到
     # （nb 归一后 z 分量下限 0.89，而 H 的 z 是 -0.66，N·H 最大 0.883 → 0.883^121≈0）。
