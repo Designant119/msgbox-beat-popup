@@ -1650,11 +1650,16 @@ def draw_gate(canvas, st, t):
         # 它的方法只有 Start / LateUpdate / Apply —— 也就是「每帧 LateUpdate 里 Apply 一次」，
         # 门框外那圈光就是 glowBrightness 0.96 顶出来的，不是我在逐个调。
         # 之前写死的 0.18 是拍出来的，光当然出不来。
-        gl_a = _TRI_GLOW * max(0.0, min(1.0, st.gate_lit))
+        # 门后那圈白雾跟着 CompletePostEffectDuration=1.6 秒的过渡走，不是拼满就满。
+        # 原片 13.4s 门洞还是暗的，14.5s 才泛青，15.0s 亮起来。
+        _gu = min(1.0, max(0.0, (float(getattr(st, 'gate_age', 0.0)) - 0.65) / 1.10))
+        _ge = _gu * _gu * (3.0 - 2.0 * _gu)
+        gl_a = _TRI_GLOW * max(0.0, min(1.0, st.gate_lit)) * _ge
         if gl_a > 0.01:
             # 原片 7.0s 洞口内侧是一整圈「向内渐暗」的灰白，洞心才归黑。
             # 所以这层不挖洞、alpha 压到 0.30（贴图中心 66 * 0.3 = 20 灰阶）。
-            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", gl_a)
+            _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", gl_a,
+                          hole=FACE_C + FACE_SZ)
 
     # HL：GateHL 是 SrcAlpha One 的加色层，挂在 Gate(132) 下、Final 之下
     kw = max(1, int(round(HL_SIZE[0] * S)))
@@ -1674,12 +1679,17 @@ def draw_gate(canvas, st, t):
         # 游戏里被门板挡掉，我这边会溢成一条彩带。
         fx0, fy0 = U(FACE_C[0] - FACE_SZ[0] / 2.0, FACE_C[1] + FACE_SZ[1] / 2.0)
         fx1, fy1 = U(FACE_C[0] + FACE_SZ[0] / 2.0, FACE_C[1] - FACE_SZ[1] / 2.0)
-        pad = 70
+        pad = 25
         msk = Image.new("L", canvas.size, 0)
         ImageDraw.Draw(msk).rectangle([int(fx0) - pad, int(fy0) - pad,
                                        int(fx1) + pad, int(fy1) + pad], fill=255)
         layer.putalpha(ImageChops.multiply(layer.getchannel("A"), msk))
-        canvas = _add_premul(canvas, layer, max(0.0, min(1.0, st.gate_pop)))
+        # HL 的 Image.color.a 由 Tween 从 0 推到 1，跟门光同一条 1.6 秒过渡。
+        # 拼满瞬间就满强度会把洞心直接顶到 244（原片 14.5s 才 178）。
+        _hu = min(1.0, max(0.0, (float(getattr(st, "gate_age", 0.0)) - 0.90) / 1.40))
+        _he = _hu * _hu * (3.0 - 2.0 * _hu)
+        canvas = _add_premul(canvas, layer,
+                             max(0.0, min(1.0, st.gate_pop)) * _he)
 
     # ---------- Final(131) 分支 ----------
     fa = _final_alpha(st)
@@ -1696,8 +1706,8 @@ def draw_gate(canvas, st, t):
         # 16.0s 更亮。这就是 DoorFinished 的青绿匀色被推到满 alpha 之后的样子。
         # 之前给 0.26 又乘 0.62 压暗，等于把「门发光」这件事按着不让它发光。
         _fage = float(getattr(st, "gate_age", 0.0))
-        _r = max(0.0, min(1.0, (_fage - 0.05) / 0.95))
-        face_a = fa * (_r * _r * (3.0 - 2.0 * _r) if st.gate_ready else 0.0)
+        _r = max(0.0, min(1.0, _fage / 1.80))
+        face_a = fa * (_r if st.gate_ready else 0.0)
         if face_a > 0.004:
             rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
             # 匀色 (0.518,1.0,0.841) × _Brightness 2.16 本来就是超白的蓝绿，
@@ -2262,7 +2272,7 @@ def render(st, t=0.0):
         #   bloomColor, sampleRate, _Threshold, _Intensity, _BloomColor, _BlurTex
         # 只有两个 float：_Threshold 和 _Intensity。MB66 里 0.13 / 1.2 正好是这一对，
         # 我原来把 0.13 当 intensity、0.35 当 threshold，两个数都用错了位置。
-        _rgb = _post_bloom(_rgb, threshold=0.13, radius=1.6, intensity=2.2,
+        _rgb = _post_bloom(_rgb, threshold=0.13, radius=0.25, intensity=2.2,
                            levels=3, protect=_prot)
         _rgb = _post_glitchdog(_rgb, a, t)
         _rgb = _post_vignette(_rgb)
@@ -2278,7 +2288,7 @@ def render(st, t=0.0):
             # 顶在拼满后 1.7 秒附近，前后各铺 2 秒左右。
             # Duration=1.6 是单个 PostProcess 的过渡时长，整条曝光包络比它长一倍，
             # 所以这里按 4.0 秒半周期走，而不是 1.6 秒。
-            _u = min(1.0, max(0.0, (_ag - 0.55) / 1.20))
+            _u = min(1.0, max(0.0, (_ag - 0.65) / 1.10))
             _e = _u * _u * (3.0 - 2.0 * _u)
             _k = 1.0 + (1.0 / 0.439966 - 1.0) * _e
             # 原片 15.5s 整帧 mean 只有 64.3，但门洞是 235：曝光只抬门那一块，
