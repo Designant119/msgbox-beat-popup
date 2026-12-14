@@ -1654,7 +1654,7 @@ def draw_gate(canvas, st, t):
         # 之前写死的 0.18 是拍出来的，光当然出不来。
         # 门后那圈白雾跟着 CompletePostEffectDuration=1.6 秒的过渡走，不是拼满就满。
         # 原片 13.4s 门洞还是暗的，14.5s 才泛青，15.0s 亮起来。
-        _gu = min(1.0, max(0.0, (float(getattr(st, 'gate_age', 0.0)) - 0.65) / 1.10))
+        _gu = min(1.0, max(0.0, (float(getattr(st, 'gate_age', 0.0)) - 0.10) / 1.10))
         _ge = _gu * _gu * (3.0 - 2.0 * _gu)
         gl_a = _TRI_GLOW * max(0.0, min(1.0, st.gate_lit)) * _ge
         if gl_a > 0.01:
@@ -1708,7 +1708,7 @@ def draw_gate(canvas, st, t):
         # 16.0s 更亮。这就是 DoorFinished 的青绿匀色被推到满 alpha 之后的样子。
         # 之前给 0.26 又乘 0.62 压暗，等于把「门发光」这件事按着不让它发光。
         _fage = float(getattr(st, "gate_age", 0.0))
-        _r = max(0.0, min(1.0, _fage / 1.80))
+        _r = max(0.0, min(1.0, _fage / 1.10))
         face_a = fa * (_r if st.gate_ready else 0.0)
         if face_a > 0.004:
             rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
