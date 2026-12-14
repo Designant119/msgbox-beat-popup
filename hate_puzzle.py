@@ -1568,7 +1568,11 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
         # 写成 Ac*OP 等于把 base_a 乘了两遍，0.349*0.349=0.12，碎片又变透明了。
         _co = al * OP
         col = _co[..., None] * (1.0 - k)[..., None] + col
-        out_a = _co * (1.0 - k) + k
+        # shader 末尾：out.a = A*color_a*(1-k) + k。
+        # 进槽之后 color_a=_PP_PLACED_A=1，底就是 1，碎片才不透出暗洞底；
+        # 散落状态 color_a 也是 1（Image.m_Color 全 (1,1,1,1)），但那时靠
+        # charA(0.349) 当底才是原片那层淡玻璃。分状态处理。
+        out_a = (Aa if base_a is not None else _co) * (1.0 - k) + k
     else:
         out_a = Aa * (1.0 - k) + k
 
