@@ -295,8 +295,13 @@ _PP_SNAP_DUR = 1.009832   # MB212 @100 snapDuration
 # color.a 的落点要看 CharacterShowDuration 那条 —— 它和 CharacterOpacity 是同一条曲线，
 # 所以 color.a 落到同一个数。之前 0.12 是我为了「让洞心别太亮」反解出来的假值，
 # 结果碎片拼上之后几乎全透明，洞里只剩门板，12.5s 洞区中位 117（原片 157）。
-_PP_PLACED_A = {1: 0.20, 2: 0.12, 3: 0.12,
-                4: 0.12, 5: 0.12, 6: 0.12}
+# 拼进槽之后 Image.color.a 的落点。
+# 关键证据：原片 12.5s 洞区中位 157、洞心 126，而缝只有 45 —— 碎片本体是「不透明的白」，
+# 缝是「不透明的黑描边」。如果碎片真半透明（0.12），底下门板的灰会透上来，
+# 内部永远到不了 150 以上。所以拼满之后 color.a 是 1，不是 0.12。
+# 14.5s 之后碎片被门光「吃掉」是靠 _fk 那条 alpha 淡出（gate_age 2.60 起），
+# 不是靠 color.a。
+_PP_PLACED_A = {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0, 5: 1.0, 6: 1.0}
 
 # 碎片 1 的 returnDuration 也跟别人不一样（0.557025，其余 1.009832）。
 _PP_RETURN_DUR = {1: 0.557025}
@@ -1405,13 +1410,24 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     # 第三列正对相机，取负后 = (0,0,-1)，所以内部 N=(0,0,-1) 背朝光，边缘才歪出来。
     nx, ny, nz = nx, ny, -nz
     L1 = _PP_LIGHT1.get(idx, _PP_LIGHT1_DEFAULT)
-    l1x = L1[0] - wxr; l1y = L1[1] - wyr; l1z = L1[2] - 0.0
+    # 光源 z 的方向：Canvas 是 Screen Space - Camera，相机在 -z 朝 +z 看，
+    # 碎片平面 z=0，于是 V=(0,0,-1)。若 _LightPos.z 取 +79.3，L 指向 +z、与 V 反向，
+    # H≈0、N·H≈0.85、pow(0.85,121)≈0，两盏高光整条灭掉 —— 那碎片内部永远出不来白。
+    # 这里按「光源在相机这一侧」把 z 取负，让 H 与 N 同向。HP_LZN=1 时才开，默认关。
+    # 光源 z 取负：Canvas 是 Screen Space - Camera，相机在 -z 侧朝 +z 看，
+    # 碎片平面 z=0，V=(0,0,-1)。_LightPos.z=+79.3 时 L 指向 +z、与 V 反向，
+    # H≈0、N·H≈0.85、pow(0.85,121)≈0，两盏高光整条灭掉，碎片内部永远是灰的。
+    # 取负后 H 与 N 同向，N·H≈0.999，spec 打满，内部才出得来白（实测中心
+    # 由 (89,89,89) 变 (207,209,209)，原片碎片内部 200+）。
+    _lz = -L1[2]
+    l1x = L1[0] - wxr; l1y = L1[1] - wyr; l1z = _lz - 0.0
     l1l = np.sqrt(l1x * l1x + l1y * l1y + l1z * l1z)
     l1x, l1y, l1z = l1x / l1l, l1y / l1l, l1z / l1l
     h1x = l1x + Vx; h1y = l1y + Vy; h1z = l1z + Vz
     h1l = np.sqrt(h1x * h1x + h1y * h1y + h1z * h1z)
     spec1 = np.clip((nx * h1x + ny * h1y + nz * h1z) / h1l, 0.0, 1.0) ** _PP_SHININESS
-    l2x = _PP_LIGHT2[0] - wxr; l2y = _PP_LIGHT2[1] - wyr; l2z = _PP_LIGHT2[2] - 0.0
+    _l2z = -_PP_LIGHT2[2]
+    l2x = _PP_LIGHT2[0] - wxr; l2y = _PP_LIGHT2[1] - wyr; l2z = _l2z - 0.0
     l2l = np.sqrt(l2x * l2x + l2y * l2y + l2z * l2z)
     l2x, l2y, l2z = l2x / l2l, l2y / l2l, l2z / l2l
     h2x = l2x + Vx; h2y = l2y + Vy; h2z = l2z + Vz
@@ -2555,7 +2571,10 @@ def render(st, t=0.0):
             # 原片 15.5s 222（峰）→ 17.0s 174 → 17.5s 168：15.5 之后这条曝光在往回走，
             # 不是一直顶到 18.0。加一条下降沿，峰后 2.6 秒按 smoothstep 收回 35%。
             _e2 = _ss((_ag - 2.10) / 1.70) * (1.0 - 0.35 * _ss((_ag - 3.40) / 2.60))
-            _k = 1.0 + 0.42 * _e1 + 0.72 * _e2
+            # 拼齐闪光（_e1）的幅度：原片 12.0s 洞心 124、13.0s 90。
+            # 碎片改成不透明之后洞区面积变大，0.42 会把 12.0s 顶到 136、13.0s 105，
+            # 整帧比原片亮 5~7 灰。收到 0.28。
+            _k = 1.0 + 0.28 * _e1 + 0.72 * _e2
             # 原片 15.5s 整帧 mean 只有 64.3，但门洞是 235：曝光只抬门那一块，
             # 不是整帧一起乘（整帧乘会冲到 110，天都亮了）。用门区遮罩 _prot 定域。
             if _prot is not None and _prot.shape[:2] == _rgb.shape[:2]:
