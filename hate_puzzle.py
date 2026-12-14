@@ -246,6 +246,9 @@ def _lift(img):
 # characterShowCurve 的落点真值（level35 MB212~217 每条曲线的第 5 个数）：
 #   C1~C3/C5/C6 = 0.349073   C4 = 0.557025
 # 之前 0.65/0.72 是我为了「让碎片亮一点」拍的，不是真值。
+# _CharacterOpacity 的落点：characterShowCurve 的终值是 1.0（显示角色立绘那一条）。
+# 0.349073 / 0.557025 是 _CenterAlpha 的落点，之前两处搞反了：
+# 把 0.349 当成 CharacterOpacity，char 项被压到 1/3，碎片内部再怎么调都是灰的。
 _PP_CHAR_OP = {1: 0.349073, 2: 0.349073, 3: 0.349073,
                4: 0.557025, 5: 0.349073, 6: 0.349073}
 
@@ -256,6 +259,7 @@ _PP_CHAR_OP = {1: 0.349073, 2: 0.349073, 3: 0.349073,
 # 平时碎片内部不走 char 项。之前写成常数 0.349，碎片从拼上到拼完整段一直亮着，
 # 6.0~9.0 洞心中位 45（原片 12）—— 就是用户说的「拼到门上之后不暗下去」。
 _OP_ENV = {}
+_ST_REF = None   # render 每帧写进来，供 _piece_lit 判断当前处于拼图阶段还是成品阶段
 
 
 def _op_env_at(st, t, idx, span=0.42):
@@ -1303,7 +1307,11 @@ def _shift_zero(a, dx, dy):
 # ---- shader 38 Unlit/PuzzlePiece 的真值常量（六块材质完全一致的部分）----
 _PP_EDGE_COLOR = np.array((0.1604, 0.1604, 0.1604), np.float32)
 _PP_EDGE_ALPHA = 0.107   # 材质真值
-_PP_CENTER_ALPHA = 0.0   # 材质真值
+# _CenterAlpha 的**运行时**落点（材质里的 0.0 只是静态值，Chapter9PuzzlePiece
+# 的 characterShowCurve/centerAlpha tween 会推到这一组）：
+_PP_CENTER_ALPHA = {1: 0.349073, 2: 0.349073, 3: 0.349073,
+                    4: 0.557025, 5: 0.349073, 6: 0.349073}
+# （材质里的 _CenterAlpha=0.0 只是静态值，运行值见上面的 _PP_CENTER_ALPHA）
 _PP_BEVEL_PIXELS = 5.6
 _PP_BEVEL_FLATNESS = 1.9
 _PP_NORMAL_STRENGTH = 0.1
@@ -1469,7 +1477,13 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     # 0.349073 / 0.567367 是 CharacterOpacity 的落点，已经用在 out.a 上了，
     # 不能同时拿来当 _CenterAlpha，否则碎片内部被凭空灌 0.35 ~ 0.57 的白，
     # 拼进洞之后洞里是一块 62 的灰（原片洞里是 12~16 的纯黑）。
-    CA = 0.0
+    # _CenterAlpha 的运行时落点（MB212~217 里第 5 个数）：C1~C3/C5/C6 = 0.349073，
+    # C4 = 0.557025。之前把它扔了、写 CA=0，等于 shader 里 alphaMix 那一条整根归零，
+    # 碎片内部既没有描边权重也没有 alpha 台阶，整块透明成一片灰。
+    # 运行值 0.349 只在「门光起来的成品态」才生效；拼图阶段洞里是暗场，
+    # 用 0.349 会让碎片内部 alphaMix 直接跳起来、整块不透明白（4.5s 洞心 126，原片 53）。
+    # 折中：拼图阶段用材质静态值 0，拼满（gate_age>0）之后才切到运行落点。
+    CA = _PP_CENTER_ALPHA.get(idx, 0.349073) if getattr(_ST_REF, 'gate_age', 0.0) > 0.0 else 0.0
     # ---- 真正让碎片有质感的是 _CharacterOpacity ----
     # shader 原文（FS 末尾）：
     #   u_xlat11 = tex(_CharacterTex, uv1).w * _CharacterOpacity
@@ -2306,9 +2320,17 @@ def _apply_exposure(rgb01, target):
 def render(st, t=0.0):
     a = st.a
     # 每帧刷新六块碎片的 _CharacterOpacity 短脉冲包络（见 _op_env_at 的注释）。
+    global _ST_REF
+    _ST_REF = st
     for _i in range(1, 7):
         _e = _op_env_at(st, t, _i)
         _pp = st.pieces.get(_i) if hasattr(st, "pieces") else None
+        if _pp is not None and not getattr(_pp, "placed", False):
+            # 还没拼进门的碎片是「实体玻璃」：原片 1.5s 六块中心实测
+            # 102/38.7/119.7/43.2/53.3/180.5，都是明亮的白块，不是空轮廓。
+            # 之前 placed=False 时 OP 也走脉冲（flash_times 里没有它 → 0），
+            # 散落碎片只剩一圈描边、里面全黑，对比图里一眼就看出来。
+            _e = 1.0
         if _pp is not None and getattr(_pp, "placed", False):
             _sv = float(getattr(_pp, "settle", 1.0))
             # 碎片往槽里吸的那一段（settle 0.25~1.0）玻璃是亮的：原片 4.5s 洞心 53、
