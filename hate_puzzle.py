@@ -1568,14 +1568,7 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
         # 写成 Ac*OP 等于把 base_a 乘了两遍，0.349*0.349=0.12，碎片又变透明了。
         _co = al * OP
         col = _co[..., None] * (1.0 - k)[..., None] + col
-        # shader: u_xlat15 = A*color_a; 然后 u_xlat15 *= (charW*_CharacterOpacity);
-        #         out.a = u_xlat15*(1-k) + k
-        # 所以 out.a 的底是 A*color_a，charA 只乘进 (1-k) 那一段。
-        # 但这条只在碎片「进了槽」时才成立 —— 散落状态 color_a 是 1.0（没进槽前
-        # Chapter9PuzzlePiece 不给它派 _PP_PLACED_A），若在这里直接用 Aa=1.0，
-        # 六块散落玻璃会一起变成不透明白块，整帧比原片亮 6 灰。
-        # 散落时仍走 charA 当底（就是 v143 那条），进槽后才用 A*color_a。
-        out_a = (Aa if base_a is not None else _co) * (1.0 - k) + k
+        out_a = _co * (1.0 - k) + k
     else:
         out_a = Aa * (1.0 - k) + k
 
@@ -1760,6 +1753,8 @@ def draw_gate(canvas, st, t):
         if getattr(a, "gate_light", None) is not None:
             # 门后那圈光跟着拼图进度长：原片 1.5s 门外才 11 灰、3.4s 到 60、5.9s 更亮。
             # 一开始就给满 0.55 会让 0.2s 那帧就是一扇发亮的门。
+            # 门后那圈光跟着拼图进度长：原片 1.5s 门外才 11 灰、3.4s 到 60、5.9s 更亮。
+            # 一开始就给满 0.55 会让 0.2s 那帧就是一扇发亮的门。
             _gp = max(0.0, min(1.0, st.placed_count() / 6.0))
             _gla = 0.30 + 0.22 * _gp
             _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", _gla,
@@ -1776,9 +1771,11 @@ def draw_gate(canvas, st, t):
         face0 = face0.resize((max(1, int(round(FACE_SZ[0] * S))),
                               max(1, int(round(FACE_SZ[1] * S)))), Image.BILINEAR)
         _paste_center(canvas, face0, FACE_C, FACE_SZ, None, _pin_alpha)
-        # Face 要满不透明才压得住下面那圈柔光；Gate_F 的白框只该有一层薄薄的存在感，
-        # 满 alpha 会直接冲到 220，原片门框只有 34~46。两层分开给 alpha。
-        _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", 0.2)
+        # Gate_F 在拼图阶段不出现：原片 1.5s 门框是一条纯黑框（实测 5~10 灰），
+        # 内侧连一道白线都没有，白线要等拼满之后才浮上来。
+        # 0.2 叠在 Gate_N 的 43 灰上会抬到 85，整圈变成灰白圆角粗框 —— 那就是
+        # 「我的门怎么变了」里多出来的那圈光。
+        _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", 0.0)
         return canvas
 
     # 门框本体是 Gate_N：贴图边框 (46,46,46)@255、中心是 (28,46,61) 的暗蓝灰。
@@ -2440,10 +2437,7 @@ def render(st, t=0.0):
         # 会把那块碎片举起来（要看清），OnEndDrag 之后落回去又变回玻璃。
         # 原片 1.5s 六块中心分别是 102/38.7/119.7/43.2/53.3/180.5，差出五倍，
         # 材质、贴图、CenterAlpha 都只有两档，能差出五倍的只有 color.a 这一条。
-        # 散落状态的 color.a。原片 0.0s 整帧 4~6 灰、洞心 4：碎片只是「一层淡玻璃」，
-        # 0.45 在 out_a 修成 A*color_a*(1-k)+k 之后会把碎片抬到 115 灰，
-        # 整帧比原片亮 6 灰（v144 实测）。0.26 才对得上。
-        _drag_a = 1.0 if (st.drag == i or st.hover_piece == i or getattr(p, "lift", 0.0) > 0.35) else 0.26
+        _drag_a = 1.0 if (st.drag == i or st.hover_piece == i or getattr(p, "lift", 0.0) > 0.35) else 0.45
         draw_piece(canvas, a, i, p.pos, p.size, alpha=_drag_a,
                    lift=(st.drag == i or st.hover_piece == i))
 
