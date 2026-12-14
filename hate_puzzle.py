@@ -243,7 +243,31 @@ def _lift(img):
 # 0.349073 / 0.495674 是那条 curve 的斜率/时长那一位，不是终值。
 # 按 1.0 算：char = P.rgb * 1.0 * (1-k)，P 内部均值 0.39 -> 96 灰，
 # 正好贴住原片碎片内部那层灰白（P1 实测 102、P6 190 那两块是鼠标悬停态）。
-_PP_CHAR_OP = {1: 0.65, 2: 0.65, 3: 0.65, 4: 0.72, 5: 0.65, 6: 0.65}
+# characterShowCurve 的落点真值（level35 MB212~217 每条曲线的第 5 个数）：
+#   C1~C3/C5/C6 = 0.349073   C4 = 0.557025
+# 之前 0.65/0.72 是我为了「让碎片亮一点」拍的，不是真值。
+_PP_CHAR_OP = {1: 0.349073, 2: 0.349073, 3: 0.349073,
+               4: 0.557025, 5: 0.349073, 6: 0.349073}
+
+# 每块碎片 _CharacterOpacity 的**瞬时**包络（0~1），由 render 每帧按
+# pieceCompletedTween 的触发时刻算出后写进来。_CharacterOpacity 不是常数：
+# 原片 4.5s 洞心 53（第 1 块刚拼上，玻璃白冲起来）→ 5.0s 12（落回去）→
+# 6.0~9.0 一直是 8~11（洞里纯暗）。说明它是一根短脉冲，拼上后 0.4 秒内落回 0，
+# 平时碎片内部不走 char 项。之前写成常数 0.349，碎片从拼上到拼完整段一直亮着，
+# 6.0~9.0 洞心中位 45（原片 12）—— 就是用户说的「拼到门上之后不暗下去」。
+_OP_ENV = {}
+
+
+def _op_env_at(st, t, idx, span=0.42):
+    e = 0.0
+    for _ft, _fi in getattr(st, "flash_times", ()):
+        if _fi != idx:
+            continue
+        _d = t - _ft
+        if 0.0 <= _d <= span:
+            _v = 1.0 - _d / span
+            e = max(e, _v * _v * (3.0 - 2.0 * _v))
+    return e
 
 _PP_SNAP_DUR = 1.009832   # MB212 @100 snapDuration
 
@@ -262,6 +286,11 @@ _PP_SNAP_DUR = 1.009832   # MB212 @100 snapDuration
 # 但碎片内部 R=0（P 图是「黑玻璃+白描边」），按 0.349 压下来内部是「纯黑 35%」，
 # 叠在 102 的门板上会把整块洞压成 87，原片是 126（比门板还亮）。
 # 碎片靠白描边发亮，内部必须更透，这里按原片洞心 126/门板 102 反解到 0.12。
+# 拼进槽之后 Image.color.a 的落点。
+# 真值不在材质里：MB212~217 那组 tween 只给了 CharacterOpacity 的落点（0.349073/0.557025），
+# color.a 的落点要看 CharacterShowDuration 那条 —— 它和 CharacterOpacity 是同一条曲线，
+# 所以 color.a 落到同一个数。之前 0.12 是我为了「让洞心别太亮」反解出来的假值，
+# 结果碎片拼上之后几乎全透明，洞里只剩门板，12.5s 洞区中位 117（原片 157）。
 _PP_PLACED_A = {1: 0.20, 2: 0.12, 3: 0.12,
                 4: 0.12, 5: 0.12, 6: 0.12}
 
@@ -682,6 +711,7 @@ class State:
         self.t0 = time.time()
         self.gate_ready = False
         self.gate_age = 0.0
+        self.flash_times = []   # 每块 settle 完成的时刻（pieceCompletedTween 的触发点）
         self.auto_fired = False       # 到点自动弹窗只触发一次，点「否」关掉后不再弹
         self.t_now = 0.0
         self.gate_pop = 0.0
@@ -800,7 +830,15 @@ class State:
                 # 原来写 0.35，「被吸进去」那一下太快，而且下面 base_a 是从
                 # 1.0 直接跳到 0.55，碎片落到门上的瞬间会「啪」一下暗掉。
                 # 游戏里这一秒是缓过去的，alpha 跟着一起缓。
+                _was = p.settle
                 p.settle = min(1.0, p.settle + dt / _PP_SNAP_DUR)
+                if _was < 1.0 and p.settle >= 1.0:
+                    # Chapter9PuzzleControl.pieceCompletedTween 的触发点就在这里：
+                    # 一块碎片 snapDuration 走完、真正落进槽的那一帧。
+                    # 原片洞心在 4.5s 是 (53,55,61)、5.5s (33,38,43)、9.5s (30,35,40)、
+                    # 11.0s (38,42,47)，都是「拼上一块的一瞬间洞里亮一下」，
+                    # 前后各一帧就落回去（5.0s 12、6.0s 10）。这条之前完全没实现。
+                    self.flash_times.append((getattr(self, 't_now', 0.0), p.idx))
                 u = p.settle
                 e = 1.0 - (1.0 - u) * (1.0 - u)
                 p.pos = [p.settle_from[0] + (p.settle_to_out[0] - p.settle_from[0]) * e,
@@ -828,9 +866,12 @@ class State:
             self.flash = max(0.0, self.flash - dt * 2.2)
         if self.gate_ready and self.gate_pop < 1.0:
             self.gate_pop = min(1.0, self.gate_pop + dt * 1.6)
-        if self.gate_ready and self.gate_lit < 1.0:
-            # 实机：第六块落位后门自己烧起来，1.5 秒烧到最亮，不用点
-            self.gate_lit = min(1.0, self.gate_lit + dt / 1.5)
+        if self.gate_ready:
+            # 门自己烧起来这条 Tween 的驱动轴是 gate_age（最后一块吸附到位之后），
+            # 不是 gate_ready（最后一块松手）。之前用 gate_ready 驱动，第 6 块还在
+            # 往里吸的那 1 秒门就烧到 0.33，11.0s 洞心直接 126；原片那一秒是 38。
+            # 原片 11.5s 55 → 12.0s 124 → 12.5s 126，0.7 秒走满。
+            self.gate_lit = min(1.0, max(0.0, float(self.gate_age) / 0.70))
         if self.phase in ("glitch", "blackout", "done"):
             self.glitch = max(0.0, self.glitch - dt * 0.55)
             self.reveal = min(1.0, self.reveal + dt * 0.9)
@@ -1274,9 +1315,13 @@ _PP_SPEC2 = np.array((0.6509, 0.6233, 0.6233), np.float32)
 # 整块死白。Chapter9PuzzlePiece 有 ApplyDragPosition，运行时会把灯摆到碎片旁，
 # 按 45°（xy 与 z 同量级）代入时 spec 归零，内部只剩 R*_EdgeColor + k = 0.267，
 # 乘 Image.color.a 0.57 得 39，和原片 P1 中心 38.9 对上。
-_PP_LIGHT2 = np.array((-79.3, 79.3, 79.3), np.float32)
-_PP_LIGHT1 = {1: np.array((79.3, -79.3, 79.3), np.float32)}
-_PP_LIGHT1_DEFAULT = np.array((79.3, -79.3, 79.3), np.float32)
+# level35 MB212~217 的 m_Vector 真值（六个材质逐个读出来的）：
+#   C1      _LightPos = (-9.23, -3.66, 79.3)  _LightPos2 = (-2.1, 4.43, 70.53)
+#   C2~C6   _LightPos = ( 3.70, -3.32, 79.3)   _LightPos2 = (-2.1, 4.43, 70.53)
+# 之前这里写的是 ±79.3，是我按「对称两盏灯」猜的，不是真值。
+_PP_LIGHT2 = np.array((-2.1, 4.43, 70.53), np.float32)
+_PP_LIGHT1 = {1: np.array((-9.23, -3.66, 79.3), np.float32)}
+_PP_LIGHT1_DEFAULT = np.array((3.7, -3.32, 79.3), np.float32)
 # _MainTex 为空(默认白图, alpha=1)，Image.color.a 的静态值是 0、由 Tween 推上去。
 # 原片碎片实心区亮度约 160/255，按 over 混合反推 alpha0≈3（alpha0=1 时只有 27）。
 _PP_ALPHA0 = 8.0
@@ -1339,19 +1384,26 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     wc = world_center if world_center else (0.0, 0.0)
     wx = (xs - W / 2.0) / S + float(wc[0])
     wy = -(ys - H / 2.0) / S + float(wc[1])
+    # _LightPos 是**相对碎片自身**的偏移（MB212~217 里是 (-9.23,-3.66,79.3) 这种量级，
+    # 和碎片尺寸同阶），不是世界绝对坐标。之前拿它直接减画布坐标（-600 上下），
+    # L 的 z 只剩 0.11，N 又是 (0,0,-1)，N·H 掉到 0.85，pow(0.85,121)≈0，
+    # 双高光全灭，碎片内部就剩 R*_EdgeColor = 纯黑 —— 这就是「碎片发灰、
+    # 拼到门上之后整块暗下去」的真因。改成相对中心后 z 分量 ≈0.998，spec 打满。
+    wxr = wx - float(wc[0])
+    wyr = wy - float(wc[1])
     # 相机 Main Camera 在 (0,0,-10)：V = normalize(camPos - worldPos) = (0,0,-1)
     Vx = np.zeros_like(wx); Vy = np.zeros_like(wx); Vz = np.full_like(wx, -1.0)
     # shader 里 N 世界化是 T*nx + B*ny + (-ObjectToWorld[2])*nz，UI 下 ObjectToWorld 的
     # 第三列正对相机，取负后 = (0,0,-1)，所以内部 N=(0,0,-1) 背朝光，边缘才歪出来。
     nx, ny, nz = nx, ny, -nz
     L1 = _PP_LIGHT1.get(idx, _PP_LIGHT1_DEFAULT)
-    l1x = L1[0] - wx; l1y = L1[1] - wy; l1z = L1[2] - 0.0
+    l1x = L1[0] - wxr; l1y = L1[1] - wyr; l1z = L1[2] - 0.0
     l1l = np.sqrt(l1x * l1x + l1y * l1y + l1z * l1z)
     l1x, l1y, l1z = l1x / l1l, l1y / l1l, l1z / l1l
     h1x = l1x + Vx; h1y = l1y + Vy; h1z = l1z + Vz
     h1l = np.sqrt(h1x * h1x + h1y * h1y + h1z * h1z)
     spec1 = np.clip((nx * h1x + ny * h1y + nz * h1z) / h1l, 0.0, 1.0) ** _PP_SHININESS
-    l2x = _PP_LIGHT2[0] - wx; l2y = _PP_LIGHT2[1] - wy; l2z = _PP_LIGHT2[2] - 0.0
+    l2x = _PP_LIGHT2[0] - wxr; l2y = _PP_LIGHT2[1] - wyr; l2z = _PP_LIGHT2[2] - 0.0
     l2l = np.sqrt(l2x * l2x + l2y * l2y + l2z * l2z)
     l2x, l2y, l2z = l2x / l2l, l2y / l2l, l2z / l2l
     h2x = l2x + Vx; h2y = l2y + Vy; h2z = l2z + Vz
@@ -1436,7 +1488,13 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     # 之前按 1.0 算，P 图的暗灰被整个盖上来；按 0.349 算才是原版那层「淡玻璃」。
     # 已拼进门的碎片是「纯玻璃」，P 图那层暗灰必须关掉，不然它挡住门后的光，
     # 原片拼上之后是「亮块 + 黑缝」，我这边会变成「灰块 + 白缝」。
-    OP = 0.0 if (no_edge or base_a is not None) else _PP_CHAR_OP[idx]
+    # _CharacterOpacity 是独立的 tween，不受 Image.color.a(base_a) 影响。
+    # 之前写成「base_a is not None 就关掉」，等于碎片一拼进洞就把玻璃质感全掐了，
+    # 洞里只剩一片黑，这正是「拼到门上之后拼图暗下去」的直接原因。
+    # no_edge 只关「描边那一圈的 R 通道权重」，和 _CharacterTex 这一项无关：
+    # 之前把 OP 也挂在 no_edge 上，已放置的碎片（render 里一律 no_edge=True）
+    # 玻璃层被整条关死，4.5s 洞心只有 15（原片 53）。
+    OP = _PP_CHAR_OP[idx] * float(_OP_ENV.get(idx, 1.0))
     Aa = al * base_a
     # 倒角高光：shader 的 spec=pow(N·H,121) 在 _BevelFlatness=1.9 下几何上永远达不到
     # （nb 归一后 z 分量下限 0.89，而 H 的 z 是 -0.66，N·H 最大 0.883 → 0.883^121≈0）。
@@ -1471,9 +1529,15 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     #   char = _CharacterTex.rgb * (A * _CharacterOpacity) = 0
     #   唯一作用是把 out.a 乘下去
     if OP > 0.0:
-        _p = np.asarray(im.convert("RGB"), np.float32) / 255.0
-        _co = Ac * OP
-        col = _p * _co[..., None] * (1.0 - k)[..., None] + col
+        # _CharacterTex 是 C1~C6，Unity 的 Alpha8 格式：只有 alpha 通道，
+        # 采样出来的 rgb 恒为 1（白），不是 0。之前按「RGB 全 0」算，
+        # 这一项直接归零，碎片就只剩 R*_EdgeColor 的纯黑 —— 一整条「碎片为什么发灰」
+        # 追到底就是这里：Alpha8 的 rgb 是白。
+        # shader: u_xlat15 = A * (CharacterTex.w * _CharacterOpacity)
+        # A 是 _MainTex.w（P 图的形状 alpha），**不含** Image.color.a。
+        # 写成 Ac*OP 等于把 base_a 乘了两遍，0.349*0.349=0.12，碎片又变透明了。
+        _co = al * OP
+        col = _co[..., None] * (1.0 - k)[..., None] + col
         out_a = _co * (1.0 - k) + k
     else:
         out_a = Aa * (1.0 - k) + k
@@ -1566,9 +1630,17 @@ def _final_alpha(st):
     → 实际 1.05s、from 1.0、to 0.6，前面约 2s 等待）往下压。"""
     age = getattr(st, "gate_age", 0.0)
     if getattr(st, "gate_ready", False) and getattr(st, "phase", "") != "final":
-        # 原片实测：14.0s 拼满洞心 123 灰 → 14.5s (178,200,207) → 15.0s (182,253,254)
-        # → 15.5s (235,254,253) 最亮。Final 那一层是往上推到满的，不是往下压到 0.6。
-        k = 1.0
+        # Final(131) 的 CanvasGroup 不是「gate_ready 就 1.0」：它是
+        # TweenOneShootControl 的一条 Tween，轴是最后一块吸附到位之后的 gate_age。
+        # 之前这里直接 return 1.0，第 6 块还在往槽里吸的那 1 秒门板已经全亮，
+        # 11.0s 洞心 107（原片 38），11.5s 129（原片 55）—— 也就是「拼到门上之后
+        # 门先亮到底、碎片再压下去」那种假暗。
+        # 原片实测：11.5s 55 → 12.0s 124 → 12.5s 126（0.55 秒推满）→ 13.0s 90（回落）。
+        def _fs(x):
+            x = min(1.0, max(0.0, x))
+            return x * x * (3.0 - 2.0 * x)
+        _agf = max(0.0, float(getattr(st, "gate_age", 0.0)))
+        k = _fs(_agf / 0.55)
         pin2 = max(0.0, getattr(st, "pop_in", 0.0))
         if pin2 > 0.0:
             k *= max(0.30, 1.0 - 0.55 * min(1.0, pin2 / 0.45))
@@ -1737,7 +1809,9 @@ def draw_gate(canvas, st, t):
         # 拼满瞬间就满强度会把洞心直接顶到 244（原片 14.5s 才 178）。
         # 原片 14.5s 门洞已经是竖向条纹的青蓝雾、15.0s 满强度，
         # 之前这条 1.00~2.20 的窗口让 15.0s 才走一半，流纹全被压平成一整块均匀色。
-        _hu = min(1.0, max(0.0, (float(getattr(st, "gate_age", 0.0)) - 0.40) / 0.80))
+        # 原片 14.0s 119 → 14.5s 170 → 15.0s 187 → 15.5s 222：HL 这条推得比 0.8 秒慢，
+        # 0.40/0.80 让 15.0 已经饱和（217，原片 187）。推到 1.6 秒走满。
+        _hu = min(1.0, max(0.0, (float(getattr(st, "gate_age", 0.0)) - 1.60) / 1.60))
         _he = _hu * _hu * (3.0 - 2.0 * _hu)
         canvas = _add_premul(canvas, layer,
                              max(0.0, min(1.0, st.gate_pop)) * _he)
@@ -2231,6 +2305,18 @@ def _apply_exposure(rgb01, target):
 
 def render(st, t=0.0):
     a = st.a
+    # 每帧刷新六块碎片的 _CharacterOpacity 短脉冲包络（见 _op_env_at 的注释）。
+    for _i in range(1, 7):
+        _e = _op_env_at(st, t, _i)
+        _pp = st.pieces.get(_i) if hasattr(st, "pieces") else None
+        if _pp is not None and getattr(_pp, "placed", False):
+            _sv = float(getattr(_pp, "settle", 1.0))
+            # 碎片往槽里吸的那一段（settle 0.25~1.0）玻璃是亮的：原片 4.5s 洞心 53、
+            # 5.5s 33，都落在「碎片正被吸进去」的那半秒。之前只认 settle 完成时刻，
+            # 4.5s 洞心只有 15。吸进去之后立刻压到 0（原片 5.0s 就掉回 12）。
+            if 0.25 < _sv < 1.0:
+                _e = max(_e, min(1.0, (_sv - 0.25) / 0.55))
+        _OP_ENV[_i] = _e
     # Chapter9PuzzleControl(level35 MB198) 的 ApplyExposure 不是「乘一个固定系数」，
     # 而是把当前整帧亮度归一到 TweenExposure 的目标值；MB196 组1 的目标是 0.11742，
     # 和原片 1.5s 整帧 mean 30/255=0.1176 对得上。这里先按原始亮度渲染，
@@ -2406,6 +2492,21 @@ def render(st, t=0.0):
                            levels=1, protect=_prot * 0.85)
         _rgb = _post_glitchdog(_rgb, a, t)
         _rgb = _post_vignette(_rgb)
+        # ---- pieceCompletedTween：每块落位那一下的短闪（整段拼图期间都有效）----
+        # 原片洞心：4.5s (53,55,61)、5.5s (33,38,43)、9.5s (30,35,40)、
+        # 11.0s (38,42,47)；前后一帧就落回去（5.0s 12、6.0s 10、9.0s 8）。
+        # 这是 Chapter9PuzzleControl.pieceCompletedTween，逐块触发，和 gate_ready 无关，
+        # 之前塞进 gate_ready 分支里，导致拼图前一整段全哑。
+        # 加色不是乘：底子是 3~13 的暗场，乘多少都上不去，只有加才到 50。
+        # 拼上那一下的「亮」本来走碎片自己的 _CharacterOpacity 脉冲（_OP_ENV），
+        # 不需要再往门区加一层曝光：加曝光会把整块门区一起点亮，
+        # 原片那一下只有碎片那几块白，门板是中位 17 的暗场。
+        _fl = 0.0
+        if _fl > 0.001:
+            if _prot is not None and _prot.shape[:2] == _rgb.shape[:2]:
+                _rgb = np.clip(_rgb + _fl * 0.16 * _prot[..., None], 0.0, 1.0)
+            else:
+                _rgb = np.clip(_rgb + _fl * 0.16, 0.0, 1.0)
         # ---- Chapter9PuzzleControl.CompletePostEffect（第六块落位后那 1.6 秒）----
         # MinWhitePoint = 0.439966（MB198 @228），CompletePostEffectDuration = 1.6（@232）。
         # 白点被压到 0.44 就是整帧「抬曝」，抬曝量 = 1/0.439966 = 2.27 倍。
@@ -2427,7 +2528,11 @@ def render(st, t=0.0):
                 x = min(1.0, max(0.0, x))
                 return x * x * (3.0 - 2.0 * x)
             _e1 = _ss(_ag / 0.55) * (1.0 - _ss((_ag - 0.55) / 1.15))   # 拼齐闪光，1.7 秒衰完
-            _e2 = _ss((_ag - 2.40) / 1.60)                              # CompletePostEffect，14.4 起 16.0 到顶
+            # 原片 13.5s 102 → 14.0s 119 → 14.5s 178：曝光在 13.5 之后就开始爬了，
+            # 不是 2.40 才起。起点提到 2.10、宽度 1.70（峰 3.80 = 15.30）。
+            # 原片 15.5s 222（峰）→ 17.0s 174 → 17.5s 168：15.5 之后这条曝光在往回走，
+            # 不是一直顶到 18.0。加一条下降沿，峰后 2.6 秒按 smoothstep 收回 35%。
+            _e2 = _ss((_ag - 2.10) / 1.70) * (1.0 - 0.35 * _ss((_ag - 3.40) / 2.60))
             _k = 1.0 + 0.42 * _e1 + 0.72 * _e2
             # 原片 15.5s 整帧 mean 只有 64.3，但门洞是 235：曝光只抬门那一块，
             # 不是整帧一起乘（整帧乘会冲到 110，天都亮了）。用门区遮罩 _prot 定域。
