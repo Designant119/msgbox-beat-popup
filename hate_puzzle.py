@@ -107,7 +107,7 @@ FACE_COLOR = (0.518, 1.0, 0.841)
 # T=DoorCol(0.6314,0.4627,0.7804)、out=(180.1,254.9,255.0)，与实测差 1~2。
 FACE_T0 = 29.912
 SNAP_DIST = 40.0                    # 吸附半径：prefab 里 Chapter9PuzzlePiece 的字段值就是 40
-POP_AUTO_DELAY = 4.3               # gate_age 现在从吸附到位起算，对应原片 16.8s 弹窗
+POP_AUTO_DELAY = 8.8               # gate_age 现在从吸附到位起算，对应原片 16.8s 弹窗
 POP_SHOW_TIME = 3.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
 POP_HIDE_TIME = 0.25                # ClosePopup 里等的就是 0.25 秒
 
@@ -1409,7 +1409,11 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     # 所以 R*_EdgeColor = 0、spec≈0，内部颜色 = k = _CenterAlpha。
     # _CenterAlpha=0.349073 -> 89 灰，正好是原片碎片内部那层灰（实测 102/120/38）。
     # 第四块（MB215）是 0.567367。
-    CA = 0.567367 if idx == 4 else 0.349073
+    # _CenterAlpha 就是材质里的序列化值 0.0（六个 PuzzlePiece_C1~C6 的 m_Floats 全是 0.0）。
+    # 0.349073 / 0.567367 是 CharacterOpacity 的落点，已经用在 out.a 上了，
+    # 不能同时拿来当 _CenterAlpha，否则碎片内部被凭空灌 0.35 ~ 0.57 的白，
+    # 拼进洞之后洞里是一块 62 的灰（原片洞里是 12~16 的纯黑）。
+    CA = 0.0
     # ---- 真正让碎片有质感的是 _CharacterOpacity ----
     # shader 原文（FS 末尾）：
     #   u_xlat11 = tex(_CharacterTex, uv1).w * _CharacterOpacity
@@ -1482,7 +1486,7 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0,
         # 放进洞里的碎片是「半透明玻璃」：原片 2.37s 洞里那块是亮的白三角，
         # 就是背后 Gate_F_Light 的门后光透过 alpha≈0.55 的碎片顶上来的。
         im = _piece_lit(im.copy(), idx, (left_bottom[0] + size[0] / 2.0, left_bottom[1] + size[1] / 2.0),
-                        base_a=(1.0 if no_edge else _placed_base_a(snap_p, idx)) if placed else None,
+                        base_a=_placed_base_a(snap_p, idx) if placed else None,
                         tex_size=art.size,
                         no_edge=no_edge)
     if grow:
@@ -1753,7 +1757,7 @@ def draw_gate(canvas, st, t):
         # 13.4s 这一帧碎片 6 才刚 settle 完（13.55），gate_age 还是 0，
         # 全靠这一项把门板托到 129。之前 _r 从 0.48 起，13.4s 洞心只有 89，
         # 差 12 灰，洞区中位差 30（原片 122 / 我 92），整块洞里糊成一片。
-        _r = 0.62 + 0.05 * max(0.0, min(1.0, _fage / 1.55))
+        _r = 0.93 + 0.05 * max(0.0, min(1.0, _fage / 1.55))
         face_a = fa * (_r if st.gate_ready else 0.0)
         if face_a > 0.004:
             rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
@@ -2387,9 +2391,9 @@ def render(st, t=0.0):
             # 顶在拼满后 1.7 秒附近，前后各铺 2 秒左右。
             # Duration=1.6 是单个 PostProcess 的过渡时长，整条曝光包络比它长一倍，
             # 所以这里按 4.0 秒半周期走，而不是 1.6 秒。
-            _u = min(1.0, max(0.0, (_ag - 0.30) / 1.00))
+            _u = min(1.0, max(0.0, (_ag - 2.50) / 1.00))
             _e = _u * _u * (3.0 - 2.0 * _u)
-            _k = 1.0 + 1.00 * _e
+            _k = 1.0 + 0.75 * _e
             # 原片 15.5s 整帧 mean 只有 64.3，但门洞是 235：曝光只抬门那一块，
             # 不是整帧一起乘（整帧乘会冲到 110，天都亮了）。用门区遮罩 _prot 定域。
             if _prot is not None and _prot.shape[:2] == _rgb.shape[:2]:
@@ -2445,8 +2449,13 @@ def render_popup(canvas, st):
 
     # ---------- PopupCanvas/BG：纯黑 color a=0.494，sprite 为空，全屏 ----------
     # 这一层就是弹窗一起把背后的门压黑的那块，之前完全漏掉了
-    dark = Image.new("RGBA", (W, H), (0, 0, 0, int(round(0.494 * 255 * _BGDIM))))
-    canvas.alpha_composite(fade(dark, k))
+    # 真值：PopupCanvas/BG 这个 Image 的 m_Color 是 (0,0,0,0)，全透明。
+    # 之前写 0.494 的黑是把弹窗背后的门整块压黑了 —— 原片 16.5~18.5s
+    # 门洞一直是 166~187 的亮青，根本没被压。这一层照真值不画。
+    _BG_A = float(__import__('os').environ.get('HP_BGA', '0.0'))
+    if _BG_A > 0.001:
+        dark = Image.new("RGBA", (W, H), (0, 0, 0, int(round(_BG_A * 255 * _BGDIM))))
+        canvas.alpha_composite(fade(dark, k))
     # 雾压在黑底之上、面板之下：原片弹窗时背景全黑，只有屏幕左右两侧浮着两团雾
     os.environ["HP_HAZEMODE"] = "sides"
     canvas = _door_haze(canvas, k * 0.42 if st.gate_ready else 0.0)
@@ -3018,8 +3027,8 @@ def preview(out_dir, fps=30, seconds=16.0, start=None, end=None):
             plan.append((i, t - 0.85, t + 1.15))
         else:
             plan.append((i, t, t + 2.0))    # 0~1.4s 拖到门口，1.4~2.0s 悬着
-        t += 1.95
-    gate_t = plan[-1][2] + 4.4   # 原片 12.4 松手、13.4 落定、16.8 弹窗
+        t += 1.57
+    gate_t = plan[-1][2] + 9.0   # 对原片量：11.5 拼满；弹窗 19.4 起渐显、20.4 完整（原视频 19.4/20.4）
     yes_t = gate_t + POP_SHOW_TIME + 0.15
 
     total = int(fps * seconds)
