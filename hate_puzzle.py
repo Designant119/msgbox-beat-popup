@@ -136,7 +136,7 @@ _EDGE_FEATHER = 0.16
 _EDGE_R1 = 1.15
 _EDGE_LIFT = 0.32      # _EdgeColor 的亮度上限
 _HL_COLOR = (1.0, 1.0, 1.0)             # vs_COLOR0 真值 = Image.m_Color rgb(1,1,1)
-_HL_ALPHA = 0.62                          # m_Color.a 静态 0，Tween 推到 1；shader 的 SrcAlpha One 全靠它
+_HL_ALPHA = 0.34                          # m_Color.a 静态 0，Tween 推到 1；shader 的 SrcAlpha One 全靠它
 _PLAY_BLOOM = 0.12
 _HL_TOFF = (0.30, 0.0)                  # 旧版残留，已不再使用
 # Tween 节点 TweenInfo 序列化真值
@@ -1671,9 +1671,14 @@ def draw_gate(canvas, st, t):
     kh = max(1, int(round(HL_SIZE[1] * S)))
     body = _gate_hl_body(a, kw, kh, getattr(st, "t_now", 0.0))
     if body is not None:
-        px, py = U(*_center_lb(HL_CENTER, HL_SIZE))
+        # body 是 HL 贴着 938x1248.5 那块矩形生成的图，贴到画布必须「按中心对齐」。
+        # 之前用 _center_lb 算左下角再 U() 当左上角用，body 高 566 像素、画布才 576，
+        # 贴上去整块掉到画面外，HL 这一层等于从来没画出来过（HL on/off 逐像素一样）。
+        # 用 _paste_unity 走和所有其它层同一套「左下角 -> 像素」转换。
+        # 之前拿 U(中心) 当左上角、再减半个 body 高度，y 落到了 252，
+        # body 高 566 一贴就整个掉到画面底部之外，HL 等于没画。
         layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        layer.paste(body, (int(px), int(py)))
+        _paste_unity(layer, body, _center_lb(HL_CENTER, HL_SIZE))
         # HL 的 s=smoothstep((r-0.2)/0.15) 让 DoorCol 流纹从中心往外渐入、0.35 半径外全量，
         # 那圈流纹就是「拼完之后门里往外涌的彩光」。但贴图 938x1248.5 比门板
         # (Gate_F 2153.5x1414.26) 还高，直接铺会溢出画面底部出一条彩带。
@@ -1684,7 +1689,7 @@ def draw_gate(canvas, st, t):
         # 游戏里被门板挡掉，我这边会溢成一条彩带。
         fx0, fy0 = U(FACE_C[0] - FACE_SZ[0] / 2.0, FACE_C[1] + FACE_SZ[1] / 2.0)
         fx1, fy1 = U(FACE_C[0] + FACE_SZ[0] / 2.0, FACE_C[1] - FACE_SZ[1] / 2.0)
-        pad = 25
+        pad = 8
         msk = Image.new("L", canvas.size, 0)
         ImageDraw.Draw(msk).rectangle([int(fx0) - pad, int(fy0) - pad,
                                        int(fx1) + pad, int(fy1) + pad], fill=255)
@@ -1810,12 +1815,28 @@ def _gate_hl_body(a, bw, bh, now):
     base_rgb = base[:, :, :3]
     base_a = base[:, :, 3]
 
-    ns = 0.10 * now
-    nv_u = r * 0.05 + 0.5 * ns
-    nv_v = ang * 0.29 + 0.5 * ns
+    # ---- 逐句照 GLSL 原文改（Hidden/GateHL FRAGMENT 97~140 行）----
+    #   o   = vs_TEXCOORD0.yx - 0.5
+    #   rad = length(o)                      （上面算的 r）
+    #   ang = atan2 近似                      （上面算的 ang）
+    #   rad = rad - _CenterMaskRadius        （0.2，会变负！）
+    #   uvN = (rad, ang) * _Normal_ST + _Normal_ST.zw   ST 没设，默认 (1,1,0,0)
+    #   uvT = (rad, ang) * _TransMap_ST + _TransMap_ST.zw
+    #   uvN = _NormalMoveDir.xy * _Time * _NormalMoveSpeed + uvN   （0.5, 0.5）*t*0.1
+    #   uvT = _TransMoveDir.xy * _Time * _TransMoveSpeed  + uvT   （-0.5,-0.5）*t*0.1
+    #   n   = tex(_Normal, uvN).xy*2-1
+    #   uvT = n * _NormalStrength(0.1) + uvT
+    #   T   = tex(_TransMap, uvT)
+    # 之前写的 r*0.41 / ang*0.01 是我自己拍的系数，采样点根本没走遍贴图，
+    # 所以洞里永远是均匀色、出不来原片那种竖向纹理。
+    _CR = 0.20
+    _t = now * 0.10
+    rad = r - _CR
+    nv_u = 0.5 * _t + rad
+    nv_v = 0.5 * _t + ang
     n = _wrap_sample(normal, nv_u, nv_v)[:, :, :2] * 2.0 - 1.0
-    tu = r * 0.41 - 0.5 * ns + n[:, :, 0] * 0.10
-    tv = ang * 0.01 - 0.5 * ns + n[:, :, 1] * 0.10
+    tu = -0.5 * _t + rad + n[:, :, 0] * 0.10
+    tv = -0.5 * _t + ang + n[:, :, 1] * 0.10
     T = _wrap_sample(trans, tu, tv)
 
     s = np.clip((r - 0.20) / 0.15, 0.0, 1.0)
@@ -1826,8 +1847,13 @@ def _gate_hl_body(a, bw, bh, now):
     col_a = base_a + (T_a - base_a) * s
     # pass 状态 rtBlend0: srcBlend=5(SrcAlpha) destBlend=1(One)，即 Blend SrcAlpha One
     # 所以最终贡献 = rgb * a，alpha 必须参与，_Brightness 对两者都乘
-    out_rgb = np.clip(rgb * 1.75, 0.0, 1.0)
-    out_a = np.clip(col_a * _HL_ALPHA * 1.75, 0.0, 1.0)
+    # shader 最后一句：u_xlat0 = u_xlat16_1 * vs_COLOR0; u_xlat0 *= _Brightness(1.75)
+    # vs_COLOR0 是 Image.color —— HL 那张 Image 的顶点色是 (0.518, 1.0, 0.841)，
+    # 也就是 R 只有一半、G 满、B 八四折。之前漏了这一步，洞心 R 跟 G/B 一起打满，
+    # 整块门就是死白；乘上它之后 R 天然低于 G/B，才会是原片那种青蓝。
+    _vc = np.array([0.518, 1.0, 0.841], dtype=np.float32)
+    out_rgb = np.clip(rgb * _vc[None, None, :] * 1.75, 0.0, 1.0)
+    out_a = np.clip(col_a * _HL_ALPHA * 1.75 * 1.0, 0.0, 1.0)
     out = np.dstack([out_rgb, out_a])
     return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
