@@ -1686,7 +1686,7 @@ def draw_gate(canvas, st, t):
         layer.putalpha(ImageChops.multiply(layer.getchannel("A"), msk))
         # HL 的 Image.color.a 由 Tween 从 0 推到 1，跟门光同一条 1.6 秒过渡。
         # 拼满瞬间就满强度会把洞心直接顶到 244（原片 14.5s 才 178）。
-        _hu = min(1.0, max(0.0, (float(getattr(st, "gate_age", 0.0)) - 0.90) / 1.40))
+        _hu = min(1.0, max(0.0, (float(getattr(st, "gate_age", 0.0)) - 1.00) / 1.20))
         _he = _hu * _hu * (3.0 - 2.0 * _hu)
         canvas = _add_premul(canvas, layer,
                              max(0.0, min(1.0, st.gate_pop)) * _he)
@@ -2244,11 +2244,10 @@ def render(st, t=0.0):
         # ApplyExposure 的尖峰：MB198 里 MinWhitePoint=0.43997、CompletePostEffectDuration=1.6，
         # 拼完那一刻整屏被推亮再回落（原片 7.2s 门框外 62、7.8s 118、8.1s 回到 91，
         # 正是 1.6 秒的一条单峰曲线）。不乘这一段，门外那圈雾永远起不来。
+        # 曝光只走下面那一套 _k（按 _prot 定域、0.65~1.75 秒窗口）。
+        # 这里原本还有一条 _EXP 整帧提亮，两条叠在一起等于对同一段曝光乘了两遍，
+        # 14.0s 背景被抬到 45 灰（原片 18）。删掉，只留一套。
         _EXP = 1.0
-        if st.gate_ready:
-            age = float(getattr(st, "gate_age", 0.0))
-            if 0.0 < age < 1.6:
-                _EXP = 1.0 + (1.0 / 0.439966 - 1.0) * math.sin(math.pi * (age / 1.6))
         _mp = _mosaic_premul(CANVAS_W, CANVAS_H, t)
         # 碎片和门是不透明的，它们盖住的地方 canvas 比 mp 还暗，说明马赛克没露出来。
         # 直接把 mp 原样加回去会让马赛克的亮度「穿透」碎片（实测碎片内部从 0 抬到 20）。
@@ -2302,6 +2301,15 @@ def render(st, t=0.0):
             else:
                 _kmap = _k
             _rgb = np.clip(_rgb * _kmap, 0.0, 1.0)
+            # Chapter9WhiteoutTransition：拼完之后的整屏白化。
+            # 原片背景亮度 15.0s 24.6 → 15.5s 39.7 → 16.0s 51.4 → 16.5s 49.0（回落），
+            # 洞心 253 → 235 → 195，是「整屏往白推、高光被压」的白化，不是曝光再乘一遍。
+            # 参数按观测到的背景曲线拟合，机制是向白插值，等 WhiteoutTransition 的真值
+            # （DurationSeconds / WhitePunchStart / MinWhitePoint）解出来再替换。
+            _wu = min(1.0, max(0.0, (_ag - 1.90) / 0.55))
+            _wu = _wu * _wu * (3.0 - 2.0 * _wu)
+            _wv = _wu * 0.09
+            _rgb = _rgb * (1.0 - _wv) + _wv
         out = Image.fromarray((np.clip(_rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8), "RGB")
     return out
 
