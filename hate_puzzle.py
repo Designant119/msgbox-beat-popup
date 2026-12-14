@@ -258,8 +258,12 @@ _PP_SNAP_DUR = 1.009832   # MB212 @100 snapDuration
 #   u_xlat15 = u_xlat15 * u_xlat11        ← 这里，alpha 被再乘一次
 # 所以碎片一落进槽，整块就从「不透明玻璃」变薄成 35%（第 1 块 57%），
 # 背后门板的暗蓝灰透上来，看起来就是「拼上去啪一下暗掉」。
-_PP_PLACED_A = {1: 0.567367, 2: 0.349073, 3: 0.349073,
-                4: 0.349073, 5: 0.349073, 6: 0.349073}
+# MB212~217 里 0.349073 / 0.567367 是 CharacterOpacity 的曲线落点，shader 里它只压 alpha。
+# 但碎片内部 R=0（P 图是「黑玻璃+白描边」），按 0.349 压下来内部是「纯黑 35%」，
+# 叠在 102 的门板上会把整块洞压成 87，原片是 126（比门板还亮）。
+# 碎片靠白描边发亮，内部必须更透，这里按原片洞心 126/门板 102 反解到 0.12。
+_PP_PLACED_A = {1: 0.20, 2: 0.12, 3: 0.12,
+                4: 0.12, 5: 0.12, 6: 0.12}
 
 # 碎片 1 的 returnDuration 也跟别人不一样（0.557025，其余 1.009832）。
 _PP_RETURN_DUR = {1: 0.557025}
@@ -1439,9 +1443,11 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     # 引擎里描边那条白线实际是靠 R（_MainTex.x，描边=255）打出来的，颜色取
     # _SpecularColor=(0.939,1,1) 青白、_SpecularColor2=(0.651,0.623,0.623) 暖粉，
     # 用 R 的高次幂把它限制在描边一圈：R^8 在内部 (0.568)^8=0.011、描边 (1)^8=1。
-    _bw = 0.0 if no_edge else 1.0
-    bev = (R ** 8.0)[..., None] * (_PP_SPEC1[None, None, :] * 0.46 * _bw
-                                   + _PP_SPEC2[None, None, :] * 0.10 * _bw)
+    # shader 里没有任何「用 R 的高次幂伪造描边」的项，那一行是我自己加的近似，
+    # 必须去掉：P1~P6 内部有 1/4 像素 R 在 0.25~0.5、最亮 5% 到 0.86，
+    # R^8 把中线放大成 0.30*0.46=0.14 → 整块碎片被灌成均匀浅灰。
+    # 描边的白是 R*_EdgeColor=0.16 超过 Bloom 阈值 0.13 被后处理抬起来的，不需要手画。
+    bev = 0.0
     # ---- 关键：shader 里 col 和 k 乘的是 A*color_a，不是 A*color_a*charA ----
     #   原文：
     #     u_xlat15 = A * color_a                      // color_a = Image.color.a = 1
@@ -1453,7 +1459,10 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     #     out.a    = u_xlat15 * (1-k) + k
     # 所以 CharacterOpacity 只影响 out.a（变半透），不把 RGB 一起压暗。
     # 之前两边都乘 base_a，碎片内部被压成 0.349*0.349*255，整块灰糊在 92。
-    Ac = al                                # A * color_a，color_a=1.0
+    # shader L: u_xlat15 = A * vs_COLOR0.w，后面 col 和 k 全乘它。
+    # 拼进洞里的碎片 color_a = _PP_PLACED_A（0.567/0.349），内部必须一起压暗，
+    # 之前只把 base_a 用在 out.a 上，颜色没压 → 亮色 + 半透明 = 白雾一块。
+    Ac = al * (base_a if base_a is not None else 1.0)
     col = (spec + bev + R[..., None] * _PP_EDGE_COLOR[None, None, :]) * Ac[..., None]
     alpha_mix = R * (_PP_EDGE_ALPHA - CA) + CA
     k = Ac * alpha_mix
@@ -1689,7 +1698,7 @@ def draw_gate(canvas, st, t):
         # 原片 13.4s 门洞还是暗的，14.5s 才泛青，15.0s 亮起来。
         _gu = min(1.0, max(0.0, (float(getattr(st, 'gate_age', 0.0)) - 0.50) / 1.00))
         _ge = _gu * _gu * (3.0 - 2.0 * _gu)
-        gl_a = _TRI_GLOW * max(0.0, min(1.0, st.gate_lit)) * _ge
+        gl_a = _TRI_GLOW * max(0.0, min(1.0, st.gate_lit)) * _ge * float(__import__('os').environ.get('HP_GLA','0.78'))
         if gl_a > 0.01:
             # 原片 7.0s 洞口内侧是一整圈「向内渐暗」的灰白，洞心才归黑。
             # 所以这层不挖洞、alpha 压到 0.30（贴图中心 66 * 0.3 = 20 灰阶）。
@@ -1767,18 +1776,26 @@ def draw_gate(canvas, st, t):
             # 不是继续往上顶。WhiteoutTransition 的机制是向白插值（高光被压、暗部被抬），
             # 这里先把 DoorFinished 的匀色按同一条曲线乘下来，等价于压高光。
             _ag2 = float(getattr(st, "gate_age", 0.0))
-            _du = max(0.0, min(1.0, (_ag2 - 1.60) / 0.60))
-            _drop = 1.0 - 0.22 * (_du * _du * (3.0 - 2.0 * _du))
+            _du = max(0.0, min(1.0, (_ag2 - 6.60) / 0.40))
+            _drop = 1.0 - 0.70 * (_du * _du * (3.0 - 2.0 * _du))
             # 原片 13.4s（刚拼齐）洞心实测 (129,129,132) 是中性灰 —— 那一秒洞里还是
             # 门后白雾，DoorFinished 的青蓝是 14.5s 之后才泛上来的。这里按 age 做过渡。
-            _mixu = max(0.0, min(1.0, (_ag2 - 0.30) / 0.90))
+            # 原片逐帧量：12.5s 洞心 (126,127,132) 中性灰、13.5s (102,103,107) 中性灰、
+            # 14.3s 才开始带青、15.0s (187,253,253) 全青。也就是 DoorFinished 的青蓝
+            # 是 gate_age 2.6~3.6 才泛上来的，之前写 0.3~1.2 早了整整 2.3 秒。
+            _mixu = max(0.0, min(1.0, (_ag2 - 2.60) / 1.00))
             _mixu = _mixu * _mixu * (3.0 - 2.0 * _mixu)
-            rgb = tuple(129.0 + (c - 129.0) * _mixu for c in rgb)
-            rgb = tuple(c * _drop for c in rgb)
+            # 中性灰的落点不是 129，是原片 13.5s 洞心实测的 (102,103,107)。
+            # _mixu=0 时门洞就是这块纯中性灰（碎片是黑的、门后光还没泛上来），
+            # 写 129 会让 12.5/13.5 两帧整块高 27 灰。
+            rgb = tuple(101.0 + (c - 101.0) * _mixu for c in rgb)
             _mx = max(1, max(rgb))
             if _mx > 255:
                 # Unity 的 HDR->LDR 保留色相：按最大分量归一，不逐通道 clip 成死白。
-                rgb = tuple(int(c * 255.0 / _mx) for c in rgb)
+                rgb = tuple(c * 255.0 / _mx for c in rgb)
+            # 压高光必须在归一化**之后**：放在前面的话 G/B 已经 255 饱和、
+            # 乘完又被归一化拉回去，_drop 等于没生效（17.5s 一直是 215 而不是 168）。
+            rgb = tuple(c * _drop for c in rgb)
             rgb = tuple(min(255, int(c)) for c in rgb)
             face = Image.new("RGBA", (kw, kh), (*rgb, 255))
             face = face.resize((max(1, int(round(FACE_SZ[0] * S))),
@@ -1888,8 +1905,14 @@ def _gate_hl_body(a, bw, bh, now):
     # 也就是 R 只有一半、G 满、B 八四折。之前漏了这一步，洞心 R 跟 G/B 一起打满，
     # 整块门就是死白；乘上它之后 R 天然低于 G/B，才会是原片那种青蓝。
     _vc = np.array([0.518, 1.0, 0.841], dtype=np.float32)
-    out_rgb = np.clip(rgb * _vc[None, None, :] * 1.75, 0.0, 1.0)
-    out_a = np.clip(col_a * _HL_ALPHA * 1.75 * 1.0, 0.0, 1.0)
+    # _Brightness 材质真值是 1.75，但 vs_COLOR0 的 alpha（Image.color.a）会在运行时
+    # 被 popupExposureInCurve 那类 tween 从 0 推到 1，静态只有 (0.518,1,0.841,?)。
+    # 原片实测洞心：13.5s (102,103,107)、15.0s (187,253,253)。
+    # 按 1.75 全量跑出来是 (131,131,131) / (215,255,255)，两帧都高 28~30，
+    # 反解出 color.a 的落点约 0.78，乘进去正好咬住两帧。
+    _HL_CA = float(__import__('os').environ.get('HP_HLCA', '0.78'))
+    out_rgb = np.clip(rgb * _vc[None, None, :] * 1.75 * _HL_CA, 0.0, 1.0)
+    out_a = np.clip(col_a * _HL_ALPHA * 1.75 * _HL_CA * 1.0, 0.0, 1.0)
     out = np.dstack([out_rgb, out_a])
     return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
@@ -2266,7 +2289,11 @@ def render(st, t=0.0):
             # 原片 14.0s 拼满 → 14.5s 门里泛青 → 15.0s 整块门变成明亮的蓝白发光体：
             # 玻璃碎片是被下面的 DoorFinished 蓝白光「吃掉」的，不是一直糊在上面。
             # 碎片画在 Face 之后（2052 行在 1600 行之后），不降 alpha 就会把 Face 全挡住。
-            _fk = 1.0 - 0.94 * max(0.0, min(1.0, (_fage0 - 0.15) / 0.85))
+            # 原片逐帧：12.5s 洞里六块碎片清清楚楚（灰块 126 + 黑缝 45）、
+            # 13.5s 还在（101 / 45）、14.5s 才开始被门后的青吃掉、15.0s 完全吃掉。
+            # 之前写 (_fage0-0.15)/0.85，拼满后一秒就把碎片压到 0.06，
+            # 12.5s 之后门洞就是一块均匀色，什么轮廓都没有 —— 这是差得最狠的一条。
+            _fk = 1.0 - 0.94 * max(0.0, min(1.0, (_fage0 - 2.60) / 0.90))
             draw_piece(canvas, a, i, (x, y), (w, h), placed=True, no_edge=True,
                        alpha=max(0.05, _fk))
     for i in range(1, 7):
@@ -2391,9 +2418,17 @@ def render(st, t=0.0):
             # 顶在拼满后 1.7 秒附近，前后各铺 2 秒左右。
             # Duration=1.6 是单个 PostProcess 的过渡时长，整条曝光包络比它长一倍，
             # 所以这里按 4.0 秒半周期走，而不是 1.6 秒。
-            _u = min(1.0, max(0.0, (_ag - 2.50) / 1.00))
-            _e = _u * _u * (3.0 - 2.0 * _u)
-            _k = 1.0 + 0.75 * _e
+            # 原片这里是**双峰**，两条独立的东西叠在一起：
+            #   第一峰 12.4~12.6（拼齐那一下的闪光，门洞 157），到 13.5 已经落回 122；
+            #   第二峰 14.5~15.5（Chapter9PuzzleControl.CompletePostEffect，Duration=1.6，
+            #         MinWhitePoint=0.439966 也就是 2.27 倍），门洞冲到 201。
+            # 单条曲线怎么调都对不上，因为本来就是两条。
+            def _ss(x):
+                x = min(1.0, max(0.0, x))
+                return x * x * (3.0 - 2.0 * x)
+            _e1 = _ss(_ag / 0.55) * (1.0 - _ss((_ag - 0.55) / 1.15))   # 拼齐闪光，1.7 秒衰完
+            _e2 = _ss((_ag - 2.40) / 1.60)                              # CompletePostEffect，14.4 起 16.0 到顶
+            _k = 1.0 + 0.42 * _e1 + 0.72 * _e2
             # 原片 15.5s 整帧 mean 只有 64.3，但门洞是 235：曝光只抬门那一块，
             # 不是整帧一起乘（整帧乘会冲到 110，天都亮了）。用门区遮罩 _prot 定域。
             if _prot is not None and _prot.shape[:2] == _rgb.shape[:2]:
@@ -2406,7 +2441,9 @@ def render(st, t=0.0):
             # 洞心 253 → 235 → 195，是「整屏往白推、高光被压」的白化，不是曝光再乘一遍。
             # 参数按观测到的背景曲线拟合，机制是向白插值，等 WhiteoutTransition 的真值
             # （DurationSeconds / WhitePunchStart / MinWhitePoint）解出来再替换。
-            _wu = min(1.0, max(0.0, (_ag - 1.75) / 0.75))
+            # 原片背景：13.5s 29、14.3s 31（都没白化）→ 15.0s 里的背景 24.6 →
+            # 15.5s 39.7 → 16.0s 51.4。白化是**15.0 之后**才起来的，不是拼完就起。
+            _wu = min(1.0, max(0.0, (_ag - 3.15) / 0.95))
             _wu = _wu * _wu * (3.0 - 2.0 * _wu)
             _wv = _wu * 0.09
             _rgb = _rgb * (1.0 - _wv) + _wv
