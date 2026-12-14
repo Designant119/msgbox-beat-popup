@@ -248,19 +248,34 @@ _PP_CHAR_OP = {1: 0.65, 2: 0.65, 3: 0.65, 4: 0.72, 5: 0.65, 6: 0.65}
 _PP_SNAP_DUR = 1.009832   # MB212 @100 snapDuration
 
 
-def _placed_base_a(p=1.0):
-    """碎片进洞后那层 base_a。
+# 碎片拼进槽后 CharacterOpacity 的落点，直接从 level35 的
+# Chapter9PuzzlePiece(pathID 212~217) 原始字段里读出来的，不是估的：
+#   碎片 1  → 0.567367
+#   碎片 2~6 → 0.349073
+# 这个值进 shader 后走的是
+#   u_xlat15 = A * color_a
+#   u_xlat11 = texture(_CharacterTex, uv).w * _CharacterOpacity
+#   u_xlat15 = u_xlat15 * u_xlat11        ← 这里，alpha 被再乘一次
+# 所以碎片一落进槽，整块就从「不透明玻璃」变薄成 35%（第 1 块 57%），
+# 背后门板的暗蓝灰透上来，看起来就是「拼上去啪一下暗掉」。
+_PP_PLACED_A = {1: 0.567367, 2: 0.349073, 3: 0.349073,
+                4: 0.349073, 5: 0.349073, 6: 0.349073}
 
-    shader 里 alpha 只由 A = MainTex.w * COLOR0.w 决定，材质里没有第二条路。
-    碎片在门外是 1.0（透明玻璃也看得清），进洞后被门后的光「托」着看，
-    原片 5.9s 洞内上/下是 (38,44,48)/(49,55,60)，是半透明玻璃压出来的。
-    0.55 这个落点本身没错，错的是它一落位就瞬间从 1.0 跳到 0.55，
-    看起来就是「拼上去啪一下暗掉」。Chapter9PuzzlePiece 的 snapDuration
-    是 1.009832 秒的缓动，alpha 应该跟着这条缓动一起走。
+# 碎片 1 的 returnDuration 也跟别人不一样（0.557025，其余 1.009832）。
+_PP_RETURN_DUR = {1: 0.557025}
+
+
+def _placed_base_a(p=1.0, idx=1):
+    """碎片进洞后那层 base_a = CharacterOpacity 走完曲线后的落点。
+
+    shader 里 A 会被 CharacterTex.w * _CharacterOpacity 再乘一次，
+    CharacterOpacity 从 1 缓到落点，碎片就从实心压到半透。
+    缓动时长走 snapDuration（1.009832 秒），和位置同一条 ease-out。
     """
     e = max(0.0, min(1.0, p if not hasattr(p, 'settle') else p.settle))
     e = 1.0 - (1.0 - e) * (1.0 - e)          # ease-out，和位置那条同一条曲线
-    return 1.0 - 0.45 * e
+    tgt = _PP_PLACED_A.get(idx, 0.349073)
+    return 1.0 + (tgt - 1.0) * e
 
 _TRI_FACE = 0.6267
 _TRI_GRID = 0.2065
@@ -1423,17 +1438,28 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     _bw = 0.0 if no_edge else 1.0
     bev = (R ** 8.0)[..., None] * (_PP_SPEC1[None, None, :] * 0.46 * _bw
                                    + _PP_SPEC2[None, None, :] * 0.10 * _bw)
-    col = (spec + bev + R[..., None] * _PP_EDGE_COLOR[None, None, :]) * Aa[..., None]
+    # ---- 关键：shader 里 col 和 k 乘的是 A*color_a，不是 A*color_a*charA ----
+    #   原文：
+    #     u_xlat15 = A * color_a                      // color_a = Image.color.a = 1
+    #     alphaMix = R*(_EdgeAlpha-_CenterAlpha)+_CenterAlpha
+    #     k        = u_xlat15 * alphaMix
+    #     col      = (R*_EdgeColor + spec) * u_xlat15 + vs_COLOR0*k
+    #     u_xlat15 = u_xlat15 * (CharacterTex.w * _CharacterOpacity)   ← 到这一步才乘 charA
+    #     out.rgb  = _CharacterTex.rgb * u_xlat15 * (1-k) + col
+    #     out.a    = u_xlat15 * (1-k) + k
+    # 所以 CharacterOpacity 只影响 out.a（变半透），不把 RGB 一起压暗。
+    # 之前两边都乘 base_a，碎片内部被压成 0.349*0.349*255，整块灰糊在 92。
+    Ac = al                                # A * color_a，color_a=1.0
+    col = (spec + bev + R[..., None] * _PP_EDGE_COLOR[None, None, :]) * Ac[..., None]
     alpha_mix = R * (_PP_EDGE_ALPHA - CA) + CA
-    k = Aa * alpha_mix
+    k = Ac * alpha_mix
     col = col + k[..., None]
-    # 角色贴图项（_CharacterTex = P1..P6 本身），逐句照 shader：
-    #   char = _CharacterTex.rgb * (A * _CharacterOpacity)
-    #   out.rgb = char * (1-k) + col
-    #   out.a   = (A * _CharacterOpacity) * (1-k) + k
+    # 角色贴图项（_CharacterTex = C1..C6，Alpha8，alpha 全 255、RGB 全 0）：
+    #   char = _CharacterTex.rgb * (A * _CharacterOpacity) = 0
+    #   唯一作用是把 out.a 乘下去
     if OP > 0.0:
         _p = np.asarray(im.convert("RGB"), np.float32) / 255.0
-        _co = Aa * OP
+        _co = Ac * OP
         col = _p * _co[..., None] * (1.0 - k)[..., None] + col
         out_a = _co * (1.0 - k) + k
     else:
@@ -1456,7 +1482,7 @@ def draw_piece(canvas, a, idx, left_bottom, size, alpha=1.0, lift=False, grow=0,
         # 放进洞里的碎片是「半透明玻璃」：原片 2.37s 洞里那块是亮的白三角，
         # 就是背后 Gate_F_Light 的门后光透过 alpha≈0.55 的碎片顶上来的。
         im = _piece_lit(im.copy(), idx, (left_bottom[0] + size[0] / 2.0, left_bottom[1] + size[1] / 2.0),
-                        base_a=(1.0 if no_edge else _placed_base_a(snap_p)) if placed else None,
+                        base_a=(1.0 if no_edge else _placed_base_a(snap_p, idx)) if placed else None,
                         tex_size=art.size,
                         no_edge=no_edge)
     if grow:
@@ -1723,7 +1749,11 @@ def draw_gate(canvas, st, t):
         # 之前 _r 从 0 起，13.4s 门洞只有 Gate_N 的暗蓝灰，整帧差 3.7 灰就是这一块。
         # 门板底色的绝对值：原片 13.4s 洞心 129、15.0s 183。
         # 这两帧之间亮度差由 _k 那条曝光曲线抬，_r 只负责把底色压到能落在 129 附近。
-        _r = 0.48 + 0.05 * max(0.0, min(1.0, _fage / 1.55))
+        # 门板底色：原片 13.4s 洞心 (129,129,132)、15.0s (183,253,254)。
+        # 13.4s 这一帧碎片 6 才刚 settle 完（13.55），gate_age 还是 0，
+        # 全靠这一项把门板托到 129。之前 _r 从 0.48 起，13.4s 洞心只有 89，
+        # 差 12 灰，洞区中位差 30（原片 122 / 我 92），整块洞里糊成一片。
+        _r = 0.62 + 0.05 * max(0.0, min(1.0, _fage / 1.55))
         face_a = fa * (_r if st.gate_ready else 0.0)
         if face_a > 0.004:
             rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
