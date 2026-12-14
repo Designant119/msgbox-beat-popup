@@ -1577,7 +1577,7 @@ def _door_finished_rgb(a, t):
     for i in range(3):
         v = float(T[i]) * FACE_BRIGHT * FACE_COLOR[i]
         floor_v = float(_m[i]) * FACE_BRIGHT * FACE_COLOR[i] * 0.82
-        out.append(int(min(1.0, max(v, min(1.0, floor_v))) * 255 + 0.5))
+        out.append(int(max(v, min(1.0, floor_v)) * 255 + 0.5))   # 不在这里 clip，交给调用处按最大分量归一化，保留青蓝色相
     return tuple(out)
 
 
@@ -1712,6 +1712,10 @@ def draw_gate(canvas, st, t):
             rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
             # 匀色 (0.518,1.0,0.841) × _Brightness 2.16 本来就是超白的蓝绿，
             # 不压，让它照着 shader 爆出去，bloom 再把它晕成一整块蓝白光。
+            _mx = max(1, max(rgb))
+            if _mx > 255:
+                # Unity 的 HDR->LDR 保留色相：按最大分量归一，不逐通道 clip 成死白。
+                rgb = tuple(int(c * 255.0 / _mx) for c in rgb)
             rgb = tuple(min(255, int(c)) for c in rgb)
             face = Image.new("RGBA", (kw, kh), (*rgb, 255))
             face = face.resize((max(1, int(round(FACE_SZ[0] * S))),
