@@ -1654,8 +1654,8 @@ def draw_gate(canvas, st, t):
         # 之前写死的 0.18 是拍出来的，光当然出不来。
         # 门后那圈白雾跟着 CompletePostEffectDuration=1.6 秒的过渡走，不是拼满就满。
         # 原片 13.4s 门洞还是暗的，14.5s 才泛青，15.0s 亮起来。
-        _gu = min(1.0, max(0.0, (float(getattr(st, 'gate_age', 0.0)) - 0.10) / 1.10))
-        _ge = _gu * _gu * (3.0 - 2.0 * _gu)
+        _gu = min(1.0, max(0.0, float(getattr(st, 'gate_age', 0.0)) / 1.20))
+        _ge = math.sqrt(_gu)
         gl_a = _TRI_GLOW * max(0.0, min(1.0, st.gate_lit)) * _ge
         if gl_a > 0.01:
             # 原片 7.0s 洞口内侧是一整圈「向内渐暗」的灰白，洞心才归黑。
@@ -2308,7 +2308,7 @@ def render(st, t=0.0):
             # 洞心 253 → 235 → 195，是「整屏往白推、高光被压」的白化，不是曝光再乘一遍。
             # 参数按观测到的背景曲线拟合，机制是向白插值，等 WhiteoutTransition 的真值
             # （DurationSeconds / WhitePunchStart / MinWhitePoint）解出来再替换。
-            _wu = min(1.0, max(0.0, (_ag - 1.90) / 0.55))
+            _wu = min(1.0, max(0.0, (_ag - 1.90) / 0.70))
             _wu = _wu * _wu * (3.0 - 2.0 * _wu)
             _wv = _wu * 0.09
             _rgb = _rgb * (1.0 - _wv) + _wv
