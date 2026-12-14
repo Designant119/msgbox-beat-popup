@@ -1568,7 +1568,14 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
         # 写成 Ac*OP 等于把 base_a 乘了两遍，0.349*0.349=0.12，碎片又变透明了。
         _co = al * OP
         col = _co[..., None] * (1.0 - k)[..., None] + col
-        out_a = _co * (1.0 - k) + k
+        # shader: u_xlat15 = A*color_a; 然后 u_xlat15 *= (charW*_CharacterOpacity);
+        #         out.a = u_xlat15*(1-k) + k
+        # 所以 out.a 的底是 A*color_a，charA 只乘进 (1-k) 那一段。
+        # 但这条只在碎片「进了槽」时才成立 —— 散落状态 color_a 是 1.0（没进槽前
+        # Chapter9PuzzlePiece 不给它派 _PP_PLACED_A），若在这里直接用 Aa=1.0，
+        # 六块散落玻璃会一起变成不透明白块，整帧比原片亮 6 灰。
+        # 散落时仍走 charA 当底（就是 v143 那条），进槽后才用 A*color_a。
+        out_a = (Aa if base_a is not None else _co) * (1.0 - k) + k
     else:
         out_a = Aa * (1.0 - k) + k
 
@@ -2433,7 +2440,10 @@ def render(st, t=0.0):
         # 会把那块碎片举起来（要看清），OnEndDrag 之后落回去又变回玻璃。
         # 原片 1.5s 六块中心分别是 102/38.7/119.7/43.2/53.3/180.5，差出五倍，
         # 材质、贴图、CenterAlpha 都只有两档，能差出五倍的只有 color.a 这一条。
-        _drag_a = 1.0 if (st.drag == i or st.hover_piece == i or getattr(p, "lift", 0.0) > 0.35) else 0.45
+        # 散落状态的 color.a。原片 0.0s 整帧 4~6 灰、洞心 4：碎片只是「一层淡玻璃」，
+        # 0.45 在 out_a 修成 A*color_a*(1-k)+k 之后会把碎片抬到 115 灰，
+        # 整帧比原片亮 6 灰（v144 实测）。0.26 才对得上。
+        _drag_a = 1.0 if (st.drag == i or st.hover_piece == i or getattr(p, "lift", 0.0) > 0.35) else 0.26
         draw_piece(canvas, a, i, p.pos, p.size, alpha=_drag_a,
                    lift=(st.drag == i or st.hover_piece == i))
 
