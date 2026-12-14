@@ -1721,7 +1721,7 @@ def draw_gate(canvas, st, t):
         # 原片 13.4s（六块刚落定的那一帧）门洞已经是 99.9 灰，不是黑的：
         # 拼齐瞬间 Face 就带着一层底光起来，再往 15.0s 的峰值走。
         # 之前 _r 从 0 起，13.4s 门洞只有 Gate_N 的暗蓝灰，整帧差 3.7 灰就是这一块。
-        _r = 0.55 + 0.45 * max(0.0, min(1.0, _fage / 0.92))
+        _r = 0.55 + 0.45 * max(0.0, min(1.0, _fage / 1.55))
         face_a = fa * (_r if st.gate_ready else 0.0)
         if face_a > 0.004:
             rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
@@ -2221,7 +2221,7 @@ def render(st, t=0.0):
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
             draw_piece(canvas, a, i, (x, y), (w * k, h * k), placed=True,
                        snap_p=getattr(p, "settle", 1.0))
-        if False and p.placed and st.gate_ready and st.phase != "final":
+        if p.placed and st.gate_ready and st.phase != "final":
             # 拼完的碎片必须留在洞里（原片 5.0s 是一块、7.2s 两块、7.8s 三块，
             # 一块块叠进门里），不能回原位。之前这里在 home 位置补了一份 alpha 0.42
             # 的母体，看起来就像「拼好的碎片又飞回去了」。
