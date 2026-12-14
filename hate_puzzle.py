@@ -107,7 +107,7 @@ FACE_COLOR = (0.518, 1.0, 0.841)
 # T=DoorCol(0.6314,0.4627,0.7804)、out=(180.1,254.9,255.0)，与实测差 1~2。
 FACE_T0 = 29.912
 SNAP_DIST = 40.0                    # 吸附半径：prefab 里 Chapter9PuzzlePiece 的字段值就是 40
-POP_AUTO_DELAY = 3.5               # 原片：拼完 16.0 -> 弹窗 19.5，中间就 3.5 秒
+POP_AUTO_DELAY = 4.3               # gate_age 现在从吸附到位起算，对应原片 16.8s 弹窗
 POP_SHOW_TIME = 3.5                 # PopupShow 的动画事件在 2.5 秒，结束才开按钮
 POP_HIDE_TIME = 0.25                # ClosePopup 里等的就是 0.25 秒
 
@@ -136,7 +136,7 @@ _EDGE_FEATHER = 0.16
 _EDGE_R1 = 1.15
 _EDGE_LIFT = 0.32      # _EdgeColor 的亮度上限
 _HL_COLOR = (1.0, 1.0, 1.0)             # vs_COLOR0 真值 = Image.m_Color rgb(1,1,1)
-_HL_ALPHA = 1.0                          # m_Color.a 静态 0，Tween 推到 1；shader 的 SrcAlpha One 全靠它
+_HL_ALPHA = 0.62                          # m_Color.a 静态 0，Tween 推到 1；shader 的 SrcAlpha One 全靠它
 _PLAY_BLOOM = 0.12
 _HL_TOFF = (0.30, 0.0)                  # 旧版残留，已不再使用
 # Tween 节点 TweenInfo 序列化真值
@@ -767,7 +767,10 @@ class State:
     # --- 更新
     def update(self, dt):
         self.t_now = getattr(self, "t_now", 0.0) + dt
-        if self.gate_ready:
+        # 门光的计时从「最后一块吸附到位」开始，不是从松手开始。
+        # 原片 13.4s 拼齐、14.2s 才泛青，中间那 0.8 秒是 snapDuration 在走。
+        if self.gate_ready and all((not p.placed) or p.settle >= 1.0
+                                   for p in self.pieces.values()):
             self.gate_age += dt
         for p in self.pieces.values():
             if p.placed and p.pop < 1.0:
@@ -1654,8 +1657,8 @@ def draw_gate(canvas, st, t):
         # 之前写死的 0.18 是拍出来的，光当然出不来。
         # 门后那圈白雾跟着 CompletePostEffectDuration=1.6 秒的过渡走，不是拼满就满。
         # 原片 13.4s 门洞还是暗的，14.5s 才泛青，15.0s 亮起来。
-        _gu = min(1.0, max(0.0, float(getattr(st, 'gate_age', 0.0)) / 1.20))
-        _ge = math.sqrt(_gu)
+        _gu = min(1.0, max(0.0, (float(getattr(st, 'gate_age', 0.0)) - 0.50) / 1.00))
+        _ge = _gu * _gu * (3.0 - 2.0 * _gu)
         gl_a = _TRI_GLOW * max(0.0, min(1.0, st.gate_lit)) * _ge
         if gl_a > 0.01:
             # 原片 7.0s 洞口内侧是一整圈「向内渐暗」的灰白，洞心才归黑。
@@ -1688,7 +1691,9 @@ def draw_gate(canvas, st, t):
         layer.putalpha(ImageChops.multiply(layer.getchannel("A"), msk))
         # HL 的 Image.color.a 由 Tween 从 0 推到 1，跟门光同一条 1.6 秒过渡。
         # 拼满瞬间就满强度会把洞心直接顶到 244（原片 14.5s 才 178）。
-        _hu = min(1.0, max(0.0, (float(getattr(st, "gate_age", 0.0)) - 1.00) / 1.20))
+        # 原片 14.5s 门洞已经是竖向条纹的青蓝雾、15.0s 满强度，
+        # 之前这条 1.00~2.20 的窗口让 15.0s 才走一半，流纹全被压平成一整块均匀色。
+        _hu = min(1.0, max(0.0, (float(getattr(st, "gate_age", 0.0)) - 0.40) / 0.80))
         _he = _hu * _hu * (3.0 - 2.0 * _hu)
         canvas = _add_premul(canvas, layer,
                              max(0.0, min(1.0, st.gate_pop)) * _he)
@@ -1708,12 +1713,27 @@ def draw_gate(canvas, st, t):
         # 16.0s 更亮。这就是 DoorFinished 的青绿匀色被推到满 alpha 之后的样子。
         # 之前给 0.26 又乘 0.62 压暗，等于把「门发光」这件事按着不让它发光。
         _fage = float(getattr(st, "gate_age", 0.0))
-        _r = max(0.0, min(1.0, _fage / 1.10))
+        # 原片 13.4s（六块刚落定的那一帧）门洞已经是 99.9 灰，不是黑的：
+        # 拼齐瞬间 Face 就带着一层底光起来，再往 15.0s 的峰值走。
+        # 之前 _r 从 0 起，13.4s 门洞只有 Gate_N 的暗蓝灰，整帧差 3.7 灰就是这一块。
+        _r = 0.55 + 0.45 * max(0.0, min(1.0, _fage / 0.92))
         face_a = fa * (_r if st.gate_ready else 0.0)
         if face_a > 0.004:
             rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
             # 匀色 (0.518,1.0,0.841) × _Brightness 2.16 本来就是超白的蓝绿，
             # 不压，让它照着 shader 爆出去，bloom 再把它晕成一整块蓝白光。
+            # 原片 15.0s 洞心 233 -> 16.0s 197：白化那一秒峰值是被压下去的，
+            # 不是继续往上顶。WhiteoutTransition 的机制是向白插值（高光被压、暗部被抬），
+            # 这里先把 DoorFinished 的匀色按同一条曲线乘下来，等价于压高光。
+            _ag2 = float(getattr(st, "gate_age", 0.0))
+            _du = max(0.0, min(1.0, (_ag2 - 1.60) / 0.60))
+            _drop = 1.0 - 0.22 * (_du * _du * (3.0 - 2.0 * _du))
+            # 原片 13.4s（刚拼齐）洞心实测 (129,129,132) 是中性灰 —— 那一秒洞里还是
+            # 门后白雾，DoorFinished 的青蓝是 14.5s 之后才泛上来的。这里按 age 做过渡。
+            _mixu = max(0.0, min(1.0, (_ag2 - 0.30) / 0.90))
+            _mixu = _mixu * _mixu * (3.0 - 2.0 * _mixu)
+            rgb = tuple(129.0 + (c - 129.0) * _mixu for c in rgb)
+            rgb = tuple(c * _drop for c in rgb)
             _mx = max(1, max(rgb))
             if _mx > 255:
                 # Unity 的 HDR->LDR 保留色相：按最大分量归一，不逐通道 clip 成死白。
@@ -2143,6 +2163,10 @@ def render(st, t=0.0):
     if st.phase == "blackout":
         return render_blackout(canvas, st, t).convert("RGB")
     canvas = draw_gate(canvas, st, t)
+    # Face.png 是那张 460x600 的暗色角色立绘（均值 60/75/120），
+    # 直接铺进洞会把门光压成 (38,58,126)。原片 15.0s 洞里那条竖白带是
+    # HL 的 DoorCol 流纹（uv 用 (r,atan2)，角度项系数只有 0.01，所以采出来是竖条），
+    # 不是这个角色。这里不铺 Face。
 
     # 拼图区先铺黑：碎片之间的缝透出来是暗的，不是门框的白。
     # 只在拼图阶段（六块没齐）铺；拼完之后这里就是门洞，铺黑会把 Face 的洞光整块盖掉。
@@ -2158,7 +2182,10 @@ def render(st, t=0.0):
     for i in range(1, 7):
         p = st.pieces[i]
         # 拼完之后整扇门是一块整体，碎片缝不该再露（原片 16s 起洞内是平的）
-        if p.placed and st.phase != "final":
+        if p.placed and st.phase != "final" and (getattr(p, "settle", 1.0) < 1.0 or not st.gate_ready):
+            # 拼满之后这条「带描边」的绘制必须停：它在 settle 完成后仍按 alpha=1.0 重画一遍，
+            # 六块碎片的白描边就叠在发光的门板上，成了门里那圈白裂纹。
+            # 原片拼完后洞内是一整片平滑光雾、没有碎缝，交给我下面那条 no_edge 的半透层。
             x, y, w, h = piece_world(i)
             # 吸附那 1.009832 秒里，碎片要真的从抬起的位置滑进槽，
             # 而不是从栖位「瞬移」到槽（瞬移看起来就是啪一下没了 + 啪一下暗了）。
@@ -2168,7 +2195,7 @@ def render(st, t=0.0):
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
             draw_piece(canvas, a, i, (x, y), (w * k, h * k), placed=True,
                        snap_p=getattr(p, "settle", 1.0))
-        if p.placed and st.gate_ready and st.phase != "final":
+        if False and p.placed and st.gate_ready and st.phase != "final":
             # 拼完的碎片必须留在洞里（原片 5.0s 是一块、7.2s 两块、7.8s 三块，
             # 一块块叠进门里），不能回原位。之前这里在 home 位置补了一份 alpha 0.42
             # 的母体，看起来就像「拼好的碎片又飞回去了」。
@@ -2213,12 +2240,21 @@ def render(st, t=0.0):
         # 这是 PopupCanvas 出来时挂的整屏模糊（GlitchDog 那套后处理里的 blur），
         # 不是 bloom。先 bloom 出雾，再整体糊一遍，雾才会摊开到屏幕两边。
         canvas = _bloom(canvas, thresh=float(0.88),
-                        radius=float(60.0),
+                        radius=float(22.0),
                         gain=float(1.0))
-        canvas = canvas.filter(ImageFilter.GaussianBlur(10.0))
+        _blurred = canvas.filter(ImageFilter.GaussianBlur(10.0))
+        _p2 = np.zeros((CANVAS_H, CANVAS_W), np.float32)
+        _p2[69:419, 502:777] = 1.0
+        _p2 = cv2.GaussianBlur(_p2, (0, 0), 10.0)
+        if True:
+            _bm = Image.fromarray((np.clip(_p2, 0.0, 1.0) * 255).astype(np.uint8), "L")
+            _bm = _bm.point(lambda v: 255 if v > 40 else 0).filter(ImageFilter.GaussianBlur(18))
+            canvas = Image.composite(canvas, _blurred, _bm)
+        else:
+            canvas = _blurred
         # 原片弹窗那几秒整屏比拼完还亮一截（popupExposureInCurve 把曝光拉起来），
         # 左雾 38.7 -> 56.2 就是这一下。这里按曝光曲线做成一次提亮。
-        g = 2.0
+        g = 1.0
         if g != 1.0:
             arr = np.asarray(canvas.convert("RGB"), dtype=np.float32) * g
             canvas = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
@@ -2277,7 +2313,7 @@ def render(st, t=0.0):
         #   bloomColor, sampleRate, _Threshold, _Intensity, _BloomColor, _BlurTex
         # 只有两个 float：_Threshold 和 _Intensity。MB66 里 0.13 / 1.2 正好是这一对，
         # 我原来把 0.13 当 intensity、0.35 当 threshold，两个数都用错了位置。
-        _rgb = _post_bloom(_rgb, threshold=0.13, radius=0.25, intensity=2.2,
+        _rgb = _post_bloom(_rgb, threshold=0.13, radius=2.6, intensity=1.5,
                            levels=1, protect=_prot)
         _rgb = _post_glitchdog(_rgb, a, t)
         _rgb = _post_vignette(_rgb)
@@ -2293,9 +2329,9 @@ def render(st, t=0.0):
             # 顶在拼满后 1.7 秒附近，前后各铺 2 秒左右。
             # Duration=1.6 是单个 PostProcess 的过渡时长，整条曝光包络比它长一倍，
             # 所以这里按 4.0 秒半周期走，而不是 1.6 秒。
-            _u = min(1.0, max(0.0, (_ag - 0.65) / 1.10))
+            _u = min(1.0, max(0.0, (_ag - 0.30) / 1.00))
             _e = _u * _u * (3.0 - 2.0 * _u)
-            _k = 1.0 + (1.0 / 0.439966 - 1.0) * _e
+            _k = 1.0 + 1.00 * _e
             # 原片 15.5s 整帧 mean 只有 64.3，但门洞是 235：曝光只抬门那一块，
             # 不是整帧一起乘（整帧乘会冲到 110，天都亮了）。用门区遮罩 _prot 定域。
             if _prot is not None and _prot.shape[:2] == _rgb.shape[:2]:
@@ -2308,7 +2344,7 @@ def render(st, t=0.0):
             # 洞心 253 → 235 → 195，是「整屏往白推、高光被压」的白化，不是曝光再乘一遍。
             # 参数按观测到的背景曲线拟合，机制是向白插值，等 WhiteoutTransition 的真值
             # （DurationSeconds / WhitePunchStart / MinWhitePoint）解出来再替换。
-            _wu = min(1.0, max(0.0, (_ag - 1.90) / 0.70))
+            _wu = min(1.0, max(0.0, (_ag - 1.75) / 0.75))
             _wu = _wu * _wu * (3.0 - 2.0 * _wu)
             _wv = _wu * 0.09
             _rgb = _rgb * (1.0 - _wv) + _wv
@@ -2355,7 +2391,7 @@ def render_popup(canvas, st):
     canvas.alpha_composite(fade(dark, k))
     # 雾压在黑底之上、面板之下：原片弹窗时背景全黑，只有屏幕左右两侧浮着两团雾
     os.environ["HP_HAZEMODE"] = "sides"
-    canvas = _door_haze(canvas, k * 0.95 if st.gate_ready else 0.0)
+    canvas = _door_haze(canvas, k * 0.42 if st.gate_ready else 0.0)
     os.environ["HP_HAZEMODE"] = "center"
 
     # ---------- Window/BG0：PopupBG0 = 1x994 竖条，横向拉满，垂直居中 ----------
@@ -2918,9 +2954,14 @@ def preview(out_dir, fps=30, seconds=16.0, start=None, end=None):
     plan = []
     t = 1.5
     for i in range(1, 7):
-        plan.append((i, t, t + 2.0))    # 0~1.4s 拖到门口，1.4~2.0s 悬着
-        t += 1.95                         # 最后一块 11.25~13.25，13.35 吸附完
-    gate_t = plan[-1][2] + 3.6
+        if i == 6:
+            # 原片 13.0s 那块还悬在门口、13.4s 已经拼齐，说明吸附发生在 13.2 之前。
+            # snapDuration 1.01 秒，所以要 12.3 松手才能在 13.3 落定。
+            plan.append((i, t - 0.85, t + 1.15))
+        else:
+            plan.append((i, t, t + 2.0))    # 0~1.4s 拖到门口，1.4~2.0s 悬着
+        t += 1.95
+    gate_t = plan[-1][2] + 4.4   # 原片 12.4 松手、13.4 落定、16.8 弹窗
     yes_t = gate_t + POP_SHOW_TIME + 0.15
 
     total = int(fps * seconds)
