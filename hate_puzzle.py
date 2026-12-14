@@ -1153,10 +1153,10 @@ def _mosaic_layer(w, h, t=0.0):
     # 所以 vs_TEXCOORD1.y/w = 0.5 - 0.5*ndc.y：**屏幕顶部为 0、底部为 1**（不是 0底1顶）。
     # t = (y - _MaskPosY) / _MaskSmoothness = (y - 0.2) / 0.3
     # 于是顶部 0~20% 全透明、20%~50% 渐入、50% 以下满 alpha；原片正是底亮顶暗。
-    yy = (np.arange(h, dtype=np.float32) + 0.5) / float(h)  # 0 顶 1 底（实测顶部亮更贴近原片）
-    ty = np.clip((yy - 0.20000000298023224) / 0.30000001192092896, 0.0, 1.0)
-    ms = ty * ty * (3.0 - 2.0 * ty) * 1.0 + (1.0 - 1.0)
-    alpha = (ms * 0.48399999737739563)[:, None] * np.ones((1, w), np.float32)
+    xx = (np.arange(w, dtype=np.float32) + 0.5) / float(w)
+    tx = np.clip((xx - 0.20000000298023224) / 0.30000001192092896, 0.0, 1.0)
+    ms = tx * tx * (3.0 - 2.0 * tx)
+    alpha = (ms * 0.48399999737739563)[None, :] * np.ones((h, 1), np.float32)
 
     out = np.zeros((h, w, 4), np.float32)
     out[:, :, :3] = rgb
@@ -1608,7 +1608,7 @@ def draw_gate(canvas, st, t):
             # 门后那圈光跟着拼图进度长：原片 1.5s 门外才 11 灰、3.4s 到 60、5.9s 更亮。
             # 一开始就给满 0.55 会让 0.2s 那帧就是一扇发亮的门。
             _gp = max(0.0, min(1.0, st.placed_count() / 6.0))
-            _gla = 0.12 + 0.43 * _gp
+            _gla = 0.30 + 0.22 * _gp
             _paste_center(canvas, a.gate_light, HL_CENTER, HL_SIZE, "gatelight", _gla,
                           hole=FACE_C + FACE_SZ)
         # Face 不能再满不透明：那样门洞是一块死黑的硬矩形，原片洞里还有一层
@@ -2277,7 +2277,7 @@ def render(st, t=0.0):
         # 只有两个 float：_Threshold 和 _Intensity。MB66 里 0.13 / 1.2 正好是这一对，
         # 我原来把 0.13 当 intensity、0.35 当 threshold，两个数都用错了位置。
         _rgb = _post_bloom(_rgb, threshold=0.13, radius=0.25, intensity=2.2,
-                           levels=3, protect=_prot)
+                           levels=1, protect=_prot)
         _rgb = _post_glitchdog(_rgb, a, t)
         _rgb = _post_vignette(_rgb)
         # ---- Chapter9PuzzleControl.CompletePostEffect（第六块落位后那 1.6 秒）----
