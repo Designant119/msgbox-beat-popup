@@ -1721,7 +1721,9 @@ def draw_gate(canvas, st, t):
         # 原片 13.4s（六块刚落定的那一帧）门洞已经是 99.9 灰，不是黑的：
         # 拼齐瞬间 Face 就带着一层底光起来，再往 15.0s 的峰值走。
         # 之前 _r 从 0 起，13.4s 门洞只有 Gate_N 的暗蓝灰，整帧差 3.7 灰就是这一块。
-        _r = 0.55 + 0.45 * max(0.0, min(1.0, _fage / 1.55))
+        # 门板底色的绝对值：原片 13.4s 洞心 129、15.0s 183。
+        # 这两帧之间亮度差由 _k 那条曝光曲线抬，_r 只负责把底色压到能落在 129 附近。
+        _r = 0.48 + 0.05 * max(0.0, min(1.0, _fage / 1.55))
         face_a = fa * (_r if st.gate_ready else 0.0)
         if face_a > 0.004:
             rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
@@ -2340,7 +2342,7 @@ def render(st, t=0.0):
         # 只有两个 float：_Threshold 和 _Intensity。MB66 里 0.13 / 1.2 正好是这一对，
         # 我原来把 0.13 当 intensity、0.35 当 threshold，两个数都用错了位置。
         _rgb = _post_bloom(_rgb, threshold=0.13, radius=2.6, intensity=1.5,
-                           levels=1, protect=_prot)
+                           levels=1, protect=_prot * 0.85)
         _rgb = _post_glitchdog(_rgb, a, t)
         _rgb = _post_vignette(_rgb)
         # ---- Chapter9PuzzleControl.CompletePostEffect（第六块落位后那 1.6 秒）----
