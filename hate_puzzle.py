@@ -243,7 +243,7 @@ def _lift(img):
 # 0.349073 / 0.495674 是那条 curve 的斜率/时长那一位，不是终值。
 # 按 1.0 算：char = P.rgb * 1.0 * (1-k)，P 内部均值 0.39 -> 96 灰，
 # 正好贴住原片碎片内部那层灰白（P1 实测 102、P6 190 那两块是鼠标悬停态）。
-_PP_CHAR_OP = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0, 6: 0.0}
+_PP_CHAR_OP = {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0, 5: 1.0, 6: 1.0}
 
 _PP_SNAP_DUR = 1.009832   # MB212 @100 snapDuration
 
@@ -1625,7 +1625,7 @@ def draw_gate(canvas, st, t):
         _paste_center(canvas, face0, FACE_C, FACE_SZ, None, _pin_alpha)
         # Face 要满不透明才压得住下面那圈柔光；Gate_F 的白框只该有一层薄薄的存在感，
         # 满 alpha 会直接冲到 220，原片门框只有 34~46。两层分开给 alpha。
-        _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", 0.0)
+        _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", 0.2)
         return canvas
 
     # 门框本体是 Gate_N：贴图边框 (46,46,46)@255、中心是 (28,46,61) 的暗蓝灰。
@@ -2278,7 +2278,9 @@ def render(st, t=0.0):
             # 顶在拼满后 1.7 秒附近，前后各铺 2 秒左右。
             # Duration=1.6 是单个 PostProcess 的过渡时长，整条曝光包络比它长一倍，
             # 所以这里按 4.0 秒半周期走，而不是 1.6 秒。
-            _k = 1.0 + (1.0 / 0.439966 - 1.0) * max(0.0, np.sin(np.pi * _ag / 4.0))
+            _u = min(1.0, max(0.0, (_ag - 0.55) / 1.20))
+            _e = _u * _u * (3.0 - 2.0 * _u)
+            _k = 1.0 + (1.0 / 0.439966 - 1.0) * _e
             # 原片 15.5s 整帧 mean 只有 64.3，但门洞是 235：曝光只抬门那一块，
             # 不是整帧一起乘（整帧乘会冲到 110，天都亮了）。用门区遮罩 _prot 定域。
             if _prot is not None and _prot.shape[:2] == _rgb.shape[:2]:
