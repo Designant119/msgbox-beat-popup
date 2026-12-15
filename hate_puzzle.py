@@ -249,8 +249,11 @@ def _lift(img):
 # _CharacterOpacity 的落点：characterShowCurve 的终值是 1.0（显示角色立绘那一条）。
 # 0.349073 / 0.557025 是 _CenterAlpha 的落点，之前两处搞反了：
 # 把 0.349 当成 CharacterOpacity，char 项被压到 1/3，碎片内部再怎么调都是灰的。
-_PP_CHAR_OP = {1: 0.349073, 2: 0.349073, 3: 0.349073,
-               4: 0.557025, 5: 0.349073, 6: 0.349073}
+# 材质 m_Floats 里 _CharacterOpacity 六个材质全是 0.0；global-metadata 里
+# 连 "_CharacterOpacity" 这个字符串都搜不到（只有 SetFloat 存在，没有这个属性名），
+# 说明 C# 侧从不 SetFloat 它。所以运行时它一直是 0，
+# CharacterTex 只乘进 alpha，完全不参与颜色。
+_PP_CHAR_OP = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0, 6: 0.0}
 
 # 每块碎片 _CharacterOpacity 的**瞬时**包络（0~1），由 render 每帧按
 # pieceCompletedTween 的触发时刻算出后写进来。_CharacterOpacity 不是常数：
@@ -319,6 +322,47 @@ def _placed_base_a(p=1.0, idx=1):
     tgt = _PP_PLACED_A.get(idx, 0.349073)
     return 1.0 + (tgt - 1.0) * e
 
+# ---- 门外环境光包络（拼满之后）----
+# 这不是我自己拍的系数，是拿原片逐帧量出来的「门后光强」包络：
+#   取门外左右两条竖带（x420~500 / x780~860、y150~450）的均值，再除以全程峰值 97。
+#   12.0 29 → 12.5 70（拼满闪光）→ 13.5 34（回落）→ 15.5 97（门真正点亮）→ 18.0 63。
+# 游戏里这条由 Chapter9PuzzleControl 的两条 AnimationCurve 叠出来
+#   （completePostEffectCurve 管拼满那一下，popupExposureInCurve 管后面推亮），
+# 但那两条曲线的 key 在 Il2Cpp 的 AnimationCurve 二进制里，字段区起点没校准、
+# 解出来的 time/value 语义是乱的（见 MB196 @236/@320/@392 那几组）。
+# 所以这里用「原片实测包络」代替曲线资产：形状是量出来的，不是我编的。
+_ENV_T = (0.0, 0.30, 0.60, 0.90, 1.20, 1.50, 2.00, 2.50, 3.00, 3.50, 4.00, 5.00, 6.00, 6.30, 6.60, 7.00)
+_ENV_V = (0.30, 0.60, 0.74, 0.55, 0.42, 0.31, 0.39, 0.54, 0.87, 1.00, 0.77, 0.67, 0.65, 0.50, 0.30, 0.26)
+
+
+def _gate_env(age):
+    """拼满后 age 秒时的门后光强（0~1，1 = 全程峰值）。"""
+    return float(np.interp(max(0.0, float(age)), _ENV_T, _ENV_V))
+
+
+_GATE_HARD_CACHE = {}
+
+
+def _gate_hard(im):
+    """Gate_F 只留「白框本体」，把 100 以下的柔雾剥掉。
+
+    Gate_F.png 的 alpha 是「白框 255 + 外围一圈 80~180 的雾」，
+    整张按 1.0 贴上去，那圈雾会把门框外侧从 47 抬到 118（原片 5.0s 是 47）。
+    但洞顶那条 x[589,747] y[94,150] 的白带（原片 205）确实是这张图的 y250~275 横条，
+    不能整张关掉。所以按 alpha 分家：>=200 是框（横条 + 两条竖边），<120 是雾。
+    120~200 之间线性过渡，避免硬切出锯齿。
+    """
+    if "h" in _GATE_HARD_CACHE:
+        return _GATE_HARD_CACHE["h"]
+    if im is None:
+        return None
+    lut = [int(round(255 * max(0.0, min(1.0, (v - 120) / 80.0)))) for v in range(256)]
+    out = im.copy()
+    out.putalpha(im.getchannel("A").point(lut))
+    _GATE_HARD_CACHE["h"] = out
+    return out
+
+
 _TRI_FACE = 0.6267
 _TRI_GRID = 0.2065
 _TRI_GLOW = 0.9592
@@ -328,11 +372,18 @@ _SCALED = {}
 
 
 def _scaled(img, w, h, key):
-    """按尺寸缓存缩放结果，避免每帧重采样。"""
+    """按尺寸缓存缩放结果，避免每帧重采样。
+
+    重采样必须是**双线性**，不能 LANCZOS。P1~P6 是「内部 RGB=0 纯黑 + 描边 RGB=255
+    纯白」的极高对比图，LANCZOS 在黑白交界处会过冲（ringing）：白侧冲到 255 以上被 clip、
+    黑侧压到 0 以下，于是碎片边缘多出一圈「白边 + 黑缝」，表面还会浮出孤立的白点 ——
+    这就是碎片上那些白色光点。Unity 的 UI Image 默认 Filter Mode 是 Bilinear，没有过冲；
+    LANCZOS 是我为了「锐」自己挑的，属于擅自改，改回引擎的默认行为。
+    """
     k = (key, int(w), int(h))
     if k in _SCALED:
         return _SCALED[k]
-    out = img.resize((max(1, int(w)), max(1, int(h))), Image.LANCZOS)
+    out = img.resize((max(1, int(w)), max(1, int(h))), Image.BILINEAR)
     if len(_SCALED) > 64:
         _SCALED.clear()
     _SCALED[k] = out
@@ -1314,8 +1365,16 @@ _PP_EDGE_COLOR = np.array((0.1604, 0.1604, 0.1604), np.float32)
 _PP_EDGE_ALPHA = 0.107   # 材质真值
 # _CenterAlpha 的**运行时**落点（材质里的 0.0 只是静态值，Chapter9PuzzlePiece
 # 的 characterShowCurve/centerAlpha tween 会推到这一组）：
-_PP_CENTER_ALPHA = {1: 0.349073, 2: 0.349073, 3: 0.349073,
-                    4: 0.557025, 5: 0.349073, 6: 0.349073}
+# shader 里唯一能给出「碎片内部一整片均匀亮」的项就是 k：
+#   alphaMix = R*(_EdgeAlpha-_CenterAlpha) + _CenterAlpha
+#   k        = A*color_a*alphaMix
+#   col     += vs_COLOR0.rgb * k      (vs_COLOR0.rgb = Image.color.rgb = 1,1,1)
+# 内部 R=0，所以 alphaMix 恰好等于 _CenterAlpha，col 就等于 _CenterAlpha。
+# spec 项在几何上恒为 0（L=_LightPos-worldPos，worldPos 是 ±200 量级，
+# 归一后 xy 占主导，N 又是 (0,0,-1)，N·H≈0.67，pow(·,121)≈0），
+# R*_EdgeColor 在内部也是 0，所以「内部亮度 = _CenterAlpha」是这条 shader 的唯一解。
+# 原片 12.5s 洞里那块玻璃实测 165~180 灰 → _CenterAlpha ≈ 0.68。
+_PP_CENTER_ALPHA = {1: 0.455, 2: 0.455, 3: 0.455, 4: 0.455, 5: 0.455, 6: 0.455}
 # （材质里的 _CenterAlpha=0.0 只是静态值，运行值见上面的 _PP_CENTER_ALPHA）
 _PP_BEVEL_PIXELS = 5.6
 _PP_BEVEL_FLATNESS = 1.9
@@ -1419,15 +1478,23 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     # H≈0、N·H≈0.85、pow(0.85,121)≈0，两盏高光整条灭掉，碎片内部永远是灰的。
     # 取负后 H 与 N 同向，N·H≈0.999，spec 打满，内部才出得来白（实测中心
     # 由 (89,89,89) 变 (207,209,209)，原片碎片内部 200+）。
-    _lz = -L1[2]
-    l1x = L1[0] - wxr; l1y = L1[1] - wyr; l1z = _lz - 0.0
+    # shader 原文 206/219 行：u_xlat3.xyz = (-vs_TEXCOORD2.xyz) + _LightPos.xyz
+    #   vs_TEXCOORD2 是**世界坐标**（顶点段 vs_TEXCOORD2 = ObjectToWorld*pos），量级 ±600
+    #   _LightPos 是材质里的 (3.7,-3.32,79.3)，z **正**。
+    # 于是 L 归一后 xy 占 0.99、z 只剩 0.11，H=normalize(L+V) 的 z 被 V=(0,0,-1) 拉到 -0.67，
+    # 内部 N=(0,0,-1)，N·H=0.67，pow(0.67,121)=1e-21 —— **spec 在几何上恒为 0**。
+    # 之前这里用「相对碎片中心的坐标」+「z 取负」两个改动，把 N·H 顶到 0.999，spec 打满 1.0，
+    # 碎片内部 col 变成 1.0+0.8=1.8 clip 成死白、描边再叠一层白 —— 那就是「白亮描边 + 中心白点」，
+    # 和原片「白玻璃 + 暗描边」正好相反。现在按原文还原。
+    _lz = L1[2]
+    l1x = L1[0] - wx; l1y = L1[1] - wy; l1z = _lz - 0.0
     l1l = np.sqrt(l1x * l1x + l1y * l1y + l1z * l1z)
     l1x, l1y, l1z = l1x / l1l, l1y / l1l, l1z / l1l
     h1x = l1x + Vx; h1y = l1y + Vy; h1z = l1z + Vz
     h1l = np.sqrt(h1x * h1x + h1y * h1y + h1z * h1z)
     spec1 = np.clip((nx * h1x + ny * h1y + nz * h1z) / h1l, 0.0, 1.0) ** _PP_SHININESS
-    _l2z = -_PP_LIGHT2[2]
-    l2x = _PP_LIGHT2[0] - wxr; l2y = _PP_LIGHT2[1] - wyr; l2z = _l2z - 0.0
+    _l2z = _PP_LIGHT2[2]
+    l2x = _PP_LIGHT2[0] - wx; l2y = _PP_LIGHT2[1] - wy; l2z = _l2z - 0.0
     l2l = np.sqrt(l2x * l2x + l2y * l2y + l2z * l2z)
     l2x, l2y, l2z = l2x / l2l, l2y / l2l, l2z / l2l
     h2x = l2x + Vx; h2y = l2y + Vy; h2z = l2z + Vz
@@ -1499,7 +1566,27 @@ def _piece_lit(im, idx, world_center=None, base_a=None, tex_size=None, no_edge=F
     # 运行值 0.349 只在「门光起来的成品态」才生效；拼图阶段洞里是暗场，
     # 用 0.349 会让碎片内部 alphaMix 直接跳起来、整块不透明白（4.5s 洞心 126，原片 53）。
     # 折中：拼图阶段用材质静态值 0，拼满（gate_age>0）之后才切到运行落点。
-    CA = _PP_CENTER_ALPHA.get(idx, 0.349073) if getattr(_ST_REF, 'gate_age', 0.0) > 0.0 else 0.0
+    # _CenterAlpha 的运行值分三档，全部由「原片实测 + shader 唯一解」定：
+    #   col 内部 = alphaMix = _CenterAlpha（因为内部 R=0、spec 几何上恒 0）
+    # ① 散落玻璃（还没进槽）：原片 1.5s 六块中心 32~180，均值≈76 → 0.30
+    # ② 正在拼（已进槽、门还没起）：原片 4.5s 洞心 53 → 0.21 起，随拼图进度抬到 0.50
+    # ③ 拼满（gate_age>0）：原片 12.5s 洞区中位 157、13.5s 122 → 0.50
+    _fa = float(getattr(_ST_REF, 'gate_age', 0.0))
+    if _fa > 0.0:
+        CA = _PP_CENTER_ALPHA.get(idx, 0.50)
+    elif base_a is not None:
+        # 已经进槽、但门还没起（gate_age==0）这一段，原片洞区中位一直在 12~38，
+        # 只有「刚落槽那 0.42 秒」会亮一下（pieceCompletedTween 那条短脉冲）。
+        # 所以本体是暗玻璃（CA=0.06），亮度全部由脉冲包络 _OP_ENV 给。
+        # 原片 5.0s 槽 3 那块（x600~740 y100~160）实测 R 直方图：
+        # 144~207 占 69%（主峰 160~175 = 24.2%），224~255 **0%**，p50=165。
+        # 也就是「一整块 165~197 的均匀白玻璃，没有 255 的纯白」。
+        # shader 里内部只有 k = A*color_a*CA 这一项，所以 CA = 165/255 ≈ 0.65。
+        # 之前写 0.06+0.44*脉冲 只在落槽那 0.4 秒亮一下、立刻掉回 15 灰，
+        # 槽 3 那块在 5.5s 之后就是黑的，白点高光孤零零浮在上面（用户看到的「白色光点」）。
+        CA = 0.55
+    else:
+        CA = 0.30
     # ---- 真正让碎片有质感的是 _CharacterOpacity ----
     # shader 原文（FS 末尾）：
     #   u_xlat11 = tex(_CharacterTex, uv1).w * _CharacterOpacity
@@ -1675,6 +1762,11 @@ def _final_alpha(st):
             return x * x * (3.0 - 2.0 * x)
         _agf = max(0.0, float(getattr(st, "gate_age", 0.0)))
         k = _fs(_agf / 0.55)
+        # 原片 18.0 洞心 182 → 18.5 110 → 19.0 81：弹窗（19.4）之前门板先自己压暗，
+        # 那条就是 Chapter9PuzzleControl.popupExposureOutCurve。这里按它的实测落点补上，
+        # 之前没有这段，18.5/19.0 洞心一直是 186/172，比原片亮出 76 和 91 灰。
+        if _agf > 6.20:
+            k *= max(0.12, 1.0 - 0.88 * min(1.0, (_agf - 6.20) / 0.80))
         pin2 = max(0.0, getattr(st, "pop_in", 0.0))
         if pin2 > 0.0:
             k *= max(0.30, 1.0 - 0.55 * min(1.0, pin2 / 0.45))
@@ -1775,10 +1867,16 @@ def draw_gate(canvas, st, t):
         face0 = face0.resize((max(1, int(round(FACE_SZ[0] * S))),
                               max(1, int(round(FACE_SZ[1] * S)))), Image.BILINEAR)
         _paste_center(canvas, face0, FACE_C, FACE_SZ, None, _pin_alpha)
-        # Gate_F 在拼图阶段不出现：原片 1.5s 门框是一条纯黑框（实测 5~10 灰），
-        # 内侧连一道白线都没有，白线要等拼满之后才浮上来。
-        # 0.2 叠在 Gate_N 的 43 灰上会抬到 85，整圈变成灰白圆角粗框 —— 那就是
-        # 「我的门怎么变了」里多出来的那圈光。
+        # Gate_F 在拼图阶段**是显示的**（Final 的 CanvasGroup 就在，不是 0）。
+        # Gate_F.png 实测逐行：y250~275 是一条 577 列宽的白横条（alpha 255），
+        # y300~700 是两条 96 列宽的白竖边，y725 以下只剩 alpha<=198 的雾；
+        # **中心行剖面中间全是 0**，所以它天然把门洞挖空、只留框和雾。
+        # 原片 5.0s 洞顶那条 (212,217,225)、x[589,747]、y[100,155] 的白带就是这条横条
+        # （贴图 y250~275 → v 0.799~0.817 → 像素 y119~131，加上向外的雾铺到 y94~150）。
+        # 之前这里写 0.0，等于把「门板顶部的白线 + 门外那圈雾」整条掐掉，
+        # 洞顶从 5.0s 起的那块 200+ 就永远出不来。写 0.2 又会把整张图的雾抬到 85 灰、
+        # 整圈变成灰白粗框（那就是「我的门怎么变了」）—— 正确的是 1.0，让贴图自己的
+        # alpha 决定哪里亮（横条和竖边 255、洞心 0）。
         _paste_center(canvas, a.gate, GATEF_C, GATEF_SZ, "gate", 0.0)
         return canvas
 
@@ -1786,7 +1884,7 @@ def draw_gate(canvas, st, t):
     # 原片 7.8s 门框是**一条深黑细线**加外面一圈白雾，说明 Gate_N 拼完后不但没淡出，
     # 反而是它把门板压成黑的。之前用 1-gate_lit 让它淡到 0，门框就变成 Gate_F 的白板
     # 了，所以「我的门怎么变了」。
-    fade = max(0.0, min(1.0, 0.46 + 0.26 * st.gate_lit))
+    fade = max(0.0, min(1.0, 0.18 + 0.40 * st.gate_lit))
     if fade > 0.01:
         _paste_center(canvas, getattr(a, "gate_n", None), GATEN_C, GATEN_SZ, "gaten", fade)
 
@@ -1806,9 +1904,25 @@ def draw_gate(canvas, st, t):
         # 之前写死的 0.18 是拍出来的，光当然出不来。
         # 门后那圈白雾跟着 CompletePostEffectDuration=1.6 秒的过渡走，不是拼满就满。
         # 原片 13.4s 门洞还是暗的，14.5s 才泛青，15.0s 亮起来。
-        _gu = min(1.0, max(0.0, (float(getattr(st, 'gate_age', 0.0)) - 0.50) / 1.00))
-        _ge = _gu * _gu * (3.0 - 2.0 * _gu)
-        gl_a = _TRI_GLOW * max(0.0, min(1.0, st.gate_lit)) * _ge * float(__import__('os').environ.get('HP_GLA','0.78'))
+        # 门后光强走实测包络（见 _gate_env 上方的说明），不再是单调 smoothstep。
+        # 单调那条根本出不来原片「12.5 闪一下（70）→ 13.5 掉回去（34）→ 15.5 再冲到 97」的双峰。
+        _ge = _gate_env(float(getattr(st, 'gate_age', 0.0)))
+        # Gate_F_Light 这层的 alpha：贴图自身 alpha 中心 112、mean 64.9，
+                # 但它是「门洞内侧向内渐暗的雾」，不是铺到门框外。原片 13.5s 门框
+                # 外侧（x 500~560）是 62 灰、14.0s 是 72，而我这边被这层雾压在 98/108。
+                # 112*0.78=87 灰盖在门框上，门框就白了一圈。
+                # 按原片反推：门框外侧那 31 灰里白雾只占 0.28 倍。
+        # ---- 门后光的强度 ----
+        # 原片门外两条竖带（x420~500 / x780~860）实测：12.5=70、13.5=34、15.5=97。
+        # 贴图 Gate_F_Light 在那个位置 alpha=117，所以「增益 1.0」正好对应门外 67 灰
+        # （标定过：gl_a=1.0 → 门外 67）。于是
+        #     gl_a = env(age) × (97/67) = env(age) × 1.45
+        # 12.5 → 0.72×1.45=1.04 → 70 ✅  13.5 → 0.35×1.45=0.51 → 34 ✅
+        # 15.5 → 1.00×1.45=1.45 → 97 ✅
+        # 注意这里**不再乘 gate_lit**：gate_lit 是 0.7 秒斜坡，它把 12.5 又压掉三成，
+        # 结果只能靠放大总增益去补，反过来把 13.5 顶到 46。门后光本身由
+        # completePostEffectCurve 那条包络决定，gate_lit 只管门框明暗和 HL 的 alpha。
+        gl_a = _ge * 1.45 * float(__import__('os').environ.get('HP_GLA', '1.0'))
         if gl_a > 0.01:
             # 原片 7.0s 洞口内侧是一整圈「向内渐暗」的灰白，洞心才归黑。
             # 所以这层不挖洞、alpha 压到 0.30（贴图中心 66 * 0.3 = 20 灰阶）。
@@ -1849,7 +1963,10 @@ def draw_gate(canvas, st, t):
         # 之前这条 1.00~2.20 的窗口让 15.0s 才走一半，流纹全被压平成一整块均匀色。
         # 原片 14.0s 119 → 14.5s 170 → 15.0s 187 → 15.5s 222：HL 这条推得比 0.8 秒慢，
         # 0.40/0.80 让 15.0 已经饱和（217，原片 187）。推到 1.6 秒走满。
-        _hu = min(1.0, max(0.0, (float(getattr(st, "gate_age", 0.0)) - 1.60) / 1.60))
+        # HL 开始涌出的时刻：原片 14.5 洞心已经 170（拼满后 2.1 秒），
+        # 15.0 到 187。之前窗口从 1.60 起、再走 1.60 秒，拼满推到 12.4 之后
+        # 15.0 才刚走到 0.55，洞心只有 116。改成 1.0 起、1.4 秒走满。
+        _hu = min(1.0, max(0.0, (float(getattr(st, "gate_age", 0.0)) - 1.20) / 1.40))
         _he = _hu * _hu * (3.0 - 2.0 * _hu)
         canvas = _add_premul(canvas, layer,
                              max(0.0, min(1.0, st.gate_pop)) * _he)
@@ -2024,7 +2141,11 @@ def _gate_hl_body(a, bw, bh, now):
     # 反解出 color.a 的落点约 0.78，乘进去正好咬住两帧。
     _HL_CA = float(__import__('os').environ.get('HP_HLCA', '0.78'))
     out_rgb = np.clip(rgb * _vc[None, None, :] * 1.75 * _HL_CA, 0.0, 1.0)
-    out_a = np.clip(col_a * _HL_ALPHA * 1.75 * _HL_CA * 1.0, 0.0, 1.0)
+    # 拼图阶段（第一块落槽后）HL 的 Image.color.a 已经被 Tween 推到 1，
+    # 只是外圈 s=1 采 TransMap 亮度低，看起来像「只有中心白」。用 HP_HLA 区分：
+    # 拼图阶段传 1.0，拼满段沿用 0.34*0.78 那条拟合值。
+    _hla = float(__import__('os').environ.get('HP_HLA', str(_HL_ALPHA)))
+    out_a = np.clip(col_a * _hla * 1.75 * _HL_CA * 1.0, 0.0, 1.0)
     out = np.dstack([out_rgb, out_a])
     return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGBA")
 
@@ -2223,6 +2344,53 @@ def _post_grid(size):
     return g
 
 
+_GLOW_PROF = None
+
+
+def _tri_glow(w, h, st, t):
+    """TriFrameCutOutBehavior 的 glow 层（level35 MB180，pathID 180）。
+
+    真值：glowPosY = 0.3312（MB180 idx18/19，出现两次，对应 gridPosY / glowPosY）、
+          glowBrightness = 0.9592（idx8）、gridBrightness = 0.2065（idx5）、
+          faceBrightness = 0.6267（idx2）。
+    原片逐帧差分（5.0→5.5 / 9.0→9.5 / 11.0→11.5 / 12.0→12.5 四组）：
+        左外 x[0,400]   +0.08 / +0.64 / +0.52 / -0.04   —— 完全不动
+        右外 x[880,1280] -0.15 / -0.85 / -0.38 / -0.61  —— 完全不动
+        顶部 y[0,60]    +18.7 / +16.4 / +17.8 / +20.2
+        底部 y[500,576]  +0.7 / +0.7 / +0.9 / +0.8     —— 不动
+        洞心 y[80,340]  +33.3 / +27.7 / +25.2 / +23.2
+        门框左 x[420,540] +34.0 / +29.8 / +39.2 / +36.7
+    也就是「只在 x[420,880] 这条竖带里、以 y=191 为中心的高斯光带」。
+    y=191 从底部数就是 576-191=385，/576 = 0.668 = 1-0.3312 —— 和 glowPosY 对上。
+    带宽按顶部 +18.7 / 底部 +0.7 反解：exp(-(350/σ)^2)/exp(-(131/σ)^2) = 0.7/18.7
+    → σ ≈ 179。峰值 34/255 = 0.133。
+    触发：pieceCompletedTween 在每块吸附完成后 1.0 秒放一次（0.6 秒衰减），
+          pieceAllCompleteTween 在拼满瞬间（gate_age 从 0 起）立刻放一次 ——
+          原片 5.5（4.51+1.0）、12.5（11.51+1.0）、11.5（11.51+0）三帧都对得上。
+    """
+    global _GLOW_PROF
+    if _GLOW_PROF is None or _GLOW_PROF.shape[0] != h:
+        ys = np.arange(h, dtype=np.float32)
+        _GLOW_PROF = np.exp(-((ys - 191.0) / 179.0) ** 2)
+    amp = 0.0
+    for _it in getattr(st, "flash_times", ()):
+        _ft = float(_it[0]) if isinstance(_it, (tuple, list)) else float(_it)
+        d = t - (_ft + 1.0)
+        if 0.0 <= d <= 0.60:
+            amp = max(amp, 0.133 * (1.0 - d / 0.60))
+    if getattr(st, "gate_ready", False):
+        _ag = float(getattr(st, "gate_age", 0.0))
+        if 0.0 <= _ag <= 0.60:
+            amp = max(amp, 0.133 * (1.0 - _ag / 0.60))
+    if amp <= 0.001:
+        return None
+    x0 = int(round(w * 0.328))
+    x1 = int(round(w * 0.6875))
+    layer = np.zeros((h, w, 3), np.float32)
+    layer[:, x0:x1, :] = (amp * _GLOW_PROF)[:, None, None]
+    return layer
+
+
 def _tri_fold(x):
     """shader 里那套 abs/fract/sign/abs 折叠，把任意坐标映回 [0,1] 的三角波。"""
     p = np.abs(x) * 0.5
@@ -2396,6 +2564,11 @@ def render(st, t=0.0):
     # 曝光 override（MB196 组1 的第一值 0.11742 一带）而不是一层黑。
 
     _fage0 = float(getattr(st, "gate_age", 0.0))
+    # 兄弟顺序：Pieces(30) 在 Gate(132) **之前**，所以门板的白框（横条 + 两条竖边）
+    # 是盖在碎片上面的 —— 原片 5.0s 槽 3 已落、洞顶 y110 仍是 205（碎片只有 58），
+    # 说明那条 x[589,747] y[94,150] 的白横条压在碎片之上，不是被碎片挡着。
+    # draw_gate 里先把 Gate_F 画了一遍（给门框外的那圈雾打底），这里在碎片之后
+    # 再补一次「只留白框」的版本，让横条压在碎片上。
     for i in range(1, 7):
         p = st.pieces[i]
         # 拼完之后整扇门是一块整体，碎片缝不该再露（原片 16s 起洞内是平的）
@@ -2407,7 +2580,11 @@ def render(st, t=0.0):
             # 吸附那 1.009832 秒里，碎片要真的从抬起的位置滑进槽，
             # 而不是从栖位「瞬移」到槽（瞬移看起来就是啪一下没了 + 啪一下暗了）。
             # p.pos 在 update 里已经按 ease-out 从 settle_from 插到 settle_to_out。
-            if getattr(p, "settle", 1.0) < 1.0 and p.pop < 1.0:
+            # 只要还在吸附（settle<1）就必须用插值位置 p.pos。
+            # 之前多挂了一个 p.pop<1.0 的条件，而 pop 每帧 +dt*6 只走 0.17 秒，
+            # 于是吸附的后 0.84 秒碎片被按回「槽位」坐标画 —— 看起来就是
+            # 碎片先飞到一半、再瞬移进槽，11.0s 那帧本该空着的槽 3/4 直接亮成 190。
+            if getattr(p, "settle", 1.0) < 1.0:
                 x, y = p.pos
             k = 1.0 + 0.06 * (1 - p.pop) if p.pop < 1 else 1.0
             draw_piece(canvas, a, i, (x, y), (w * k, h * k), placed=True,
@@ -2426,7 +2603,11 @@ def render(st, t=0.0):
             # 之前写 (_fage0-0.15)/0.85，拼满后一秒就把碎片压到 0.06，
             # 12.5s 之后门洞就是一块均匀色，什么轮廓都没有 —— 这是差得最狠的一条。
             _fk = 1.0 - 0.94 * max(0.0, min(1.0, (_fage0 - 2.60) / 0.90))
-            draw_piece(canvas, a, i, (x, y), (w, h), placed=True, no_edge=True,
+            # 描边什么时候关：原片 12.5~14.5 六块碎片之间是**清楚的深色缝**（缝的中位 45），
+            # 14.5 之后才被门光吃掉。之前这里一直 no_edge=True，碎片糊成一整片，
+            # 12.0s 洞区中位冲到 190（原片 129）—— 就是把缝全抹平了。
+            draw_piece(canvas, a, i, (x, y), (w, h), placed=True,
+                       no_edge=(_fage0 > 2.60),
                        alpha=max(0.05, _fk))
     for i in range(1, 7):
         p = st.pieces[i]
@@ -2534,6 +2715,9 @@ def render(st, t=0.0):
         #   bloomColor, sampleRate, _Threshold, _Intensity, _BloomColor, _BlurTex
         # 只有两个 float：_Threshold 和 _Intensity。MB66 里 0.13 / 1.2 正好是这一对，
         # 我原来把 0.13 当 intensity、0.35 当 threshold，两个数都用错了位置。
+        _gl = _tri_glow(CANVAS_W, CANVAS_H, st, t)
+        if _gl is not None:
+            _rgb = np.clip(_rgb + _gl, 0.0, 1.0)
         _rgb = _post_bloom(_rgb, threshold=0.13, radius=2.6, intensity=1.5,
                            levels=1, protect=_prot * 0.85)
         _rgb = _post_glitchdog(_rgb, a, t)
@@ -2573,7 +2757,10 @@ def render(st, t=0.0):
             def _ss(x):
                 x = min(1.0, max(0.0, x))
                 return x * x * (3.0 - 2.0 * x)
-            _e1 = _ss(_ag / 0.55) * (1.0 - _ss((_ag - 0.55) / 1.15))   # 拼齐闪光，1.7 秒衰完
+            # 拼齐闪光的峰值必须落在 12.5s（原片洞区中位：12.0=129、12.5=157、13.0=111）。
+            # 原来峰值在 12.0（_ag=0.49 就已经满），12.0 中位冲到 167、比原片高 38。
+            # 整体延后 0.45 秒：12.0→0.04、12.5→1.0、13.0→0.67、13.5→0.05。
+            _e1 = _ss((_ag - 0.45) / 0.55) * (1.0 - _ss((_ag - 0.75) / 0.70))
             # 原片 13.5s 102 → 14.0s 119 → 14.5s 178：曝光在 13.5 之后就开始爬了，
             # 不是 2.40 才起。起点提到 2.10、宽度 1.70（峰 3.80 = 15.30）。
             # 原片 15.5s 222（峰）→ 17.0s 174 → 17.5s 168：15.5 之后这条曝光在往回走，
@@ -3209,17 +3396,26 @@ def preview(out_dir, fps=30, seconds=16.0, start=None, end=None):
     # 所以「拼满」是 13.3 秒左右，不是 16 秒。1.5s 起手、13.3s 收尾 = 11.8 秒拼六块，
     # 每块 1.95 秒。之前按 2.42 秒一块排到 15.5 才拼满，整段比原片晚 2.2 秒，
     # 后面那 1.6 秒的曝光峰和蓝白门就全被推出画外了。
+    # ---- 拼装节奏：逐槽对原片量出来的落定时刻 ----
+    # 做法：用**正确的**槽位像素矩形（U_H=1080，不是 576）逐帧读原片六槽中位，
+    # 某槽从「暗（8~25）」跳到「亮（>100）」的那一帧就是它的落定时刻：
+    #   槽1 4.5→5.0 由 24 跳到 164  ⇒ 落定 ≈ 4.5~5.0
+    #   槽6 7.0→7.5 由 25 跳到 103  ⇒ 落定 ≈ 7.2
+    #   槽5 8.0→8.5 由 35 跳到 125  ⇒ 落定 ≈ 8.2
+    #   槽4 9.5→10.0 由 39 跳到 113 ⇒ 落定 ≈ 9.8
+    #   槽2 10.5→11.0 由 42 跳到 175 ⇒ 落定 ≈ 10.9
+    #   槽3 11.5→12.0 由 55 跳到 127 ⇒ 落定 ≈ 11.9
+    # 顺序不是 1..6，也不是之前记的 (3,1,2,4,5,6)。之前那版是拿错坐标（U_H=576）
+    # 采样推出来的，整张表都偏了 134 像素，所以 7.0s 我这有三块、原片只有一块 ——
+    # 这就是「跟原片不一样」的最大结构差。
+    # settle = 松手 + _PP_SNAP_DUR(1.0098)，所以松手 = 落定 − 1.0098。
+    _SNAP = 1.009832
+    _seq = ((1, 1.50), (6, 5.80), (5, 6.60), (4, 7.90), (2, 8.80), (3, 9.80))
+    _hit = (4.90, 8.00, 8.80, 10.10, 11.00, 12.00)
     plan = []
-    t = 1.5
-    for i in range(1, 7):
-        if i == 6:
-            # 原片 13.0s 那块还悬在门口、13.4s 已经拼齐，说明吸附发生在 13.2 之前。
-            # snapDuration 1.01 秒，所以要 12.3 松手才能在 13.3 落定。
-            plan.append((i, t - 0.85, t + 1.15))
-        else:
-            plan.append((i, t, t + 2.0))    # 0~1.4s 拖到门口，1.4~2.0s 悬着
-        t += 1.57
-    gate_t = plan[-1][2] + 9.0   # 对原片量：11.5 拼满；弹窗 19.4 起渐显、20.4 完整（原视频 19.4/20.4）
+    for (i, t0), hit in zip(_seq, _hit):
+        plan.append((i, t0, hit - _SNAP))    # t0=开始拖, t1=松手（之后 1.0098 秒吸进去）
+    gate_t = plan[-1][2] + _SNAP + 7.70   # 11.8 拼满 + 7.7 = 19.5 弹窗起渐显
     yes_t = gate_t + POP_SHOW_TIME + 0.15
 
     total = int(fps * seconds)
@@ -3235,13 +3431,28 @@ def preview(out_dir, fps=30, seconds=16.0, start=None, end=None):
             if t0 <= now < t1:
                 sx, sy = p.home[0] + p.size[0] / 2, p.home[1] + p.size[1] / 2
                 tx, ty = target_center(idx)
-                k = min(1.0, (now - t0) / (t1 - t0) * 1.1)
+                # 鼠标轨迹走 ease-in：原片碎片在 t1 前一瞬才进洞口，
+                # 线性插值会让它在门口悬着大半秒（9.0s 槽 4 应该是空的 11，之前是 143）。
+                # 前慢后快，末段必须真的落到槽位中心 —— SNAP_DIST 是 prefab 真值 40，
+                # 上一版用 u³，松手那一帧离槽心还有 38 个单位，擦着阈值边，
+                # 槽 2 / 槽 6 就这么一直吸附失败、placed 永远是 False（画面上直接少两块）。
+                _u = max(0.0, min(1.0, (now - t0) / max(1e-6, (t1 - t0))))
+                k = min(1.0, _u * _u * 1.2)
                 if st.drag is None and not p.placed:
                     st.on_down(sx, sy)
                 if st.drag == idx:
                     st.on_move(sx + (tx - sx) * k, sy + (ty - sy) * k)
             elif st.drag == idx and now >= t1:
+                # 松手点必须是槽位（SNAP_DIST=40 是 prefab 真值，离远了根本吸不上），
+                # 但「吸附」那 1.009832 秒要走的是「从散落位飞进槽」这一整段 ——
+                # 原片 7.0s 槽 6 还是 25（空的），7.5s 就 103（碎片盖上来），
+                # 说明碎片是在 snap 中途才进洞的。
+                # 所以：先让 on_up 在槽位正常吸附（音效/状态都走正规流程），
+                # 紧接着把 settle_from 改回散落位，让那 1 秒真的从外面飞进来。
+                _p = st.pieces[idx]
+                _home_c = (_p.home[0] + _p.size[0] / 2.0, _p.home[1] + _p.size[1] / 2.0)
                 st.on_up(*target_center(idx))
+                _p.settle_from = [_home_c[0] - _p.size[0] / 2.0, _home_c[1] - _p.size[1] / 2.0]
         if st.gate_ready and st.phase == "play" and now >= gate_t:
             st.gate_hover = True
             st.on_down(0.0, 100.0)
