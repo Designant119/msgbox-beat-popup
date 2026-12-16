@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-背景音乐卡点 · Windows 原生 msgbox 弹窗 + 系统通知
+背景音乐卡点 · 弹窗 + 系统通知
+
+弹窗默认是自绘的 Win11 风格卡片（win11_dialog.py，跟随系统深浅色和强调色），
+把 DIALOG_MODE 改回 "native" 就退回原来的系统 MessageBoxW。
 
 节奏点从 beats.py 读（由 extract_beats.py 从谱面扒出来的），
 音乐走系统 MCI 直接播 mp3，不用转 wav。
@@ -37,6 +40,7 @@ DESKTOP_FX = True         # True = 开整屏特效层
 FX_MODE = "full"          # "full" 染色+粒子（默认）/"tint" 只染色/"spark" 只粒子/"warp" 整屏扭曲
 FX_FPS = 60               # 特效目标帧率
 FX_OVER_POPUPS = True     # True = 连弹窗也一起染色/扭曲
+DIALOG_MODE = "win11"     # "win11" = 自绘 Win11 风格弹窗（跟系统深浅色/强调色）；"native" = 系统 MessageBoxW
 # ==========================================================
 
 
@@ -592,6 +596,15 @@ def register_window(hwnd):
             _close_one()
 
 
+def unregister_window(hwnd):
+    """弹窗关闭后从名单里划掉（点按钮自己关、被随机关，都走这里）。"""
+    with _live_lock:
+        try:
+            _live.remove(hwnd)
+        except ValueError:
+            pass
+
+
 def shrink(reason="检测到运行变慢"):
     """系统开始卡了就砍掉一截窗口上限，并立刻关掉多余的那部分。"""
     global _dyn_limit
@@ -700,6 +713,17 @@ def _correct_later(holder, x, y):
 
 
 def pop(txt, title, flag, x, y):
+    # Win11 风格自绘弹窗：不再是系统 MessageBoxW，主题跟系统走
+    if DIALOG_MODE == "win11":
+        try:
+            import win11_dialog
+            win11_dialog.show(title, txt, flag, x, y,
+                              on_created=register_window,
+                              on_destroyed=unregister_window)
+            return
+        except Exception as e:
+            say(f"自绘弹窗没起来（{e}），这条退回系统弹窗")
+
     holder = []
 
     def cb(nCode, wParam, lParam):

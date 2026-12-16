@@ -124,6 +124,7 @@ python popup.py
 | `FX_MODE` | `"full"` | `"full"` 染色+粒子（默认）/`"tint"` 只染色/`"spark"` 只粒子/`"warp"` 整屏扭曲 |
 | `FX_FPS` | `60` | 特效目标帧率 |
 | `FX_OVER_POPUPS` | `True` | 连弹窗一起染色；改 `False` 弹窗就清楚好点 |
+| `DIALOG_MODE` | `"win11"` | 弹窗样式：`"win11"` = 自绘 Win11 卡片（跟系统深浅色/强调色，`win11_dialog.py`）；`"native"` = 系统 MessageBoxW |
 
 ## 窗口数量怎么定
 
