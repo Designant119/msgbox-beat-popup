@@ -1,0 +1,291 @@
+{
+ "35:65": {
+  "class": "Chapter9LevelsSettings",
+  "name": "Chapter9PuzzleLevelsSettings",
+  "values": {
+   "enabled": true,
+   "shader": [
+    17,
+    66
+   ],
+   "inBlack": 0.0,
+   "inWhite": 1.0,
+   "gamma": 1.0,
+   "outBlack": 0.0,
+   "outWhite": 1.0
+  },
+  "left": 0,
+  "size": 96
+ },
+ "35:66": {
+  "class": "BloomSettings",
+  "name": "Chapter9PuzzleBloomSettings",
+  "values": {
+   "enabled": true,
+   "shader": [
+    9,
+    1
+   ],
+   "radius": 1.0,
+   "threshold": 0.13,
+   "iteration": 3,
+   "brightness": 1.0,
+   "intensity": 1.2,
+   "bloomColor": [
+    1.0,
+    1.0,
+    1.0,
+    0.0
+   ],
+   "sampleRate": 0.25
+  },
+  "left": 0,
+  "size": 116
+ },
+ "35:67": {
+  "class": "GlitchDogSettings",
+  "name": "Chapter9PuzzleGlitchDogSettings",
+  "values": {
+   "enabled": true,
+   "shader": [
+    5,
+    1
+   ],
+   "noiseFrameCount": 11.0,
+   "noiseMoveSpeed": 1.27,
+   "noiseEvolveSpeed": 1.0,
+   "noiseScale": [
+    0.29,
+    0.03
+   ],
+   "noiseOffset": [
+    0.0,
+    0.0
+   ],
+   "scale": 1.0,
+   "seamBlend": 0.093,
+   "displaceStrength": 0.26,
+   "displaceMapOffset": [
+    0.0,
+    0.0
+   ],
+   "displaceMapScale": [
+    0.16,
+    0.34
+   ],
+   "displaceSpeed": 3.65,
+   "glitchMapBrightness": 0.0,
+   "glitchMapContrast": 0.0,
+   "glitchMapOffset": [
+    0.0,
+    0.0
+   ],
+   "glitchMapScale": [
+    17.26,
+    2.34
+   ],
+   "centerMaskRadius": 0.41,
+   "centerMaskSmoothness": 0.41,
+   "edgeMaskRadius": 0.46,
+   "edgeMaskSmoothness": 0.97,
+   "centerColor": [
+    1.0,
+    0.546,
+    0.804295,
+    1.0
+   ],
+   "edgeColor": [
+    0.391509,
+    0.800328,
+    1.0,
+    1.0
+   ],
+   "colorBlend": 0.618,
+   "wireNoisePC": [
+    6,
+    1
+   ],
+   "wireNoiseAndroid": [
+    11,
+    1
+   ],
+   "glitchMap": [
+    14,
+    1
+   ],
+   "displaceMap": [
+    7,
+    1
+   ]
+  },
+  "left": 0,
+  "size": 264
+ },
+ "35:68": {
+  "class": "GlitchSettings",
+  "name": "Chapter9PuzzleGlitchSettings",
+  "values": {
+   "enabled": true,
+   "shader": [
+    8,
+    1
+   ],
+   "glitchRange": 0.0,
+   "glitchTex": [
+    3,
+    1
+   ],
+   "layer1Strength": [
+    1.0,
+    1.0
+   ],
+   "layer2Strength": [
+    1.0,
+    1.0
+   ],
+   "layer3Strength": [
+    1.0,
+    1.0
+   ],
+   "layer1Speed": 1.0,
+   "layer2Speed": 1.0,
+   "layer3Speed": 1.0,
+   "rgbChannelOffset": true
+  },
+  "left": 0,
+  "size": 132
+ },
+ "35:69": {
+  "class": "LensDistortionSettings",
+  "name": "Chapter9PuzzleLensDistortionSettings",
+  "values": {
+   "enabled": true,
+   "shader": [
+    12,
+    1
+   ],
+   "center": [
+    0.5,
+    0.5
+   ],
+   "size": 195.0,
+   "convergence": 48.900002,
+   "useScreenAspect": false,
+   "manualAspect": 5.0,
+   "edgeSmoothness": 0.0
+  },
+  "left": 0,
+  "size": 112
+ },
+ "35:70": {
+  "class": "SimpleVignetteSettings",
+  "name": "Chapter9PuzzleSimpleVignetteSettings",
+  "values": {
+   "enabled": true,
+   "shader": [
+    13,
+    1
+   ],
+   "center": [
+    0.5,
+    0.5
+   ],
+   "smoothness": 0.478,
+   "radius": 0.55,
+   "darkness": 1.0,
+   "lineOpacity": 0.0
+  },
+  "left": 0,
+  "size": 108
+ },
+ "35:71": {
+  "class": "Chapter9Phase2Config",
+  "name": "Chapter9Phase2Config",
+  "error": "unpack_from requires a buffer of at least 808350656 bytes for unpacking 4 bytes at offset 808350652 (actual buffer size is 272)",
+  "size": 272
+ },
+ "28:142": {
+  "class": "ChangeColorSettings",
+  "name": "ChangeColorSettings",
+  "values": {
+   "enabled": true,
+   "shader": [
+    0,
+    63
+   ],
+   "color": [
+    0.0,
+    0.329412,
+    0.435294,
+    0.298039
+   ],
+   "brightness": 0.0,
+   "saturation": 0.266667,
+   "contrast": 0.560784,
+   "blend": 1.0
+  },
+  "left": 20,
+  "size": 120
+ },
+ "28:143": {
+  "class": "Chapter9LevelsSettings",
+  "name": "Chapter9LevelsSettings",
+  "values": {
+   "enabled": true,
+   "shader": [
+    0,
+    66
+   ],
+   "inBlack": 0.0,
+   "inWhite": 1.0,
+   "gamma": 1.0,
+   "outBlack": 0.0,
+   "outWhite": 1.0
+  },
+  "left": 0,
+  "size": 92
+ },
+ "28:144": {
+  "class": "LensDistortionSettings",
+  "name": "LensDistrotionSettings",
+  "values": {
+   "enabled": true,
+   "shader": [
+    10,
+    1
+   ],
+   "center": [
+    0.5,
+    0.5
+   ],
+   "size": 191.0,
+   "convergence": 50.5,
+   "useScreenAspect": false,
+   "manualAspect": 1.0,
+   "edgeSmoothness": 0.0
+  },
+  "left": 0,
+  "size": 100
+ },
+ "28:148": {
+  "class": "SimpleVignetteSettings",
+  "name": "SimpleVignetteSettings",
+  "values": {
+   "enabled": true,
+   "shader": [
+    11,
+    1
+   ],
+   "center": [
+    0.5,
+    0.5
+   ],
+   "smoothness": 0.576,
+   "radius": 0.14,
+   "darkness": 1.0,
+   "lineOpacity": 0.0262
+  },
+  "left": 0,
+  "size": 96
+ }
+}

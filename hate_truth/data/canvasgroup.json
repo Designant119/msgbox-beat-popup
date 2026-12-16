@@ -1,0 +1,38 @@
+{
+ "163": {
+  "alpha": 0.0,
+  "interactable": true,
+  "blocksRaycasts": false,
+  "ignoreParentGroups": false
+ },
+ "164": {
+  "alpha": 1.0,
+  "interactable": true,
+  "blocksRaycasts": false,
+  "ignoreParentGroups": false
+ },
+ "165": {
+  "alpha": 1.0,
+  "interactable": true,
+  "blocksRaycasts": false,
+  "ignoreParentGroups": false
+ },
+ "166": {
+  "alpha": 0.0,
+  "interactable": true,
+  "blocksRaycasts": false,
+  "ignoreParentGroups": false
+ },
+ "167": {
+  "alpha": 0.0,
+  "interactable": true,
+  "blocksRaycasts": true,
+  "ignoreParentGroups": false
+ },
+ "168": {
+  "alpha": 1.0,
+  "interactable": true,
+  "blocksRaycasts": true,
+  "ignoreParentGroups": false
+ }
+}

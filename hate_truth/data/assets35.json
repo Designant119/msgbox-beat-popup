@@ -1,0 +1,1644 @@
+{
+ "textures": {
+  "12": {
+   "name": "C5",
+   "w": 1024,
+   "h": 1024,
+   "format": 1
+  },
+  "13": {
+   "name": "C2",
+   "w": 1024,
+   "h": 1024,
+   "format": 1
+  },
+  "14": {
+   "name": "C6",
+   "w": 1024,
+   "h": 1024,
+   "format": 1
+  },
+  "15": {
+   "name": "Bump",
+   "w": 1024,
+   "h": 1024,
+   "format": 45
+  },
+  "16": {
+   "name": "P3",
+   "w": 280,
+   "h": 320,
+   "format": 47
+  },
+  "17": {
+   "name": "PopupBG1",
+   "w": 1920,
+   "h": 595,
+   "format": 4
+  },
+  "18": {
+   "name": "P2",
+   "w": 216,
+   "h": 330,
+   "format": 4
+  },
+  "19": {
+   "name": "C3",
+   "w": 1024,
+   "h": 1024,
+   "format": 1
+  },
+  "20": {
+   "name": "ScreenLight",
+   "w": 2048,
+   "h": 722,
+   "format": 4
+  },
+  "21": {
+   "name": "P1",
+   "w": 362,
+   "h": 125,
+   "format": 4
+  },
+  "22": {
+   "name": "PopupBG0",
+   "w": 1,
+   "h": 994,
+   "format": 4
+  },
+  "23": {
+   "name": "C1",
+   "w": 1024,
+   "h": 1024,
+   "format": 1
+  },
+  "24": {
+   "name": "PopupButtonBGLine",
+   "w": 1920,
+   "h": 79,
+   "format": 4
+  },
+  "25": {
+   "name": "P5",
+   "w": 247,
+   "h": 354,
+   "format": 4
+  },
+  "26": {
+   "name": "P6",
+   "w": 236,
+   "h": 164,
+   "format": 47
+  },
+  "27": {
+   "name": "DoorNormal",
+   "w": 1024,
+   "h": 1024,
+   "format": 20
+  },
+  "28": {
+   "name": "Gate_F",
+   "w": 2048,
+   "h": 1365,
+   "format": 17
+  },
+  "29": {
+   "name": "P4",
+   "w": 293,
+   "h": 239,
+   "format": 4
+  },
+  "30": {
+   "name": "Gate_N",
+   "w": 2048,
+   "h": 1367,
+   "format": 17
+  },
+  "31": {
+   "name": "Hate",
+   "w": 436,
+   "h": 139,
+   "format": 17
+  },
+  "32": {
+   "name": "PopupButtonBG",
+   "w": 458,
+   "h": 140,
+   "format": 4
+  },
+  "33": {
+   "name": "Gate_F_Light",
+   "w": 1040,
+   "h": 1331,
+   "format": 17
+  },
+  "34": {
+   "name": "DoorCol",
+   "w": 1024,
+   "h": 1024,
+   "format": 45
+  },
+  "35": {
+   "name": "C4",
+   "w": 1024,
+   "h": 1024,
+   "format": 1
+  }
+ },
+ "sprites": {
+  "50": {
+   "name": "L",
+   "texture": 32,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "51": {
+   "name": "R",
+   "texture": 32,
+   "rect": {
+    "x": 229.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "52": {
+   "name": "P3",
+   "texture": 16,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "53": {
+   "name": "PopupBG1",
+   "texture": 17,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "54": {
+   "name": "P2",
+   "texture": 18,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "55": {
+   "name": "ScreenLight",
+   "texture": 20,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 79.9375,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "56": {
+   "name": "P1",
+   "texture": 21,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "57": {
+   "name": "PopupBG0",
+   "texture": 22,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "58": {
+   "name": "PopupButtonBGLine",
+   "texture": 24,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "59": {
+   "name": "P5",
+   "texture": 25,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "60": {
+   "name": "P6",
+   "texture": 26,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "61": {
+   "name": "Gate_F",
+   "texture": 28,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 97.1998,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "62": {
+   "name": "P4",
+   "texture": 29,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "63": {
+   "name": "Gate_N",
+   "texture": 30,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 97.3647,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  },
+  "64": {
+   "name": "Gate_F_Light",
+   "texture": 33,
+   "rect": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "offset": {
+    "x": 0.0,
+    "y": 0.0
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   },
+   "pixelsToUnits": 100.0,
+   "border": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0,
+    "w": 0.0
+   },
+   "packed": false,
+   "atlas": 0
+  }
+ },
+ "materials": {
+  "2": {
+   "name": "BackedMosaicPuzzle",
+   "shader": 37,
+   "texEnvs": {
+    "_NoiseMap": {
+     "texture": 15,
+     "scale": {
+      "x": 2.0,
+      "y": 2.0
+     },
+     "offset": {
+      "x": 0.5,
+      "y": 0.0
+     }
+    }
+   },
+   "floats": {
+    "_Alpha": 0.484,
+    "_BevelStrength": 0.44,
+    "_BevelWidth": 0.09,
+    "_Brightness": 170.309998,
+    "_BumpScale": 1.0,
+    "_Contrast": 412.950012,
+    "_Cutoff": 0.5,
+    "_DetailNormalMapScale": 1.0,
+    "_DstBlend": 0.0,
+    "_GlossMapScale": 1.0,
+    "_Glossiness": 0.5,
+    "_GlossyReflections": 1.0,
+    "_LightBlend": 0.623,
+    "_LightIntensity": 1.57,
+    "_MaskPosY": 0.2,
+    "_MaskSmoothness": 0.3,
+    "_MaskStrength": 1.0,
+    "_Metallic": 0.0,
+    "_Mode": 0.0,
+    "_MosaicBlocksX": 25.0,
+    "_MosaicBlocksY": 50.0,
+    "_NoiseSpeed": 0.05,
+    "_OcclusionStrength": 1.0,
+    "_Parallax": 0.02,
+    "_SkewAngleBase": -1.0,
+    "_SkewAngleTop": 1.0,
+    "_SmoothnessTextureChannel": 0.0,
+    "_SpecularHighlights": 1.0,
+    "_SrcBlend": 1.0,
+    "_UVSec": 0.0,
+    "_UseWorldSpaceUV": 0.0,
+    "_ZWrite": 1.0
+   },
+   "colors": {
+    "_Color": {
+     "r": 0.553756,
+     "g": 0.599722,
+     "b": 0.641509,
+     "a": 1.0
+    },
+    "_EmissionColor": {
+     "r": 0.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "_LightPos": {
+     "r": 0.5,
+     "g": 0.5,
+     "b": 43.209999,
+     "a": 0.0
+    },
+    "_NoiseMoveDirection": {
+     "r": 0.5,
+     "g": 0.5,
+     "b": 0.0,
+     "a": 0.0
+    },
+    "_Offset": {
+     "r": 1000.0,
+     "g": 1000.0,
+     "b": 0.0,
+     "a": 0.0
+    },
+    "_WorldUVOffset": {
+     "r": 0.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 0.0
+    },
+    "_WorldUVOrigin": {
+     "r": 0.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 0.0
+    },
+    "_WorldUVScale": {
+     "r": 1.0,
+     "g": 1.0,
+     "b": 0.0,
+     "a": 0.0
+    }
+   },
+   "keywords": [],
+   "renderQueue": -1
+  },
+  "3": {
+   "name": "DoorFinished",
+   "shader": 36,
+   "texEnvs": {
+    "_MainTex": {
+     "texture": 0,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    },
+    "_Normal": {
+     "texture": 27,
+     "scale": {
+      "x": 0.2,
+      "y": 0.2
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    },
+    "_TransMap": {
+     "texture": 34,
+     "scale": {
+      "x": 0.1,
+      "y": 0.1
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    }
+   },
+   "floats": {
+    "_Brightness": 2.16,
+    "_BumpScale": 1.0,
+    "_ColorMask": 15.0,
+    "_Cutoff": 0.5,
+    "_DetailNormalMapScale": 1.0,
+    "_DstBlend": 0.0,
+    "_GlossMapScale": 1.0,
+    "_Glossiness": 0.5,
+    "_GlossyReflections": 1.0,
+    "_Metallic": 0.0,
+    "_Mode": 0.0,
+    "_NormalMoveSpeed": 0.1,
+    "_NormalStrength": 0.2,
+    "_OcclusionStrength": 1.0,
+    "_Parallax": 0.02,
+    "_SmoothnessTextureChannel": 0.0,
+    "_SpecularHighlights": 1.0,
+    "_SrcBlend": 1.0,
+    "_Stencil": 0.0,
+    "_StencilComp": 8.0,
+    "_StencilOp": 0.0,
+    "_StencilReadMask": 255.0,
+    "_StencilWriteMask": 255.0,
+    "_TransDepth": 1.0,
+    "_TransMoveSpeed": 0.15,
+    "_UVSec": 0.0,
+    "_UseUIAlphaClip": 0.0,
+    "_ZWrite": 1.0
+   },
+   "colors": {
+    "_Color": {
+     "r": 1.0,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_EdgeColor": {
+     "r": 0.35,
+     "g": 0.45,
+     "b": 0.55,
+     "a": 1.0
+    },
+    "_EmissionColor": {
+     "r": 0.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "_NormalMoveDir": {
+     "r": 0.5,
+     "g": 0.5,
+     "b": 0.0,
+     "a": 0.0
+    },
+    "_TransMoveDir": {
+     "r": -0.5,
+     "g": -0.5,
+     "b": 0.0,
+     "a": 0.0
+    }
+   },
+   "keywords": [],
+   "renderQueue": -1
+  },
+  "4": {
+   "name": "GateHL",
+   "shader": 40,
+   "texEnvs": {
+    "_MainTex": {
+     "texture": 0,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    },
+    "_Normal": {
+     "texture": 27,
+     "scale": {
+      "x": 0.05,
+      "y": 0.29
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    },
+    "_TransMap": {
+     "texture": 34,
+     "scale": {
+      "x": 0.41,
+      "y": 0.01
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    }
+   },
+   "floats": {
+    "_Brightness": 1.75,
+    "_CenterMaskRadius": 0.2,
+    "_CenterMaskSmoothness": 0.15,
+    "_CenterMastRaduius": -0.13,
+    "_CenterMastSmoothness": 0.57,
+    "_NormalMoveSpeed": 0.1,
+    "_NormalStrength": 0.1,
+    "_TransBlend": 1.0,
+    "_TransMoveSpeed": 0.1
+   },
+   "colors": {
+    "_NormalMoveDir": {
+     "r": 0.5,
+     "g": 0.5,
+     "b": 0.0,
+     "a": 0.0
+    },
+    "_TransMoveDir": {
+     "r": -0.5,
+     "g": -0.5,
+     "b": 0.0,
+     "a": 0.0
+    }
+   },
+   "keywords": [],
+   "renderQueue": -1
+  },
+  "5": {
+   "name": "HateParticle",
+   "shader": 39,
+   "texEnvs": {
+    "_HateText": {
+     "texture": 31,
+     "scale": {
+      "x": 1.0,
+      "y": 2.67
+     },
+     "offset": {
+      "x": 0.0,
+      "y": -0.89
+     }
+    }
+   },
+   "floats": {},
+   "colors": {
+    "_BrightnessRange": {
+     "r": -0.5,
+     "g": 1.0,
+     "b": 0.0,
+     "a": 0.0
+    },
+    "_Color": {
+     "r": 1.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "_SaturationRange": {
+     "r": 0.8,
+     "g": 1.0,
+     "b": 0.0,
+     "a": 0.0
+    }
+   },
+   "keywords": [],
+   "renderQueue": -1
+  },
+  "6": {
+   "name": "PuzzlePiece_C1",
+   "shader": 38,
+   "texEnvs": {
+    "_CharacterTex": {
+     "texture": 23,
+     "scale": {
+      "x": 1.0,
+      "y": 0.32
+     },
+     "offset": {
+      "x": -0.08,
+      "y": 0.44
+     }
+    },
+    "_MainTex": {
+     "texture": 0,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    },
+    "_NormalMap": {
+     "texture": 15,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    }
+   },
+   "floats": {
+    "_BevelFlatness": 1.9,
+    "_BevelPixels": 5.6,
+    "_BumpScale": 1.0,
+    "_CenterAlpha": 0.0,
+    "_CharacterOpacity": 0.0,
+    "_ColorMask": 15.0,
+    "_Cutoff": 0.5,
+    "_DetailNormalMapScale": 1.0,
+    "_DstBlend": 0.0,
+    "_EdgeAlpha": 0.107,
+    "_GlossMapScale": 1.0,
+    "_Glossiness": 0.5,
+    "_GlossyReflections": 1.0,
+    "_Metallic": 0.0,
+    "_Mode": 0.0,
+    "_NormalStrength": 0.1,
+    "_OcclusionStrength": 1.0,
+    "_Parallax": 0.02,
+    "_Shininess": 121.0,
+    "_SmoothnessTextureChannel": 0.0,
+    "_SpecularHighlights": 1.0,
+    "_SrcBlend": 1.0,
+    "_Stencil": 0.0,
+    "_StencilComp": 8.0,
+    "_StencilOp": 0.0,
+    "_StencilReadMask": 255.0,
+    "_StencilWriteMask": 255.0,
+    "_UVSec": 0.0,
+    "_UseUIAlphaClip": 0.0,
+    "_ZWrite": 1.0
+   },
+   "colors": {
+    "_Color": {
+     "r": 1.0,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_EdgeColor": {
+     "r": 0.160377,
+     "g": 0.160377,
+     "b": 0.160377,
+     "a": 1.0
+    },
+    "_EmissionColor": {
+     "r": 0.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "_LightPos": {
+     "r": -9.23,
+     "g": -3.66,
+     "b": 79.300003,
+     "a": 0.0
+    },
+    "_LightPos2": {
+     "r": -2.1,
+     "g": 4.43,
+     "b": 70.529999,
+     "a": 0.0
+    },
+    "_SpecularColor": {
+     "r": 0.938679,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_SpecularColor2": {
+     "r": 0.650943,
+     "g": 0.623309,
+     "b": 0.623309,
+     "a": 1.0
+    }
+   },
+   "keywords": [],
+   "renderQueue": -1
+  },
+  "7": {
+   "name": "PuzzlePiece_C2",
+   "shader": 38,
+   "texEnvs": {
+    "_CharacterTex": {
+     "texture": 13,
+     "scale": {
+      "x": 0.64,
+      "y": 0.93
+     },
+     "offset": {
+      "x": 0.2,
+      "y": 0.08
+     }
+    },
+    "_MainTex": {
+     "texture": 0,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    },
+    "_NormalMap": {
+     "texture": 15,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    }
+   },
+   "floats": {
+    "_BevelFlatness": 1.9,
+    "_BevelPixels": 5.6,
+    "_BumpScale": 1.0,
+    "_CenterAlpha": 0.0,
+    "_CharacterOpacity": 0.0,
+    "_ColorMask": 15.0,
+    "_Cutoff": 0.5,
+    "_DetailNormalMapScale": 1.0,
+    "_DstBlend": 0.0,
+    "_EdgeAlpha": 0.107,
+    "_GlossMapScale": 1.0,
+    "_Glossiness": 0.5,
+    "_GlossyReflections": 1.0,
+    "_Metallic": 0.0,
+    "_Mode": 0.0,
+    "_NormalStrength": 0.1,
+    "_OcclusionStrength": 1.0,
+    "_Parallax": 0.02,
+    "_Shininess": 121.0,
+    "_SmoothnessTextureChannel": 0.0,
+    "_SpecularHighlights": 1.0,
+    "_SrcBlend": 1.0,
+    "_Stencil": 0.0,
+    "_StencilComp": 8.0,
+    "_StencilOp": 0.0,
+    "_StencilReadMask": 255.0,
+    "_StencilWriteMask": 255.0,
+    "_UVSec": 0.0,
+    "_UseUIAlphaClip": 0.0,
+    "_ZWrite": 1.0
+   },
+   "colors": {
+    "_Color": {
+     "r": 1.0,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_EdgeColor": {
+     "r": 0.160377,
+     "g": 0.160377,
+     "b": 0.160377,
+     "a": 1.0
+    },
+    "_EmissionColor": {
+     "r": 0.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "_LightPos": {
+     "r": 3.7,
+     "g": -3.32,
+     "b": 79.300003,
+     "a": 0.0
+    },
+    "_LightPos2": {
+     "r": -2.1,
+     "g": 4.43,
+     "b": 70.529999,
+     "a": 0.0
+    },
+    "_SpecularColor": {
+     "r": 0.938679,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_SpecularColor2": {
+     "r": 0.650943,
+     "g": 0.623309,
+     "b": 0.623309,
+     "a": 1.0
+    }
+   },
+   "keywords": [],
+   "renderQueue": -1
+  },
+  "8": {
+   "name": "PuzzlePiece_C3",
+   "shader": 38,
+   "texEnvs": {
+    "_CharacterTex": {
+     "texture": 19,
+     "scale": {
+      "x": 0.75,
+      "y": 0.75
+     },
+     "offset": {
+      "x": 0.1,
+      "y": 0.22
+     }
+    },
+    "_MainTex": {
+     "texture": 0,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    },
+    "_NormalMap": {
+     "texture": 15,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    }
+   },
+   "floats": {
+    "_BevelFlatness": 1.9,
+    "_BevelPixels": 5.6,
+    "_BumpScale": 1.0,
+    "_CenterAlpha": 0.0,
+    "_CharacterOpacity": 0.0,
+    "_ColorMask": 15.0,
+    "_Cutoff": 0.5,
+    "_DetailNormalMapScale": 1.0,
+    "_DstBlend": 0.0,
+    "_EdgeAlpha": 0.107,
+    "_GlossMapScale": 1.0,
+    "_Glossiness": 0.5,
+    "_GlossyReflections": 1.0,
+    "_Metallic": 0.0,
+    "_Mode": 0.0,
+    "_NormalStrength": 0.1,
+    "_OcclusionStrength": 1.0,
+    "_Parallax": 0.02,
+    "_Shininess": 121.0,
+    "_SmoothnessTextureChannel": 0.0,
+    "_SpecularHighlights": 1.0,
+    "_SrcBlend": 1.0,
+    "_Stencil": 0.0,
+    "_StencilComp": 8.0,
+    "_StencilOp": 0.0,
+    "_StencilReadMask": 255.0,
+    "_StencilWriteMask": 255.0,
+    "_UVSec": 0.0,
+    "_UseUIAlphaClip": 0.0,
+    "_ZWrite": 1.0
+   },
+   "colors": {
+    "_Color": {
+     "r": 1.0,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_EdgeColor": {
+     "r": 0.160377,
+     "g": 0.160377,
+     "b": 0.160377,
+     "a": 1.0
+    },
+    "_EmissionColor": {
+     "r": 0.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "_LightPos": {
+     "r": 3.7,
+     "g": -3.32,
+     "b": 79.300003,
+     "a": 0.0
+    },
+    "_LightPos2": {
+     "r": -2.1,
+     "g": 4.43,
+     "b": 70.529999,
+     "a": 0.0
+    },
+    "_SpecularColor": {
+     "r": 0.938679,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_SpecularColor2": {
+     "r": 0.650943,
+     "g": 0.623309,
+     "b": 0.623309,
+     "a": 1.0
+    }
+   },
+   "keywords": [],
+   "renderQueue": -1
+  },
+  "9": {
+   "name": "PuzzlePiece_C4",
+   "shader": 38,
+   "texEnvs": {
+    "_CharacterTex": {
+     "texture": 35,
+     "scale": {
+      "x": 1.24,
+      "y": 1.0
+     },
+     "offset": {
+      "x": -0.02,
+      "y": 0.13
+     }
+    },
+    "_MainTex": {
+     "texture": 0,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    },
+    "_NormalMap": {
+     "texture": 15,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    }
+   },
+   "floats": {
+    "_BevelFlatness": 1.9,
+    "_BevelPixels": 5.6,
+    "_BumpScale": 1.0,
+    "_CenterAlpha": 0.0,
+    "_CharacterOpacity": 0.0,
+    "_ColorMask": 15.0,
+    "_Cutoff": 0.5,
+    "_DetailNormalMapScale": 1.0,
+    "_DstBlend": 0.0,
+    "_EdgeAlpha": 0.107,
+    "_GlossMapScale": 1.0,
+    "_Glossiness": 0.5,
+    "_GlossyReflections": 1.0,
+    "_Metallic": 0.0,
+    "_Mode": 0.0,
+    "_NormalStrength": 0.1,
+    "_OcclusionStrength": 1.0,
+    "_Parallax": 0.02,
+    "_Shininess": 121.0,
+    "_SmoothnessTextureChannel": 0.0,
+    "_SpecularHighlights": 1.0,
+    "_SrcBlend": 1.0,
+    "_Stencil": 0.0,
+    "_StencilComp": 8.0,
+    "_StencilOp": 0.0,
+    "_StencilReadMask": 255.0,
+    "_StencilWriteMask": 255.0,
+    "_UVSec": 0.0,
+    "_UseUIAlphaClip": 0.0,
+    "_ZWrite": 1.0
+   },
+   "colors": {
+    "_Color": {
+     "r": 1.0,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_EdgeColor": {
+     "r": 0.160377,
+     "g": 0.160377,
+     "b": 0.160377,
+     "a": 1.0
+    },
+    "_EmissionColor": {
+     "r": 0.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "_LightPos": {
+     "r": 3.7,
+     "g": -3.32,
+     "b": 79.300003,
+     "a": 0.0
+    },
+    "_LightPos2": {
+     "r": -2.1,
+     "g": 4.43,
+     "b": 70.529999,
+     "a": 0.0
+    },
+    "_SpecularColor": {
+     "r": 0.938679,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_SpecularColor2": {
+     "r": 0.650943,
+     "g": 0.623309,
+     "b": 0.623309,
+     "a": 1.0
+    }
+   },
+   "keywords": [],
+   "renderQueue": -1
+  },
+  "10": {
+   "name": "PuzzlePiece_C5",
+   "shader": 38,
+   "texEnvs": {
+    "_CharacterTex": {
+     "texture": 12,
+     "scale": {
+      "x": 0.85,
+      "y": 1.05
+     },
+     "offset": {
+      "x": 0.12,
+      "y": 0.18
+     }
+    },
+    "_MainTex": {
+     "texture": 0,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    },
+    "_NormalMap": {
+     "texture": 15,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    }
+   },
+   "floats": {
+    "_BevelFlatness": 1.9,
+    "_BevelPixels": 5.6,
+    "_BumpScale": 1.0,
+    "_CenterAlpha": 0.0,
+    "_CharacterOpacity": 0.0,
+    "_ColorMask": 15.0,
+    "_Cutoff": 0.5,
+    "_DetailNormalMapScale": 1.0,
+    "_DstBlend": 0.0,
+    "_EdgeAlpha": 0.107,
+    "_GlossMapScale": 1.0,
+    "_Glossiness": 0.5,
+    "_GlossyReflections": 1.0,
+    "_Metallic": 0.0,
+    "_Mode": 0.0,
+    "_NormalStrength": 0.1,
+    "_OcclusionStrength": 1.0,
+    "_Parallax": 0.02,
+    "_Shininess": 121.0,
+    "_SmoothnessTextureChannel": 0.0,
+    "_SpecularHighlights": 1.0,
+    "_SrcBlend": 1.0,
+    "_Stencil": 0.0,
+    "_StencilComp": 8.0,
+    "_StencilOp": 0.0,
+    "_StencilReadMask": 255.0,
+    "_StencilWriteMask": 255.0,
+    "_UVSec": 0.0,
+    "_UseUIAlphaClip": 0.0,
+    "_ZWrite": 1.0
+   },
+   "colors": {
+    "_Color": {
+     "r": 1.0,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_EdgeColor": {
+     "r": 0.160377,
+     "g": 0.160377,
+     "b": 0.160377,
+     "a": 1.0
+    },
+    "_EmissionColor": {
+     "r": 0.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "_LightPos": {
+     "r": 3.7,
+     "g": -3.32,
+     "b": 79.300003,
+     "a": 0.0
+    },
+    "_LightPos2": {
+     "r": -2.1,
+     "g": 4.43,
+     "b": 70.529999,
+     "a": 0.0
+    },
+    "_SpecularColor": {
+     "r": 0.938679,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_SpecularColor2": {
+     "r": 0.650943,
+     "g": 0.623309,
+     "b": 0.623309,
+     "a": 1.0
+    }
+   },
+   "keywords": [],
+   "renderQueue": -1
+  },
+  "11": {
+   "name": "PuzzlePiece_C6",
+   "shader": 38,
+   "texEnvs": {
+    "_CharacterTex": {
+     "texture": 14,
+     "scale": {
+      "x": 1.0,
+      "y": 0.66
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.31
+     }
+    },
+    "_MainTex": {
+     "texture": 0,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    },
+    "_NormalMap": {
+     "texture": 15,
+     "scale": {
+      "x": 1.0,
+      "y": 1.0
+     },
+     "offset": {
+      "x": 0.0,
+      "y": 0.0
+     }
+    }
+   },
+   "floats": {
+    "_BevelFlatness": 1.9,
+    "_BevelPixels": 5.6,
+    "_BumpScale": 1.0,
+    "_CenterAlpha": 0.0,
+    "_CharacterOpacity": 0.0,
+    "_ColorMask": 15.0,
+    "_Cutoff": 0.5,
+    "_DetailNormalMapScale": 1.0,
+    "_DstBlend": 0.0,
+    "_EdgeAlpha": 0.107,
+    "_GlossMapScale": 1.0,
+    "_Glossiness": 0.5,
+    "_GlossyReflections": 1.0,
+    "_Metallic": 0.0,
+    "_Mode": 0.0,
+    "_NormalStrength": 0.1,
+    "_OcclusionStrength": 1.0,
+    "_Parallax": 0.02,
+    "_Shininess": 121.0,
+    "_SmoothnessTextureChannel": 0.0,
+    "_SpecularHighlights": 1.0,
+    "_SrcBlend": 1.0,
+    "_Stencil": 0.0,
+    "_StencilComp": 8.0,
+    "_StencilOp": 0.0,
+    "_StencilReadMask": 255.0,
+    "_StencilWriteMask": 255.0,
+    "_UVSec": 0.0,
+    "_UseUIAlphaClip": 0.0,
+    "_ZWrite": 1.0
+   },
+   "colors": {
+    "_Color": {
+     "r": 1.0,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_EdgeColor": {
+     "r": 0.160377,
+     "g": 0.160377,
+     "b": 0.160377,
+     "a": 1.0
+    },
+    "_EmissionColor": {
+     "r": 0.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "_LightPos": {
+     "r": 3.7,
+     "g": -3.32,
+     "b": 79.300003,
+     "a": 0.0
+    },
+    "_LightPos2": {
+     "r": -2.1,
+     "g": 4.43,
+     "b": 70.529999,
+     "a": 0.0
+    },
+    "_SpecularColor": {
+     "r": 0.938679,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "_SpecularColor2": {
+     "r": 0.650943,
+     "g": 0.623309,
+     "b": 0.623309,
+     "a": 1.0
+    }
+   },
+   "keywords": [],
+   "renderQueue": -1
+  }
+ },
+ "clips": {
+  "41": {
+   "name": "PopupHide",
+   "length": 0.0,
+   "floatCurves": [],
+   "sampleRate": 60.0
+  },
+  "42": {
+   "name": "PopupShow",
+   "length": 2.5,
+   "floatCurves": [],
+   "sampleRate": 60.0
+  }
+ },
+ "monos": {
+  "65": {
+   "go": 0,
+   "rawSize": 96,
+   "raw": "0000000000000000000000000100000001000000be000000000000001c000000436861707465723950757a7a6c654c6576656c7353657474696e677301000000110000004200000000000000000000000000803f0000803f000000000000803f",
+   "script": {
+    "class": "Chapter9LevelsSettings",
+    "namespace": "Phigros2.Chapter9"
+   }
+  },
+  "66": {
+   "go": 0,
+   "rawSize": 116,
+   "raw": "00000000000000000000000001000000010000003b020000000000001b000000436861707465723950757a7a6c65426c6f6f6d53657474696e677300010000000900000001000000000000000000803fb81e053e030000000000803f9a99993f0000803f0000803f0000803f000000000000803e",
+   "script": {
+    "class": "BloomSettings",
+    "namespace": ""
+   }
+  },
+  "67": {
+   "go": 0,
+   "rawSize": 264,
+   "raw": "0000000000000000000000000100000001000000bf050000000000001f000000436861707465723950757a7a6c65476c69746368446f6753657474696e67730001000000050000000100000000000000000030415c8fa23f0000803fe17a943e8fc2f53c00000000000000000000803fc976be3db81e853e00000000000000000ad7233e7b14ae3e9a996940000000000000000000000000000000007b148a418fc2154085ebd13e85ebd13e1f85eb3eec51783f0000803fa8c60b3f4de64d3f0000803fec73c83e4ce24c3f0000803f0000803f3f351e3f0600000001000000000000000b00000001000000000000000e0000000100000000000000070000000100000000000000",
+   "script": {
+    "class": "GlitchDogSettings",
+    "namespace": ""
+   }
+  },
+  "68": {
+   "go": 0,
+   "rawSize": 132,
+   "raw": "000000000000000000000000010000000100000046020000000000001c000000436861707465723950757a7a6c65476c6974636853657474696e677301000000080000000100000000000000000000000300000001000000000000000000803f0000803f0000803f0000803f0000803f0000803f0000803f0000803f0000803f01000000",
+   "script": {
+    "class": "GlitchSettings",
+    "namespace": ""
+   }
+  },
+  "69": {
+   "go": 0,
+   "rawSize": 112,
+   "raw": "0000000000000000000000000100000001000000930100000000000024000000436861707465723950757a7a6c654c656e73446973746f7274696f6e53657474696e6773010000000c00000001000000000000000000003f0000003f000043439a994342000000000000a04000000000",
+   "script": {
+    "class": "LensDistortionSettings",
+    "namespace": ""
+   }
+  },
+  "70": {
+   "go": 0,
+   "rawSize": 108,
+   "raw": "0000000000000000000000000100000001000000a50200000000000024000000436861707465723950757a7a6c6553696d706c655669676e6574746553657474696e6773010000000d00000001000000000000000000003f0000003f6abcf43ecdcc0c3f0000803f00000000",
+   "script": {
+    "class": "SimpleVignetteSettings",
+    "namespace": ""
+   }
+  },
+  "71": {
+   "go": 0,
+   "rawSize": 272,
+   "raw": "0000000000000000000000000100000001000000e202000000000000140000004368617074657239506861736532436f6e6669670300000010000000e3838fe383862e724e4672756d732e3001000000190000004c6576656c4d6f642f486174654c6576656c456666656374730000001f000000446573756c746f72795369676e616c732e746563686e6f706c616e65742e300001000000250000004c6576656c4d6f642f446573756c746f72795369676e616c734c6576656c45666665637473000000220000004d6573736167652ee3818fe3828be381b6e381a3e38193e381a1e38283e382932e300000010000001c0000004c6576656c4d6f642f4d6573736167654c6576656c45666665637473",
+   "script": {
+    "class": "Chapter9Phase2Config",
+    "namespace": "Phigros2.Chapter9.Phase2"
+   }
+  }
+ },
+ "misc": {
+  "shaders": {
+   "36": {
+    "name": "",
+    "parsed": true
+   },
+   "37": {
+    "name": "",
+    "parsed": true
+   },
+   "38": {
+    "name": "",
+    "parsed": true
+   },
+   "39": {
+    "name": "",
+    "parsed": true
+   },
+   "40": {
+    "name": "",
+    "parsed": true
+   }
+  }
+ }
+}

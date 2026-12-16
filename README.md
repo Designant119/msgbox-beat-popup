@@ -6,60 +6,33 @@ Windows 原生 MessageBox 卡点弹窗。一首歌放多久，屏幕就炸多久
 
 ## ハテ 拼图解锁（`hate_puzzle.py`）
 
-把 Ch.9 Phase 2 的拼图彩蛋搬成一个独立窗口程序，流程照游戏原版走。
-画布按 1280×720 建，所有坐标、尺寸、锚点直接取自 `level35` 里 `Gate` / `_Targets` / `Pieces` / `PopupCanvas` 的 RectTransform 值（Unity 1920×1080 乘 2/3）：
+Ch.9 Phase 2 的拼图彩蛋，独立窗口程序。**画面、动画、交互不再照录屏调参**，全部按游戏本体还原：
 
-1. 六块残片散在四周，孤零零一块门框立在中间，点残片响 `SelectPieceSE`
-2. 拖到自己的凹槽附近松手，吸附，响 `PlacePieceSE`，角色按 `C1..C6` 的遮罩一点点浮现
-   （这六张是 Alpha8，叠起来正好是角色剪影，不是按碎片形状切的）
-3. 放错不罚，残片自己滑回原位，不弹任何提示、不出声（吸附半径 40，取自 prefab 里
-   `Chapter9PuzzlePiece` 的字段，比"看着差不多"要紧得多）
-4. 最后一块落位响 `PlaceLastPieceSE`，门框亮度拉满并开始脉动
-5. 点门才弹窗（原版 `Gate` 上的按钮绑 `ShowPopup`，不是自动弹），响 `ShowPopupSE`。
-   `PopupShow` 这个 clip 里挂了个 2.5 秒的动画事件 `EnableBlockRaycasts`，
-   所以窗口是慢慢浮上来的，前 2.5 秒按钮点不动；关窗是 0.25 秒淡出
-6. 窗里标题「警告」，正文「迈出这一步，就再也不能反悔了。」「要继续吗？」，
-   按钮左「否」右「是」，底部另挂 `Warnings` 三条：内容警告 / 可能令人不适的图像·声音 /
-   点「是」后可以选择放置 3 分钟跳过，或不影响后续流程
-7. 点「是」走 `ConfirmNextStage`：故障音 + RGB 错位 + 粒子，糊出故障字和整屏曲绘，之后环境音循环
-8. 点「否」走 `ClosePopup`：窗关掉，人留在拼图界面，门还能再点，程序不退出
+- `hate_truth/glcore.py`：读取 `level35` 场景节点 / 材质 / 贴图（含 4 张 HDR 强度图），用 GL 跑游戏原版 5 个 shader
+  （`BakedMosaicPuzzle` 拼图底纹、`PuzzlePiece` 碎片、`GateHL` 门洞光、`DoorFinished` 拼完的门、`HateParticle`）。
+- `hate_truth/post.py`：照反编译 shader 复刻后处理链：GlitchDog → Bloom → LensDistortion → Glitch → SimpleVignette → Levels；
+  GlitchDog 的极坐标 (r, angle) 采样、`_DisplaceStrength×0.1`、`_Time=(t/20,t,2t,3t)` 等按 IL2CPP 反汇编逐项对齐。
+- `hate_truth/game.py`：逐条照 `Chapter9PuzzlePiece` / `Chapter9PuzzleControl` / `TweenInfo` / `TweenOneShotControl`
+  反汇编写的状态机：拖拽、40 单位吸附阈值、0.2s 吸附 / 0.4s 弹回曲线、ShowCharacter 逐片显影、
+  落位闪光（HL 1→0）、最后一块落位后 Final 面板 3.5s 淡入 + HL 3s 曲线 + 1.5s 后开始的故障化后处理过渡
+  （glitchMapBrightness 0→1、vignette radius .55→.35、bloom brightness 1→0），3.5s 后 `blocksRaycasts=true` 门才可点。
+
+点门之后的弹窗与故障段暂时由 `hate_puzzle_legacy.py` 的旧流程接下（弹窗是运行时实例化的预制体，
+不在 `level35` 里），其余拼图阶段不再使用旧手调渲染。
 
 ### 怎么玩
 
-**拼完直接进歌**：`python hate_puzzle.py`。拼图那块走完（吸齐六块 → 点门 → 「是」→
-3.4 秒故障音）窗口自己关掉，接着把 `popup.py` 拉起来，歌从头放。想只玩拼图不进歌，加
-`--no-song`。
-
-
-```
-python hate_puzzle.py            # 开窗，直接拖
-python hate_puzzle.py --selftest # 不开窗，把鼠标事件喂给状态机，跑一遍全流程
-```
-
-无边框置顶窗口，`Esc` 退出。六块残片从画外拖进门里，松手离槽够近就吸附，不够近自己滑回去；
-拼满门才亮，点门弹警告窗，「否」关窗接着拼，「是」进故障段。
-
-### 这几条是怎么验出来的
-
-用 [REA](https://github.com/morluto/rea)（`rea inspect-il2cpp-metadata`）把
-`global-metadata.dat` 加 `libil2cpp.so` 链起来，8.8 万个方法里 74921 个拿到了代码地址，
-拼图那三个类的方法全有名字有地址；再用场景里 `Button` 的 UnityEvent 反查绑定：
-
-- `Gate` → `Chapter9PuzzlePopupControl.ShowPopup`（所以是点门才弹）
-- `Yes` → `Chapter9PuzzleControl.ConfirmNextStage`
-- `No` → `Chapter9PuzzlePopupControl.ClosePopup`，它最后只调 `CanvasGroup.set_blocksRaycasts(false)`
-- `Chapter9PuzzlePiece.TryEndDrag` 里，距离超了吸附半径就直接把位置写回托盘原位，没有任何音效和提示
-
-文案、按钮文字、六个音效、弹窗底板、按钮底板、按钮描边、拼图遮罩、剪影、故障字、曲绘，
-全部是游戏里的原件，一个字没编。
-
 ```bash
-python hate_puzzle.py                    # Windows：真窗，可以真拖
-python hate_puzzle.py --preview frames   # 任何系统：整段流程渲成帧，配 ffmpeg 就能出视频
+python hate_puzzle.py            # 开窗，直接拖
+python hate_puzzle.py --selftest # 不开窗，把鼠标事件喂给状态机跑全流程
+python hate_puzzle.py --preview frames --fps 12 --seconds 17   # 导帧（自动模拟拖拽+点门）
 ```
 
-`--preview` 不用 Windows，也不弹窗，只出图，方便先看效果。
+无边框置顶窗口，`Esc` 退出。六块残片拖到凹槽附近松手就吸附；放错自己弹回原位，没有惩罚。
+拼满后 Final 面板淡入、门烧起来，3.5 秒后点门弹警告窗；「否」关窗接着留在拼图界面，「是」进故障段并交接主程序。
+`--no-song` 可以只玩拼图不拉起 `popup.py`。
 
+说明：`hate_truth/data/` 是 `level35` / 材质 / 贴图 / 音效的真值数据副本（约 68 MB），程序运行不依赖安装包目录。
 
 ## 文件
 
@@ -69,7 +42,9 @@ python hate_puzzle.py --preview frames   # 任何系统：整段流程渲成帧�
 | `tint.py` | 整屏染色层：按音符上色、按鼓点亮 |
 | `spark.py` | 冲击波 + 火星 + 暗角层，按鼓点画环和粒子 |
 | `fx.py` | 整屏扭曲层（备选，`FX_MODE="warp"`，要 numpy） |
-| `hate_puzzle.py` | ハテ 拼图解锁弹窗，流程照游戏原版复刻 |
+| `hate_puzzle.py` | ハテ 拼图解锁入口：窗口 / 音效 / 预览 / 自测 |
+| `hate_truth/` | 拼图阶段真值引擎：场景 GL 渲染、后处理链、玩法状态机与数据 |
+| `hate_puzzle_legacy.py` | 旧版入口，仅暂时承接点门后的弹窗/故障段 |
 | `extract_beats.py` | 从 `chart.json` 扒节奏点，生成 `beats.py` |
 | `beats.py` | 节奏点列表（3366 个时间点 + 每个点的音符类型） |
 | `subtitles.txt` | 旁白字幕，`秒|正文`，可选 |

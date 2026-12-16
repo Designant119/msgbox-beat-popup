@@ -1,0 +1,3185 @@
+{
+ "170": {
+  "class": "Button",
+  "values": {
+   "navigation": {
+    "mode": 0,
+    "wrapAround": false,
+    "up": [
+     0,
+     0
+    ],
+    "down": [
+     0,
+     0
+    ],
+    "left": [
+     0,
+     0
+    ],
+    "right": [
+     0,
+     0
+    ]
+   },
+   "transition": 0,
+   "colors": {
+    "normal": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "highlighted": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "pressed": [
+     0.784314,
+     0.784314,
+     0.784314,
+     1.0
+    ],
+    "selected": [
+     0.960784,
+     0.960784,
+     0.960784,
+     1.0
+    ],
+    "disabled": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "colorMultiplier": 1.0,
+    "fadeDuration": 0.1
+   },
+   "spriteState": {
+    "highlighted": [
+     0,
+     0
+    ],
+    "pressed": [
+     0,
+     0
+    ],
+    "selected": [
+     0,
+     0
+    ],
+    "disabled": [
+     0,
+     0
+    ]
+   },
+   "animationTriggers": {
+    "normal": "Normal",
+    "highlighted": "Highlighted",
+    "pressed": "Pressed",
+    "selected": "Selected",
+    "disabled": "Disabled"
+   },
+   "interactable": true,
+   "targetGraphic": [
+    0,
+    171
+   ],
+   "onClick": [
+    {
+     "target": [
+      0,
+      198
+     ],
+     "type": "Chapter9PuzzlePopupControl, Assembly-CSharp",
+     "method": "ShowPopup",
+     "mode": 1,
+     "objArg": [
+      0,
+      0
+     ],
+     "objArgType": "UnityEngine.Object, UnityEngine",
+     "intArg": 0,
+     "floatArg": 0.0,
+     "strArg": "",
+     "boolArg": false,
+     "state": 2
+    }
+   ]
+  },
+  "rawSize": 460
+ },
+ "171": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    61
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "172": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": false,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": false,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    55
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "173": {
+  "class": "TweenInfo",
+  "values": {
+   "tweenType": 5,
+   "targetComponent": [
+    0,
+    183
+   ],
+   "duration": 3.0,
+   "delay": 0.0,
+   "easeType": 15,
+   "curve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 0.251262,
+      "out": 0.251262,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 1.0
+     },
+     {
+      "t": 0.6,
+      "v": 2.857143,
+      "in": 0.0,
+      "out": 0.0,
+      "wm": 3,
+      "iw": 0.333333,
+      "ow": 0.333333
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": -0.005375,
+      "out": -0.005375,
+      "wm": 1,
+      "iw": 0.65822,
+      "ow": 0.333333
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "start": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "target": [
+    0.35,
+    0.0,
+    0.0
+   ],
+   "startColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "targetColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "autoPlay": false,
+   "useOnStart": false,
+   "useOnComplete": false,
+   "onStart": [],
+   "onComplete": [],
+   "nowTime": 0.0,
+   "isOver": true
+  },
+  "rawSize": 244
+ },
+ "174": {
+  "class": "TweenInfo",
+  "values": {
+   "tweenType": 5,
+   "targetComponent": [
+    0,
+    183
+   ],
+   "duration": 0.0,
+   "delay": 0.0,
+   "easeType": 0,
+   "curve": {
+    "keys": [],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "start": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "startColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "targetColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "autoPlay": false,
+   "useOnStart": false,
+   "useOnComplete": false,
+   "onStart": [],
+   "onComplete": [],
+   "nowTime": 0.0,
+   "isOver": true
+  },
+  "rawSize": 160
+ },
+ "175": {
+  "class": "TweenOneShootControl",
+  "values": {
+   "autoPlay": false
+  },
+  "rawSize": 36
+ },
+ "177": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    59
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "178": {
+  "class": "RawImage",
+  "values": {
+   "material": [
+    2,
+    2
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": false,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "texture": [
+    4,
+    2
+   ],
+   "uvRect": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ]
+  },
+  "rawSize": 116
+ },
+ "179": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    63
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "180": {
+  "class": "TweenInfo",
+  "values": {
+   "tweenType": 5,
+   "targetComponent": [
+    0,
+    183
+   ],
+   "duration": 1.0,
+   "delay": 0.0,
+   "easeType": 15,
+   "curve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 0.331175,
+      "out": 0.331175,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.6267
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.206538,
+      "out": 0.206538,
+      "wm": 1,
+      "iw": 0.959209,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "start": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "startColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "targetColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "autoPlay": false,
+   "useOnStart": false,
+   "useOnComplete": false,
+   "onStart": [],
+   "onComplete": [],
+   "nowTime": 0.0,
+   "isOver": true
+  },
+  "rawSize": 216
+ },
+ "181": {
+  "class": "TweenInfo",
+  "values": {
+   "tweenType": 5,
+   "targetComponent": [
+    0,
+    183
+   ],
+   "duration": 0.0,
+   "delay": 0.0,
+   "easeType": 0,
+   "curve": {
+    "keys": [],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "start": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "target": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "startColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "targetColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "autoPlay": false,
+   "useOnStart": false,
+   "useOnComplete": false,
+   "onStart": [],
+   "onComplete": [],
+   "nowTime": 0.0,
+   "isOver": true
+  },
+  "rawSize": 160
+ },
+ "182": {
+  "class": "TweenOneShootControl",
+  "values": {
+   "autoPlay": false
+  },
+  "rawSize": 36
+ },
+ "183": {
+  "class": "Image",
+  "values": {
+   "material": [
+    2,
+    4
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    0.0
+   ],
+   "raycastTarget": false,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    64
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "184": {
+  "class": "LensDistortionGraphicRaycaster",
+  "values": {
+   "ignoreReversedGraphics": true,
+   "blockingObjects": 0,
+   "blockingMask": 524087,
+   "lensDistortion": [
+    2,
+    69
+   ]
+  },
+  "rawSize": 56
+ },
+ "185": {
+  "class": "CanvasScaler",
+  "values": {
+   "uiScaleMode": 1,
+   "referencePixelsPerUnit": 100.0,
+   "scaleFactor": 1.0,
+   "referenceResolution": [
+    1920.0,
+    1080.0
+   ],
+   "screenMatchMode": 1,
+   "matchWidthOrHeight": 0.0,
+   "physicalUnit": 3,
+   "fallbackScreenDPI": 96.0,
+   "defaultSpriteDPI": 96.0,
+   "dynamicPixelsPerUnit": 1.0,
+   "presetInfoIsWorld": false
+  },
+  "rawSize": 80
+ },
+ "186": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    52
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "187": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    60
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "188": {
+  "class": "TweenInfo",
+  "values": {
+   "tweenType": 6,
+   "targetComponent": [
+    0,
+    163
+   ],
+   "duration": 3.5,
+   "delay": 0.0,
+   "easeType": 15,
+   "curve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": -0.0,
+      "out": -0.0,
+      "wm": 3,
+      "iw": 0.0,
+      "ow": 0.549191
+     },
+     {
+      "t": 0.699629,
+      "v": 1.0,
+      "in": 0.0,
+      "out": 0.0,
+      "wm": 3,
+      "iw": 0.444634,
+      "ow": 0.0
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.0,
+      "out": 0.0,
+      "wm": 0,
+      "iw": 0.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "start": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "target": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "startColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "targetColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "autoPlay": false,
+   "useOnStart": false,
+   "useOnComplete": true,
+   "onStart": [],
+   "onComplete": [
+    {
+     "target": [
+      0,
+      163
+     ],
+     "type": "UnityEngine.CanvasGroup, UnityEngine",
+     "method": "set_blocksRaycasts",
+     "mode": 6,
+     "objArg": [
+      0,
+      0
+     ],
+     "objArgType": "UnityEngine.Object, UnityEngine",
+     "intArg": 0,
+     "floatArg": 0.0,
+     "strArg": "",
+     "boolArg": true,
+     "state": 2
+    }
+   ],
+   "nowTime": 0.0,
+   "isOver": true
+  },
+  "rawSize": 392
+ },
+ "189": {
+  "class": "TweenOneShootControl",
+  "values": {
+   "autoPlay": false
+  },
+  "rawSize": 36
+ },
+ "190": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    54
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "191": {
+  "class": "TweenInfo",
+  "values": {
+   "tweenType": 6,
+   "targetComponent": [
+    0,
+    164
+   ],
+   "duration": 0.5,
+   "delay": 0.0,
+   "easeType": 0,
+   "curve": {
+    "keys": [],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "start": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "startColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "targetColor": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "autoPlay": false,
+   "useOnStart": false,
+   "useOnComplete": false,
+   "onStart": [],
+   "onComplete": [],
+   "nowTime": 0.0,
+   "isOver": true
+  },
+  "rawSize": 160
+ },
+ "192": {
+  "class": "PostProcessingManager",
+  "values": {
+   "postEffects": [
+    [
+     2,
+     67
+    ],
+    [
+     2,
+     66
+    ],
+    [
+     2,
+     69
+    ],
+    [
+     2,
+     68
+    ],
+    [
+     2,
+     70
+    ],
+    [
+     2,
+     65
+    ]
+   ]
+  },
+  "rawSize": 108
+ },
+ "193": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    56
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "194": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    62
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "195": {
+  "class": "Image",
+  "values": {
+   "material": [
+    2,
+    3
+   ],
+   "color": [
+    0.518,
+    1.0,
+    0.841367,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    0,
+    0
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "196": {
+  "class": "Chapter9PuzzleControl",
+  "values": {
+   "config": [
+    2,
+    71
+   ],
+   "puzzlePieces": [
+    [
+     0,
+     215
+    ],
+    [
+     0,
+     213
+    ],
+    [
+     0,
+     212
+    ],
+    [
+     0,
+     217
+    ],
+    [
+     0,
+     214
+    ],
+    [
+     0,
+     216
+    ]
+   ],
+   "pieceCompletedTween": [
+    0,
+    182
+   ],
+   "pieceAllCompleteTween": [
+    0,
+    175
+   ],
+   "glitchDogSettings": [
+    2,
+    67
+   ],
+   "bloom": [
+    2,
+    66
+   ],
+   "simpleVignette": [
+    2,
+    70
+   ],
+   "completePostEffectCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 0.117417,
+      "out": 0.117417,
+      "wm": 0,
+      "iw": 0.0,
+      "ow": 0.080346
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 2.385024,
+      "out": 2.385024,
+      "wm": 0,
+      "iw": 0.034611,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "whiteoutLevels": [
+    2,
+    65
+   ],
+   "popupExposureInCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 0.007434,
+      "out": 0.007434,
+      "wm": 3,
+      "iw": 0.0,
+      "ow": 0.499157
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 7.407607,
+      "out": 7.407607,
+      "wm": 3,
+      "iw": 0.042027,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "popupExposureOutCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "leaveGlitchSettings": [
+    2,
+    68
+   ],
+   "leavePostEffectDuration": 3.3,
+   "leaveGlitchCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 0.0,
+      "out": 0.0,
+      "wm": 0,
+      "iw": 0.0,
+      "ow": 0.0
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 3.19478,
+      "out": 3.19478,
+      "wm": 0,
+      "iw": 0.02549,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "leaveVignetteCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 0.0,
+      "out": 0.0,
+      "wm": 0,
+      "iw": 0.0,
+      "ow": 0.0
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 3.19478,
+      "out": 3.19478,
+      "wm": 0,
+      "iw": 0.02549,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "leaveExposureCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 0.0,
+      "out": 0.0,
+      "wm": 0,
+      "iw": 0.0,
+      "ow": 0.0
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 3.19478,
+      "out": 3.19478,
+      "wm": 0,
+      "iw": 0.02549,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "showCompletePanelAnim": [
+    0,
+    188
+   ],
+   "hateParticles": [
+    0,
+    80
+   ],
+   "selectPieceSE": [
+    0,
+    70
+   ],
+   "placePieceSE": [
+    0,
+    71
+   ],
+   "placeLastPieceSE": [
+    0,
+    72
+   ],
+   "showPopupSE": [
+    0,
+    73
+   ],
+   "confirmGlitchSE": [
+    0,
+    74
+   ],
+   "completeAmbient": [
+    0,
+    75
+   ]
+  },
+  "rawSize": 736
+ },
+ "197": {
+  "class": "Text",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "fontData": {
+    "font": [
+     5,
+     50
+    ],
+    "fontSize": 28,
+    "fontStyle": 0,
+    "bestFit": false,
+    "minSize": 2,
+    "maxSize": 40,
+    "alignment": 4,
+    "alignByGeometry": false,
+    "richText": true,
+    "horizontalOverflow": 1,
+    "verticalOverflow": 1,
+    "lineSpacing": 1.0
+   },
+   "text": "否"
+  },
+  "rawSize": 152
+ },
+ "198": {
+  "class": "Chapter9PuzzlePopupControl",
+  "values": {
+   "puzzleControl": [
+    0,
+    196
+   ],
+   "animator": [
+    0,
+    76
+   ],
+   "selfCanvasGroup": [
+    0,
+    166
+   ],
+   "windowCanvasGroup": [
+    0,
+    165
+   ],
+   "titleText": [
+    0,
+    222
+   ],
+   "content1Text": [
+    0,
+    218
+   ],
+   "content2Text": [
+    0,
+    223
+   ],
+   "cancelText": [
+    0,
+    197
+   ],
+   "confirmText": [
+    0,
+    219
+   ],
+   "warningTitleText": [
+    0,
+    220
+   ],
+   "warningContent1Text": [
+    0,
+    200
+   ],
+   "warningContent2Text": [
+    0,
+    211
+   ],
+   "warningContent3Text": [
+    0,
+    228
+   ],
+   "warningOutTween": [
+    0,
+    191
+   ],
+   "textReplacementIntervalCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.4,
+      "in": -0.000715,
+      "out": -0.000715,
+      "wm": 3,
+      "iw": 0.0,
+      "ow": 0.439966
+     },
+     {
+      "t": 1.6,
+      "v": 0.05,
+      "in": -0.0,
+      "out": -0.0,
+      "wm": 3,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   }
+  },
+  "rawSize": 272
+ },
+ "199": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    51
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "200": {
+  "class": "Text",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    0.501961
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "fontData": {
+    "font": [
+     5,
+     50
+    ],
+    "fontSize": 19,
+    "fontStyle": 0,
+    "bestFit": false,
+    "minSize": 1,
+    "maxSize": 40,
+    "alignment": 7,
+    "alignByGeometry": false,
+    "richText": true,
+    "horizontalOverflow": 1,
+    "verticalOverflow": 1,
+    "lineSpacing": 1.0
+   },
+   "text": "接下来的内容包含可能令人不适的图像/声音内容。"
+  },
+  "rawSize": 216
+ },
+ "201": {
+  "class": "Image",
+  "values": {
+   "material": [
+    2,
+    9
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    62
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "202": {
+  "class": "Image",
+  "values": {
+   "material": [
+    2,
+    10
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    59
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "203": {
+  "class": "Image",
+  "values": {
+   "material": [
+    2,
+    11
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    60
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "204": {
+  "class": "Image",
+  "values": {
+   "material": [
+    2,
+    6
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    56
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "205": {
+  "class": "Image",
+  "values": {
+   "material": [
+    2,
+    7
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    54
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "206": {
+  "class": "Image",
+  "values": {
+   "material": [
+    2,
+    8
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    52
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "207": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    57
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "208": {
+  "class": "CanvasScaler",
+  "values": {
+   "uiScaleMode": 1,
+   "referencePixelsPerUnit": 100.0,
+   "scaleFactor": 1.0,
+   "referenceResolution": [
+    1920.0,
+    1080.0
+   ],
+   "screenMatchMode": 0,
+   "matchWidthOrHeight": 1.0,
+   "physicalUnit": 3,
+   "fallbackScreenDPI": 96.0,
+   "defaultSpriteDPI": 96.0,
+   "dynamicPixelsPerUnit": 1.0,
+   "presetInfoIsWorld": false
+  },
+  "rawSize": 80
+ },
+ "209": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    50
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "210": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    53
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "211": {
+  "class": "Text",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    0.501961
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "fontData": {
+    "font": [
+     5,
+     50
+    ],
+    "fontSize": 19,
+    "fontStyle": 0,
+    "bestFit": false,
+    "minSize": 1,
+    "maxSize": 40,
+    "alignment": 7,
+    "alignByGeometry": false,
+    "richText": true,
+    "horizontalOverflow": 1,
+    "verticalOverflow": 1,
+    "lineSpacing": 1.0
+   },
+   "text": "你可以选择点击“是”后将其放置3分钟，仍可跳过内容且不影响接下来的游戏进程。"
+  },
+  "rawSize": 260
+ },
+ "212": {
+  "class": "Chapter9PuzzlePiece",
+  "values": {
+   "rectTransform": [
+    0,
+    153
+   ],
+   "image": [
+    0,
+    206
+   ],
+   "puzzleControl": [
+    0,
+    196
+   ],
+   "target": [
+    0,
+    128
+   ],
+   "snapThreshold": 40.0,
+   "snapDuration": 0.2,
+   "snapCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "returnDuration": 0.4,
+   "returnCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "characterShowCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   }
+  },
+  "rawSize": 308
+ },
+ "213": {
+  "class": "Chapter9PuzzlePiece",
+  "values": {
+   "rectTransform": [
+    0,
+    152
+   ],
+   "image": [
+    0,
+    205
+   ],
+   "puzzleControl": [
+    0,
+    196
+   ],
+   "target": [
+    0,
+    133
+   ],
+   "snapThreshold": 40.0,
+   "snapDuration": 0.2,
+   "snapCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "returnDuration": 0.4,
+   "returnCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "characterShowCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   }
+  },
+  "rawSize": 308
+ },
+ "214": {
+  "class": "Chapter9PuzzlePiece",
+  "values": {
+   "rectTransform": [
+    0,
+    157
+   ],
+   "image": [
+    0,
+    202
+   ],
+   "puzzleControl": [
+    0,
+    196
+   ],
+   "target": [
+    0,
+    122
+   ],
+   "snapThreshold": 40.0,
+   "snapDuration": 0.2,
+   "snapCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "returnDuration": 0.4,
+   "returnCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "characterShowCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   }
+  },
+  "rawSize": 308
+ },
+ "215": {
+  "class": "Chapter9PuzzlePiece",
+  "values": {
+   "rectTransform": [
+    0,
+    155
+   ],
+   "image": [
+    0,
+    204
+   ],
+   "puzzleControl": [
+    0,
+    196
+   ],
+   "target": [
+    0,
+    135
+   ],
+   "snapThreshold": 40.0,
+   "snapDuration": 0.2,
+   "snapCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "returnDuration": 0.4,
+   "returnCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "characterShowCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 0.557025,
+      "out": 0.557025,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.567367
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": -0.004758,
+      "out": -0.004758,
+      "wm": 1,
+      "iw": 0.495674,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   }
+  },
+  "rawSize": 308
+ },
+ "216": {
+  "class": "Chapter9PuzzlePiece",
+  "values": {
+   "rectTransform": [
+    0,
+    156
+   ],
+   "image": [
+    0,
+    203
+   ],
+   "puzzleControl": [
+    0,
+    196
+   ],
+   "target": [
+    0,
+    129
+   ],
+   "snapThreshold": 40.0,
+   "snapDuration": 0.2,
+   "snapCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "returnDuration": 0.4,
+   "returnCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "characterShowCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   }
+  },
+  "rawSize": 308
+ },
+ "217": {
+  "class": "Chapter9PuzzlePiece",
+  "values": {
+   "rectTransform": [
+    0,
+    154
+   ],
+   "image": [
+    0,
+    201
+   ],
+   "puzzleControl": [
+    0,
+    196
+   ],
+   "target": [
+    0,
+    138
+   ],
+   "snapThreshold": 40.0,
+   "snapDuration": 0.2,
+   "snapCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "returnDuration": 0.4,
+   "returnCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   },
+   "characterShowCurve": {
+    "keys": [
+     {
+      "t": 0.0,
+      "v": 0.0,
+      "in": 1.009832,
+      "out": 1.009832,
+      "wm": 2,
+      "iw": 0.0,
+      "ow": 0.349073
+     },
+     {
+      "t": 1.0,
+      "v": 1.0,
+      "in": 0.001792,
+      "out": 0.001792,
+      "wm": 1,
+      "iw": 1.0,
+      "ow": 0.0
+     }
+    ],
+    "pre": 2,
+    "post": 2,
+    "rotationOrder": 4
+   }
+  },
+  "rawSize": 308
+ },
+ "218": {
+  "class": "Text",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "fontData": {
+    "font": [
+     5,
+     50
+    ],
+    "fontSize": 29,
+    "fontStyle": 0,
+    "bestFit": false,
+    "minSize": 2,
+    "maxSize": 60,
+    "alignment": 4,
+    "alignByGeometry": false,
+    "richText": true,
+    "horizontalOverflow": 1,
+    "verticalOverflow": 1,
+    "lineSpacing": 1.0
+   },
+   "text": "迈出这一步，就再也不能反悔了。"
+  },
+  "rawSize": 196
+ },
+ "219": {
+  "class": "Text",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "fontData": {
+    "font": [
+     5,
+     50
+    ],
+    "fontSize": 28,
+    "fontStyle": 0,
+    "bestFit": false,
+    "minSize": 2,
+    "maxSize": 40,
+    "alignment": 4,
+    "alignByGeometry": false,
+    "richText": true,
+    "horizontalOverflow": 1,
+    "verticalOverflow": 1,
+    "lineSpacing": 1.0
+   },
+   "text": "是"
+  },
+  "rawSize": 152
+ },
+ "220": {
+  "class": "Text",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    0.501961
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "fontData": {
+    "font": [
+     5,
+     50
+    ],
+    "fontSize": 29,
+    "fontStyle": 0,
+    "bestFit": false,
+    "minSize": 2,
+    "maxSize": 40,
+    "alignment": 7,
+    "alignByGeometry": false,
+    "richText": true,
+    "horizontalOverflow": 1,
+    "verticalOverflow": 1,
+    "lineSpacing": 1.0
+   },
+   "text": "内容警告"
+  },
+  "rawSize": 160
+ },
+ "221": {
+  "class": "Button",
+  "values": {
+   "navigation": {
+    "mode": 0,
+    "wrapAround": false,
+    "up": [
+     0,
+     0
+    ],
+    "down": [
+     0,
+     0
+    ],
+    "left": [
+     0,
+     0
+    ],
+    "right": [
+     0,
+     0
+    ]
+   },
+   "transition": 1,
+   "colors": {
+    "normal": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "highlighted": [
+     0.960784,
+     0.960784,
+     0.960784,
+     1.0
+    ],
+    "pressed": [
+     0.784314,
+     0.784314,
+     0.784314,
+     1.0
+    ],
+    "selected": [
+     0.960784,
+     0.960784,
+     0.960784,
+     1.0
+    ],
+    "disabled": [
+     0.784314,
+     0.784314,
+     0.784314,
+     0.501961
+    ],
+    "colorMultiplier": 1.0,
+    "fadeDuration": 0.1
+   },
+   "spriteState": {
+    "highlighted": [
+     0,
+     0
+    ],
+    "pressed": [
+     0,
+     0
+    ],
+    "selected": [
+     0,
+     0
+    ],
+    "disabled": [
+     0,
+     0
+    ]
+   },
+   "animationTriggers": {
+    "normal": "Normal",
+    "highlighted": "Highlighted",
+    "pressed": "Pressed",
+    "selected": "Selected",
+    "disabled": "Disabled"
+   },
+   "interactable": true,
+   "targetGraphic": [
+    0,
+    209
+   ],
+   "onClick": [
+    {
+     "target": [
+      0,
+      198
+     ],
+     "type": "Chapter9PuzzlePopupControl, Assembly-CSharp",
+     "method": "ClosePopup",
+     "mode": 1,
+     "objArg": [
+      0,
+      0
+     ],
+     "objArgType": "UnityEngine.Object, UnityEngine",
+     "intArg": 0,
+     "floatArg": 0.0,
+     "strArg": "",
+     "boolArg": false,
+     "state": 2
+    }
+   ]
+  },
+  "rawSize": 460
+ },
+ "222": {
+  "class": "Text",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "fontData": {
+    "font": [
+     5,
+     50
+    ],
+    "fontSize": 60,
+    "fontStyle": 0,
+    "bestFit": false,
+    "minSize": 6,
+    "maxSize": 60,
+    "alignment": 4,
+    "alignByGeometry": false,
+    "richText": true,
+    "horizontalOverflow": 1,
+    "verticalOverflow": 1,
+    "lineSpacing": 1.0
+   },
+   "text": "警告"
+  },
+  "rawSize": 156
+ },
+ "223": {
+  "class": "Text",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "fontData": {
+    "font": [
+     5,
+     50
+    ],
+    "fontSize": 29,
+    "fontStyle": 0,
+    "bestFit": false,
+    "minSize": 2,
+    "maxSize": 60,
+    "alignment": 4,
+    "alignByGeometry": false,
+    "richText": true,
+    "horizontalOverflow": 1,
+    "verticalOverflow": 1,
+    "lineSpacing": 1.0
+   },
+   "text": "要继续吗？"
+  },
+  "rawSize": 164
+ },
+ "224": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    0.0,
+    0.0,
+    0.0,
+    0.494118
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    0,
+    0
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "225": {
+  "class": "Button",
+  "values": {
+   "navigation": {
+    "mode": 0,
+    "wrapAround": false,
+    "up": [
+     0,
+     0
+    ],
+    "down": [
+     0,
+     0
+    ],
+    "left": [
+     0,
+     0
+    ],
+    "right": [
+     0,
+     0
+    ]
+   },
+   "transition": 1,
+   "colors": {
+    "normal": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "highlighted": [
+     0.960784,
+     0.960784,
+     0.960784,
+     1.0
+    ],
+    "pressed": [
+     0.784314,
+     0.784314,
+     0.784314,
+     1.0
+    ],
+    "selected": [
+     0.960784,
+     0.960784,
+     0.960784,
+     1.0
+    ],
+    "disabled": [
+     0.784314,
+     0.784314,
+     0.784314,
+     0.501961
+    ],
+    "colorMultiplier": 1.0,
+    "fadeDuration": 0.1
+   },
+   "spriteState": {
+    "highlighted": [
+     0,
+     0
+    ],
+    "pressed": [
+     0,
+     0
+    ],
+    "selected": [
+     0,
+     0
+    ],
+    "disabled": [
+     0,
+     0
+    ]
+   },
+   "animationTriggers": {
+    "normal": "Normal",
+    "highlighted": "Highlighted",
+    "pressed": "Pressed",
+    "selected": "Selected",
+    "disabled": "Disabled"
+   },
+   "interactable": true,
+   "targetGraphic": [
+    0,
+    199
+   ],
+   "onClick": [
+    {
+     "target": [
+      0,
+      196
+     ],
+     "type": "Chapter9PuzzleControl, Assembly-CSharp",
+     "method": "ConfirmNextStage",
+     "mode": 1,
+     "objArg": [
+      0,
+      0
+     ],
+     "objArgType": "UnityEngine.Object, UnityEngine",
+     "intArg": 0,
+     "floatArg": 0.0,
+     "strArg": "",
+     "boolArg": false,
+     "state": 2
+    },
+    {
+     "target": [
+      0,
+      198
+     ],
+     "type": "Chapter9PuzzlePopupControl, Assembly-CSharp",
+     "method": "StartTextReplacement",
+     "mode": 1,
+     "objArg": [
+      0,
+      0
+     ],
+     "objArgType": "UnityEngine.Object, UnityEngine",
+     "intArg": 0,
+     "floatArg": 0.0,
+     "strArg": "",
+     "boolArg": false,
+     "state": 2
+    }
+   ]
+  },
+  "rawSize": 616
+ },
+ "226": {
+  "class": "TrueShadow",
+  "values": {
+   "size": 12.0,
+   "spread": 0.5,
+   "offsetAngle": 90.0,
+   "offsetDistance": 0.0,
+   "offset": [
+    0.0,
+    -0.0
+   ],
+   "color": [
+    1.0,
+    0.411765,
+    0.411765,
+    1.0
+   ],
+   "inset": false,
+   "blendMode": 0,
+   "useCasterAlpha": true,
+   "ignoreCasterColor": false,
+   "colorBleedMode": 0,
+   "shadowAsSibling": false,
+   "cutout": false,
+   "baked": false,
+   "modifiedFromInspector": false,
+   "bakedShadows": []
+  },
+  "rawSize": 112
+ },
+ "227": {
+  "class": "LensDistortionGraphicRaycaster",
+  "values": {
+   "ignoreReversedGraphics": true,
+   "blockingObjects": 0,
+   "blockingMask": 524087,
+   "lensDistortion": [
+    2,
+    69
+   ]
+  },
+  "rawSize": 56
+ },
+ "228": {
+  "class": "Text",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    0.501961
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "fontData": {
+    "font": [
+     5,
+     50
+    ],
+    "fontSize": 19,
+    "fontStyle": 0,
+    "bestFit": false,
+    "minSize": 1,
+    "maxSize": 40,
+    "alignment": 7,
+    "alignByGeometry": false,
+    "richText": true,
+    "horizontalOverflow": 1,
+    "verticalOverflow": 1,
+    "lineSpacing": 1.0
+   },
+   "text": "点击“是”后游戏将继续。"
+  },
+  "rawSize": 184
+ },
+ "229": {
+  "class": "Image",
+  "values": {
+   "material": [
+    0,
+    0
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "raycastTarget": true,
+   "raycastPadding": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "maskable": true,
+   "onCullStateChanged": [],
+   "sprite": [
+    2,
+    58
+   ],
+   "type": 0,
+   "preserveAspect": false,
+   "fillCenter": true,
+   "fillMethod": 4,
+   "fillAmount": 1.0,
+   "fillClockwise": true,
+   "fillOrigin": 0,
+   "useSpriteMesh": false,
+   "pixelsPerUnitMultiplier": 1.0
+  },
+  "rawSize": 136
+ },
+ "230": {
+  "class": "TrueShadow",
+  "values": {
+   "size": 12.0,
+   "spread": 0.5,
+   "offsetAngle": 90.0,
+   "offsetDistance": 0.0,
+   "offset": [
+    0.0,
+    -0.0
+   ],
+   "color": [
+    1.0,
+    0.411765,
+    0.411765,
+    1.0
+   ],
+   "inset": false,
+   "blendMode": 0,
+   "useCasterAlpha": true,
+   "ignoreCasterColor": false,
+   "colorBleedMode": 0,
+   "shadowAsSibling": false,
+   "cutout": false,
+   "baked": false,
+   "modifiedFromInspector": false,
+   "bakedShadows": []
+  },
+  "rawSize": 112
+ },
+ "231": {
+  "class": "TrueShadow",
+  "values": {
+   "size": 26.0,
+   "spread": 0.5,
+   "offsetAngle": 90.0,
+   "offsetDistance": 0.0,
+   "offset": [
+    0.0,
+    -0.0
+   ],
+   "color": [
+    1.0,
+    0.411765,
+    0.411765,
+    1.0
+   ],
+   "inset": false,
+   "blendMode": 0,
+   "useCasterAlpha": true,
+   "ignoreCasterColor": false,
+   "colorBleedMode": 0,
+   "shadowAsSibling": false,
+   "cutout": false,
+   "baked": false,
+   "modifiedFromInspector": false,
+   "bakedShadows": []
+  },
+  "rawSize": 112
+ }
+}

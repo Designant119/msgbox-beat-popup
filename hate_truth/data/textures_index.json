@@ -1,0 +1,651 @@
+{
+ "35:12": {
+  "name": "C5",
+  "file": "C5_35_12.png",
+  "size": [
+   1024,
+   1024
+  ],
+  "mode": "RGBA"
+ },
+ "35:13": {
+  "name": "C2",
+  "file": "C2_35_13.png",
+  "size": [
+   1024,
+   1024
+  ],
+  "mode": "RGBA"
+ },
+ "35:14": {
+  "name": "C6",
+  "file": "C6_35_14.png",
+  "size": [
+   1024,
+   1024
+  ],
+  "mode": "RGBA"
+ },
+ "35:15": {
+  "name": "Bump",
+  "file": "Bump_35_15.png",
+  "size": [
+   1024,
+   1024
+  ],
+  "mode": "RGBA"
+ },
+ "35:16": {
+  "name": "P3",
+  "file": "P3_35_16.png",
+  "size": [
+   280,
+   320
+  ],
+  "mode": "RGBA"
+ },
+ "35:17": {
+  "name": "PopupBG1",
+  "file": "PopupBG1_35_17.png",
+  "size": [
+   1920,
+   595
+  ],
+  "mode": "RGBA"
+ },
+ "35:18": {
+  "name": "P2",
+  "file": "P2_35_18.png",
+  "size": [
+   216,
+   330
+  ],
+  "mode": "RGBA"
+ },
+ "35:19": {
+  "name": "C3",
+  "file": "C3_35_19.png",
+  "size": [
+   1024,
+   1024
+  ],
+  "mode": "RGBA"
+ },
+ "35:20": {
+  "name": "ScreenLight",
+  "file": "ScreenLight_35_20.png",
+  "size": [
+   2048,
+   722
+  ],
+  "mode": "RGBA"
+ },
+ "35:21": {
+  "name": "P1",
+  "file": "P1_35_21.png",
+  "size": [
+   362,
+   125
+  ],
+  "mode": "RGBA"
+ },
+ "35:22": {
+  "name": "PopupBG0",
+  "file": "PopupBG0_35_22.png",
+  "size": [
+   1,
+   994
+  ],
+  "mode": "RGBA"
+ },
+ "35:23": {
+  "name": "C1",
+  "file": "C1_35_23.png",
+  "size": [
+   1024,
+   1024
+  ],
+  "mode": "RGBA"
+ },
+ "35:24": {
+  "name": "PopupButtonBGLine",
+  "file": "PopupButtonBGLine_35_24.png",
+  "size": [
+   1920,
+   79
+  ],
+  "mode": "RGBA"
+ },
+ "35:25": {
+  "name": "P5",
+  "file": "P5_35_25.png",
+  "size": [
+   247,
+   354
+  ],
+  "mode": "RGBA"
+ },
+ "35:26": {
+  "name": "P6",
+  "file": "P6_35_26.png",
+  "size": [
+   236,
+   164
+  ],
+  "mode": "RGBA"
+ },
+ "35:27": {
+  "name": "DoorNormal",
+  "npy": "DoorNormal_35_27.npy",
+  "size": [
+   1024,
+   1024
+  ],
+  "fmt": 20,
+  "hdr": true,
+  "min": 0.29263752698898315,
+  "max": 0.9772030115127563
+ },
+ "35:28": {
+  "name": "Gate_F",
+  "npy": "Gate_F_35_28.npy",
+  "size": [
+   2048,
+   1365
+  ],
+  "fmt": 17,
+  "hdr": true,
+  "min": 0.0,
+  "max": 1.0
+ },
+ "35:29": {
+  "name": "P4",
+  "file": "P4_35_29.png",
+  "size": [
+   293,
+   239
+  ],
+  "mode": "RGBA"
+ },
+ "35:30": {
+  "name": "Gate_N",
+  "npy": "Gate_N_35_30.npy",
+  "size": [
+   2048,
+   1367
+  ],
+  "fmt": 17,
+  "hdr": true,
+  "min": 0.0,
+  "max": 1.0
+ },
+ "35:31": {
+  "name": "Hate",
+  "npy": "Hate_35_31.npy",
+  "size": [
+   436,
+   139
+  ],
+  "fmt": 17,
+  "hdr": true,
+  "min": 0.0,
+  "max": 1.0
+ },
+ "35:32": {
+  "name": "PopupButtonBG",
+  "file": "PopupButtonBG_35_32.png",
+  "size": [
+   458,
+   140
+  ],
+  "mode": "RGBA"
+ },
+ "35:33": {
+  "name": "Gate_F_Light",
+  "npy": "Gate_F_Light_35_33.npy",
+  "size": [
+   1040,
+   1331
+  ],
+  "fmt": 17,
+  "hdr": true,
+  "min": 0.0,
+  "max": 1.0
+ },
+ "35:34": {
+  "name": "DoorCol",
+  "file": "DoorCol_35_34.png",
+  "size": [
+   1024,
+   1024
+  ],
+  "mode": "RGBA"
+ },
+ "35:35": {
+  "name": "C4",
+  "file": "C4_35_35.png",
+  "size": [
+   1024,
+   1024
+  ],
+  "mode": "RGBA"
+ },
+ "28:14": {
+  "name": "Entrance to the Chaos",
+  "file": "Entrance to the Chaos_28_14.png",
+  "size": [
+   1312,
+   656
+  ],
+  "mode": "RGBA"
+ },
+ "28:15": {
+  "name": "NoiseForDomeBG",
+  "file": "NoiseForDomeBG_28_15.png",
+  "size": [
+   256,
+   256
+  ],
+  "mode": "RGB"
+ },
+ "28:16": {
+  "name": "系外幻象",
+  "file": "系外幻象_28_16.png",
+  "size": [
+   509,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:17": {
+  "name": "收获",
+  "file": "收获_28_17.png",
+  "size": [
+   508,
+   455
+  ],
+  "mode": "RGBA"
+ },
+ "28:18": {
+  "name": "收藏品0·线索三",
+  "file": "收藏品0·线索三_28_18.png",
+  "size": [
+   509,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:19": {
+  "name": "expand",
+  "file": "expand_28_19.png",
+  "size": [
+   56,
+   56
+  ],
+  "mode": "RGBA"
+ },
+ "28:20": {
+  "name": "C9DifficultyBar",
+  "file": "C9DifficultyBar_28_20.png",
+  "size": [
+   262,
+   262
+  ],
+  "mode": "RGBA"
+ },
+ "28:21": {
+  "name": "TriGridBaseCh9",
+  "file": "TriGridBaseCh9_28_21.png",
+  "size": [
+   512,
+   512
+  ],
+  "mode": "RGB"
+ },
+ "28:22": {
+  "name": "Implexrough",
+  "file": "Implexrough_28_22.png",
+  "size": [
+   1312,
+   655
+  ],
+  "mode": "RGBA"
+ },
+ "28:23": {
+  "name": "Dome_BG",
+  "file": "Dome_BG_28_23.png",
+  "size": [
+   4096,
+   2048
+  ],
+  "mode": "RGB"
+ },
+ "28:24": {
+  "name": "C9CollectionBGLMask",
+  "file": "C9CollectionBGLMask_28_24.png",
+  "size": [
+   1920,
+   1080
+  ],
+  "mode": "RGBA"
+ },
+ "28:25": {
+  "name": "破译3·吉诺",
+  "file": "破译3·吉诺_28_25.png",
+  "size": [
+   508,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:26": {
+  "name": "InputPasswordTitle",
+  "file": "InputPasswordTitle_28_26.png",
+  "size": [
+   866,
+   365
+  ],
+  "mode": "RGBA"
+ },
+ "28:27": {
+  "name": "SongLocked",
+  "file": "SongLocked_28_27.png",
+  "size": [
+   1313,
+   656
+  ],
+  "mode": "RGBA"
+ },
+ "28:28": {
+  "name": "About The Universe",
+  "file": "About The Universe_28_28.png",
+  "size": [
+   1312,
+   655
+  ],
+  "mode": "RGBA"
+ },
+ "28:29": {
+  "name": "C9SongNameBG",
+  "file": "C9SongNameBG_28_29.png",
+  "size": [
+   2132,
+   520
+  ],
+  "mode": "RGBA"
+ },
+ "28:30": {
+  "name": "Triangle Round",
+  "file": "Triangle Round_28_30.png",
+  "size": [
+   500,
+   500
+  ],
+  "mode": "RGBA"
+ },
+ "28:31": {
+  "name": "DOME",
+  "file": "DOME_28_31.png",
+  "size": [
+   508,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:32": {
+  "name": "破译2·线索1",
+  "file": "破译2·线索1_28_32.png",
+  "size": [
+   509,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:33": {
+  "name": "Font Texture",
+  "error": "[Errno 21] Is a directory: '/home/user/Doubao/chats/38457175780833282/_work/bundle'"
+ },
+ "28:34": {
+  "name": "CollectionOverlay",
+  "file": "CollectionOverlay_28_34.png",
+  "size": [
+   508,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:35": {
+  "name": "CollectionLocked",
+  "file": "CollectionLocked_28_35.png",
+  "size": [
+   509,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:36": {
+  "name": "Center",
+  "file": "Center_28_36.png",
+  "size": [
+   228,
+   210
+  ],
+  "mode": "RGBA"
+ },
+ "28:37": {
+  "name": "True Home, True World",
+  "file": "True Home, True World_28_37.png",
+  "size": [
+   1313,
+   656
+  ],
+  "mode": "RGBA"
+ },
+ "28:38": {
+  "name": "Clue",
+  "file": "Clue_28_38.png",
+  "size": [
+   395,
+   256
+  ],
+  "mode": "RGBA"
+ },
+ "28:39": {
+  "name": "收藏品0·线索一",
+  "file": "收藏品0·线索一_28_39.png",
+  "size": [
+   508,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:40": {
+  "name": "C9BottomMenuBG",
+  "file": "C9BottomMenuBG_28_40.png",
+  "size": [
+   194,
+   194
+  ],
+  "mode": "RGBA"
+ },
+ "28:41": {
+  "name": "InputPasswordField",
+  "file": "InputPasswordField_28_41.png",
+  "size": [
+   134,
+   118
+  ],
+  "mode": "RGBA"
+ },
+ "28:42": {
+  "name": "Evanescent",
+  "file": "Evanescent_28_42.png",
+  "size": [
+   1313,
+   655
+  ],
+  "mode": "RGBA"
+ },
+ "28:43": {
+  "name": "收藏品0·线索二",
+  "file": "收藏品0·线索二_28_43.png",
+  "size": [
+   508,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:44": {
+  "name": "行与憩",
+  "file": "行与憩_28_44.png",
+  "size": [
+   509,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:45": {
+  "name": "Clue2",
+  "file": "Clue2_28_45.png",
+  "size": [
+   396,
+   256
+  ],
+  "mode": "RGBA"
+ },
+ "28:46": {
+  "name": "C9CollectionBGTMask",
+  "file": "C9CollectionBGTMask_28_46.png",
+  "size": [
+   2048,
+   576
+  ],
+  "mode": "RGBA"
+ },
+ "28:47": {
+  "name": "破译2·鸠",
+  "file": "破译2·鸠_28_47.png",
+  "size": [
+   509,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:48": {
+  "name": "Exoplanetary Mirage",
+  "file": "Exoplanetary Mirage_28_48.png",
+  "size": [
+   1312,
+   656
+  ],
+  "mode": "RGBA"
+ },
+ "28:49": {
+  "name": "InputPasswordSubmit",
+  "file": "InputPasswordSubmit_28_49.png",
+  "size": [
+   70,
+   60
+  ],
+  "mode": "RGBA"
+ },
+ "28:50": {
+  "name": "vhm_1783588885_t",
+  "file": "vhm_1783588885_t_28_50.png",
+  "size": [
+   1393,
+   1400
+  ],
+  "mode": "RGBA"
+ },
+ "28:51": {
+  "name": "InputPasswordBG",
+  "file": "InputPasswordBG_28_51.png",
+  "size": [
+   2048,
+   576
+  ],
+  "mode": "RGBA"
+ },
+ "28:52": {
+  "name": "Up",
+  "file": "Up_28_52.png",
+  "size": [
+   127,
+   58
+  ],
+  "mode": "RGBA"
+ },
+ "28:53": {
+  "name": "InputPasswordSide",
+  "file": "InputPasswordSide_28_53.png",
+  "size": [
+   298,
+   449
+  ],
+  "mode": "RGBA"
+ },
+ "28:54": {
+  "name": "ch9_file_icon",
+  "file": "ch9_file_icon_28_54.png",
+  "size": [
+   72,
+   96
+  ],
+  "mode": "RGBA"
+ },
+ "28:55": {
+  "name": "破译3·线索1",
+  "file": "破译3·线索1_28_55.png",
+  "size": [
+   508,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:56": {
+  "name": "vhm_1783588999_t",
+  "file": "vhm_1783588999_t_28_56.png",
+  "size": [
+   1393,
+   1400
+  ],
+  "mode": "RGBA"
+ },
+ "28:57": {
+  "name": "收藏品0",
+  "file": "收藏品0_28_57.png",
+  "size": [
+   509,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:58": {
+  "name": "DOME Back",
+  "file": "DOME Back_28_58.png",
+  "size": [
+   280,
+   228
+  ],
+  "mode": "RGBA"
+ },
+ "28:59": {
+  "name": "破译2·鸠Alt",
+  "file": "破译2·鸠Alt_28_59.png",
+  "size": [
+   509,
+   456
+  ],
+  "mode": "RGBA"
+ },
+ "28:60": {
+  "name": "C9CoverMask",
+  "file": "C9CoverMask_28_60.png",
+  "size": [
+   2048,
+   1080
+  ],
+  "mode": "RGBA"
+ }
+}
