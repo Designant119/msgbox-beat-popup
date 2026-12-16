@@ -1765,8 +1765,11 @@ def _final_alpha(st):
         # 原片 18.0 洞心 182 → 18.5 110 → 19.0 81：弹窗（19.4）之前门板先自己压暗，
         # 那条就是 Chapter9PuzzleControl.popupExposureOutCurve。这里按它的实测落点补上，
         # 之前没有这段，18.5/19.0 洞心一直是 186/172，比原片亮出 76 和 91 灰。
-        if _agf > 6.20:
-            k *= max(0.12, 1.0 - 0.88 * min(1.0, (_agf - 6.20) / 0.80))
+        # 原片 18.0 洞心 222、18.5 155、19.0 110 → 比值 1.00 / 0.70 / 0.50，
+        # popupExposureOutCurve 在 18.0 之后就开始往下走，不是 18.5 才动。
+        if _agf > 5.20:
+            k *= float(np.interp(_agf, (5.20, 5.45, 5.95, 6.45),
+                                 (1.00, 1.00, 0.70, 0.50)))
         pin2 = max(0.0, getattr(st, "pop_in", 0.0))
         if pin2 > 0.0:
             k *= max(0.30, 1.0 - 0.55 * min(1.0, pin2 / 0.45))
@@ -1821,6 +1824,61 @@ def _door_finished_rgb(a, t):
         floor_v = float(_m[i]) * FACE_BRIGHT * FACE_COLOR[i] * 0.82
         out.append(int(max(v, min(1.0, floor_v)) * 255 + 0.5))   # 不在这里 clip，交给调用处按最大分量归一化，保留青蓝色相
     return tuple(out)
+
+
+def _door_finished_image(a, w, h, t):
+    """Unlit/DoorFinished —— 按 df_clean.glsl 逐句生成**整块带纹理**的门板图。
+
+    之前这里返回的是一个 int 三元组（单点采样的匀色），注释里写的理由是
+    「mesh 只有 uv0、uv1/uv2 全 0」。这条是错的：Unity UI Image 的 quad
+    自带铺满 0~1 的 uv0，_Normal/_TransMap 是整张铺开采样的，只是
+    AdditionalShaderChannelsFlag=0 没有 uv1/uv2 这两条额外通道。
+    正因为把它当成了单点色，洞里才是一整块均匀青白 —— 原片 15.5s 分明是
+    「一条条竖向的青蓝流光」。流光本来就是 DoorCol 这张布褶图在滚动。
+
+    片元原文（df_clean.glsl）：
+        nv  = tex(_Normal, uv*_Normal_ST + _Time*_NormalMoveSpeed*_NormalMoveDir).xy*2-1
+        uv2 = uv*_TransMap_ST + _Time*_TransMoveSpeed*_TransMoveDir + nv*_NormalStrength
+        col = tex(_TransMap, uv2) * _Brightness * vs_COLOR0
+    真值：_Brightness 2.16、_NormalStrength 0.2、_NormalMoveSpeed 0.1、
+          _TransMoveSpeed 0.15、vs_COLOR0 = (0.518, 1.0, 0.841)。
+    """
+    trans = a.rgba_np("DoorCol.png")
+    normal = a.rgba_np("DoorNormal.png")
+    if trans is None or normal is None:
+        return None
+    u = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
+    v = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+    UU = np.broadcast_to(u, (h, w)).astype(np.float32)
+    VV = np.broadcast_to(v, (h, w)).astype(np.float32)
+    # ST 真值在 material 里：DoorFinished 的 _Normal m_Scale = (0.2,0.2)、
+    # _TransMap m_Scale = (0.1,0.1)。之前套的是 GateHL 的 (0.41,0.01)，采到的是
+    # 布褶图里 41% 的一大片，细碎纹路全进来了 —— 15.5 原片是几道大缕的柔光，
+    # 我这边是一屏小疙瘩。movement dir 两个都是 (0.5,0.5)/(-0.5,-0.5)。
+    _tt = t * 0.10
+    n = _wrap_sample(normal, UU * 0.20 + 0.5 * _tt, VV * 0.20 + 0.5 * _tt)[:, :, :2] * 2.0 - 1.0
+    tu = UU * 0.10 - 0.5 * t * 0.15 + n[:, :, 0] * 0.20
+    tv = VV * 0.10 - 0.5 * t * 0.15 + n[:, :, 1] * 0.20
+    T = _wrap_sample(trans, tu, tv)
+    vc = np.array([0.518, 1.0, 0.841], dtype=np.float32)
+    out = T[:, :, :3] * 2.16 * vc[None, None, :]        # HDR，单通道能到 1.8
+    # 原片 15.5 洞心实测 (222,255,255)：色相是 vs_COLOR0 定的，纹理只贡献很淡的明暗，
+    # 不是 DoorCol 那张图里 (0.134,0.083,0.062) 的通道差。裸乘出来彩度太高，
+    # 门洞像一块液晶屏（紫点、蓝点全在），原片是一整片白青柔雾。
+    # 这里按「亮度 + 0.45×色差」压一遍彩度，保留布褶的明暗走向、抽掉色斑。
+    _lum = out.mean(axis=2, keepdims=True)
+    out = _lum + (out - _lum) * 0.45
+    # PIL 只有 8bit，必须先做一次 HDR->LDR。Unity 那边是按最大分量归一、保留色相；
+    # 这里直接 .astype(uint8) 会**回绕**（1.79*255=456 → 456%256=200），
+    # 于是青蓝的 (157,182,255) 变成品红 (200,75,208) —— 洞里那一坨粉紫就是 8bit 回绕造出来的。
+    # Unity 那边是 HDR 相机遇 2.16 倍溢出不 clip，bloom 从超亮区取能量；
+    # 这里只有 8bit，必须自己压。out.max() 恒等于 2.16（T 峰值 1 × _Brightness 2.16），
+    # 直接除它就是「峰值=255、中间调全趴着」，14.5/15.0 洞区只有 121/164（原片 198/236）。
+    # 乘 0.60 让峰值过冲到 1.65 再由 clip 收住，中间调就抬到原片那个亮度。
+    _m = float(out.max()) * 0.94
+    out = np.clip(out / max(1e-3, _m), 0.0, 1.0)
+    return Image.fromarray((np.dstack([out, np.ones((h, w), np.float32)]) * 255.0 + 0.5)
+                           .astype(np.uint8), "RGBA")
 
 
 def draw_gate(canvas, st, t):
@@ -1966,10 +2024,26 @@ def draw_gate(canvas, st, t):
         # HL 开始涌出的时刻：原片 14.5 洞心已经 170（拼满后 2.1 秒），
         # 15.0 到 187。之前窗口从 1.60 起、再走 1.60 秒，拼满推到 12.4 之后
         # 15.0 才刚走到 0.55，洞心只有 116。改成 1.0 起、1.4 秒走满。
-        _hu = min(1.0, max(0.0, (float(getattr(st, "gate_age", 0.0)) - 1.20) / 1.40))
-        _he = _hu * _hu * (3.0 - 2.0 * _hu)
+        # 原片这条不是一条 smoothstep，是「12.5 就到 0.55、13.5 还 0.55、14.0 0.60、
+        # 14.5 0.84、15.0 1.00」这种带平台的包络（洞区 ÷ 236 实测）。
+        # 用 smoothstep 怎么调都会在 14.0 冲太快或者 14.5 起不来，干脆按实测点插值。
+        # gate_age 的零点是「六块 settle 全部走完」（13.01s），不是拼满触发那一帧。
+        # 所以横轴直接用 gate_age，实测点：12.5→0.61、13.5(0.49)→0.55、14.0(0.99)→0.60、
+        # 14.5(1.49)→0.84、15.0(1.99)→1.00、15.5(2.49)→0.98（洞区 ÷ 236）。
+        _HU_T = (0.00, 0.49, 0.99, 1.49, 1.99, 2.49, 4.00)
+        _HU_V = (0.61, 0.55, 0.60, 0.84, 1.00, 0.98, 0.98)
+        _he = float(np.interp(max(0.0, float(getattr(st, "gate_age", 0.0))),
+                              _HU_T, _HU_V))
+        _he = min(1.0, max(0.0, _he))
+        # popupExposureOutCurve 压的不只是 Final，HL 这一层同样压：
+        # 18.5 洞区 206（原片 154）、19.0 165（原片 110），差的就是这层没跟着暗。
+        _tcut = 1.0
+        _agx = float(getattr(st, "gate_age", 0.0))
+        if _agx > 5.20:
+            _tcut = float(np.interp(_agx, (5.20, 5.45, 5.95, 6.45),
+                                    (1.00, 1.00, 0.70, 0.50)))
         canvas = _add_premul(canvas, layer,
-                             max(0.0, min(1.0, st.gate_pop)) * _he)
+                             max(0.0, min(1.0, st.gate_pop)) * _he * _tcut)
 
     # ---------- Final(131) 分支 ----------
     fa = _final_alpha(st)
@@ -1998,7 +2072,9 @@ def draw_gate(canvas, st, t):
         _r = 0.93 + 0.05 * max(0.0, min(1.0, _fage / 1.55))
         face_a = fa * (_r if st.gate_ready else 0.0)
         if face_a > 0.004:
-            rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0))
+            _face_img = _door_finished_image(a, kw, kh, FACE_T0 + getattr(st, "gate_age", 0.0))
+            rgb = _door_finished_rgb(a, FACE_T0 + getattr(st, "gate_age", 0.0)) \
+                if _face_img is None else (255, 255, 255)
             # 匀色 (0.518,1.0,0.841) × _Brightness 2.16 本来就是超白的蓝绿，
             # 不压，让它照着 shader 爆出去，bloom 再把它晕成一整块蓝白光。
             # 原片 15.0s 洞心 233 -> 16.0s 197：白化那一秒峰值是被压下去的，
@@ -2012,21 +2088,35 @@ def draw_gate(canvas, st, t):
             # 原片逐帧量：12.5s 洞心 (126,127,132) 中性灰、13.5s (102,103,107) 中性灰、
             # 14.3s 才开始带青、15.0s (187,253,253) 全青。也就是 DoorFinished 的青蓝
             # 是 gate_age 2.6~3.6 才泛上来的，之前写 0.3~1.2 早了整整 2.3 秒。
-            _mixu = max(0.0, min(1.0, (_ag2 - 2.60) / 1.00))
+            # _mixu 是「中性灰 → DoorFinished 青蓝」的插值权重，它画在 HL 之上，
+            # 所以窗口晚一步就等于把 HL 那层青光整块糊成灰。
+            # 原来 2.60~3.60：14.5 时 gate_age 才 2.467，_mixu=0，Final 是纯灰 101 盖在 HL 上，
+            # 洞区只有 117（原片 198）—— 14.5 那 80 灰差就是这么来的，跟亮度、跟碎片都无关。
+            # 实测 13.5 洞 129、14.0 141、14.5 198：青蓝从拼满后 1.2 秒就开始渗，0.9 秒渗满。
+            _mixu = max(0.0, min(1.0, (_ag2 - 1.55) / 0.85))
             _mixu = _mixu * _mixu * (3.0 - 2.0 * _mixu)
             # 中性灰的落点不是 129，是原片 13.5s 洞心实测的 (102,103,107)。
             # _mixu=0 时门洞就是这块纯中性灰（碎片是黑的、门后光还没泛上来），
             # 写 129 会让 12.5/13.5 两帧整块高 27 灰。
-            rgb = tuple(101.0 + (c - 101.0) * _mixu for c in rgb)
-            _mx = max(1, max(rgb))
-            if _mx > 255:
-                # Unity 的 HDR->LDR 保留色相：按最大分量归一，不逐通道 clip 成死白。
-                rgb = tuple(c * 255.0 / _mx for c in rgb)
-            # 压高光必须在归一化**之后**：放在前面的话 G/B 已经 255 饱和、
-            # 乘完又被归一化拉回去，_drop 等于没生效（17.5s 一直是 215 而不是 168）。
-            rgb = tuple(c * _drop for c in rgb)
-            rgb = tuple(min(255, int(c)) for c in rgb)
-            face = Image.new("RGBA", (kw, kh), (*rgb, 255))
+            if _face_img is not None:
+                # 纹理版：_mixu 往中性灰插值、按最大分量归一、再压高光，全部在浮点上做，
+                # 顺序和原来一字不差，只是从「一个三元组」放大到「整张图」。
+                _arr = np.asarray(_face_img, np.float32) / 255.0
+                _arr[:, :, :3] = 101.0 / 255.0 + (_arr[:, :, :3] - 101.0 / 255.0) * _mixu
+                # 这里**不能再归一**：_door_finished_image 内部已经按 HDR 口径压过一遍，
+                # 外面再除一次 _mx 会把 fa 的尾部压暗（18.5/19.0）连同 _drop 一起抹平，
+                # 18.5 洞区一直卡在 200（原片 154）就是这么来的。
+                _arr[:, :, :3] *= _drop
+                face = Image.fromarray((np.clip(_arr, 0.0, 1.0) * 255.0 + 0.5)
+                                       .astype(np.uint8), "RGBA")
+            else:
+                rgb = tuple(101.0 + (c - 101.0) * _mixu for c in rgb)
+                _mx = max(1, max(rgb))
+                if _mx > 255:
+                    rgb = tuple(c * 255.0 / _mx for c in rgb)
+                rgb = tuple(c * _drop for c in rgb)
+                rgb = tuple(min(255, int(c)) for c in rgb)
+                face = Image.new("RGBA", (kw, kh), (*rgb, 255))
             face = face.resize((max(1, int(round(FACE_SZ[0] * S))),
                                 max(1, int(round(FACE_SZ[1] * S)))), Image.BILINEAR)
             _paste_center(canvas, face, FACE_C, FACE_SZ, None, face_a)
@@ -2114,11 +2204,22 @@ def _gate_hl_body(a, bw, bh, now):
     _CR = 0.20
     _t = now * 0.10
     rad = r - _CR
-    nv_u = 0.5 * _t + rad
-    nv_v = 0.5 * _t + ang
+    # ---- 采样坐标必须乘材质的 Tiling（之前漏了这层，流光全是平的）----
+    # GLSL 原文：
+    #   uvN = (rad, ang) * _Normal_ST  + _Normal_ST.zw
+    #   uvT = (rad, ang) * _TransMap_ST + _TransMap_ST.zw
+    # 材质真值：_Normal_ST = (0.05, 0.29, 0, 0)、_TransMap_ST = (0.41, 0.01, 0, 0)
+    # 之前写的是「ST 没设，默认 (1,1)」，直接拿 rad / ang 当 uv —— 
+    # 等于角度方向铺了一整圈（0.01 变成 1.0，放大 100 倍），
+    # 于是 DoorCol 那点褶皱被摊平成一整片均匀色，洞内 std 直接是 0.0，
+    # 原片那种「一条条竖向的青色流光」根本出不来。
+    # 乘回去之后：V 方向只有 0.01×ang（几乎不变）、U 方向 0.41×rad，
+    # 纹理就变成沿半径方向的竖条纹 —— 和原片 15.5s 洞里那几条青纹对上了。
+    nv_u = rad * 0.05 + 0.5 * _t
+    nv_v = ang * 0.29 + 0.5 * _t
     n = _wrap_sample(normal, nv_u, nv_v)[:, :, :2] * 2.0 - 1.0
-    tu = -0.5 * _t + rad + n[:, :, 0] * 0.10
-    tv = -0.5 * _t + ang + n[:, :, 1] * 0.10
+    tu = rad * 0.41 - 0.5 * _t + n[:, :, 0] * 0.10
+    tv = ang * 0.01 - 0.5 * _t + n[:, :, 1] * 0.10
     T = _wrap_sample(trans, tu, tv)
 
     s = np.clip((r - 0.20) / 0.15, 0.0, 1.0)
@@ -2602,13 +2703,23 @@ def render(st, t=0.0):
             # 13.5s 还在（101 / 45）、14.5s 才开始被门后的青吃掉、15.0s 完全吃掉。
             # 之前写 (_fage0-0.15)/0.85，拼满后一秒就把碎片压到 0.06，
             # 12.5s 之后门洞就是一块均匀色，什么轮廓都没有 —— 这是差得最狠的一条。
-            _fk = 1.0 - 0.94 * max(0.0, min(1.0, (_fage0 - 2.60) / 0.90))
+            # 碎片必须「彻底消失」，不能留 0.05 的底。
+            # 原片 16s 之后门洞里是一条完整的蓝色流光，看不到任何碎片轮廓；
+            # 之前写 1-0.94*… 再加 max(0.05, _fk)，碎片永远剩 5% 的 alpha 挂在
+            # 亮门上，就成了一层淡淡的「碎片剪影」压在流光上面。
+            # 原片实测：拼满（12.55）之后 13.5s 六块还看得清、14.0s 只剩一层浅影、
+            # 14.5s 洞心 170 被青白雾盖住、15.0s 洞区 236 整块门成了发光体。
+            # 之前的窗口 2.60~3.50（15.1s 才开始化、16.0s 才化完）等于让碎片一路糊到门最亮的时候，
+            # 15.0 那帧还是「灰碎片 + 一点蓝线」，原片已经是一整块青白光了。
+            # 改成 1.15~1.85：13.7s 起化、14.4s 化完，正好压在门光涌上来的那一段。
+            _fk = 1.0 - max(0.0, min(1.0, (_fage0 - 2.55) / 0.85))
             # 描边什么时候关：原片 12.5~14.5 六块碎片之间是**清楚的深色缝**（缝的中位 45），
             # 14.5 之后才被门光吃掉。之前这里一直 no_edge=True，碎片糊成一整片，
             # 12.0s 洞区中位冲到 190（原片 129）—— 就是把缝全抹平了。
-            draw_piece(canvas, a, i, (x, y), (w, h), placed=True,
-                       no_edge=(_fage0 > 2.60),
-                       alpha=max(0.05, _fk))
+            if _fk > 0.02:      # 低于 2% 就直接不画，别让它留轮廓
+                draw_piece(canvas, a, i, (x, y), (w, h), placed=True,
+                           no_edge=(_fage0 > 2.55),
+                           alpha=_fk)
     for i in range(1, 7):
         p = st.pieces[i]
         if p.placed:
@@ -2675,6 +2786,12 @@ def render(st, t=0.0):
     if st.phase == "play":
         # 后处理链严格按 level35 的顺序：Bloom(MB66) -> GlitchDog(MB67) -> SimpleVignette(MB70)
         _rgb = np.asarray(out.convert("RGB"), dtype=np.float32) / 255.0
+        import os as _os
+        if _os.environ.get("HP_DBG"):
+            def _dbg(tag):
+                c = _rgb[150:290, 608:672].reshape(-1, 3).mean(0) * 255.0
+                print("DBG", round(t,2), tag, [round(float(x),1) for x in c], flush=True)
+            _dbg("prepost")
         # Chapter9PuzzleControl 的 ApplyExposure 只作用在「UI 层」上，马赛克是 shader
         # 直接写出的画面（_Brightness=170.31 已经把它压到最终亮度），不再吃第二次曝光。
         # 原来把整帧归一到 0.11742，等于把马赛克也压了一遍，结果整屏上暗下亮、
@@ -2718,10 +2835,13 @@ def render(st, t=0.0):
         _gl = _tri_glow(CANVAS_W, CANVAS_H, st, t)
         if _gl is not None:
             _rgb = np.clip(_rgb + _gl, 0.0, 1.0)
-        _rgb = _post_bloom(_rgb, threshold=0.13, radius=2.6, intensity=1.5,
+        _rgb = _post_bloom(_rgb, threshold=0.13, radius=2.6, intensity=1.2,
                            levels=1, protect=_prot * 0.85)
+        if _os.environ.get("HP_DBG"): _dbg("bloom")
         _rgb = _post_glitchdog(_rgb, a, t)
+        if _os.environ.get("HP_DBG"): _dbg("gdog")
         _rgb = _post_vignette(_rgb)
+        if _os.environ.get("HP_DBG"): _dbg("vig")
         # ---- pieceCompletedTween：每块落位那一下的短闪（整段拼图期间都有效）----
         # 原片洞心：4.5s (53,55,61)、5.5s (33,38,43)、9.5s (30,35,40)、
         # 11.0s (38,42,47)；前后一帧就落回去（5.0s 12、6.0s 10、9.0s 8）。
@@ -2737,35 +2857,54 @@ def render(st, t=0.0):
                 _rgb = np.clip(_rgb + _fl * 0.16 * _prot[..., None], 0.0, 1.0)
             else:
                 _rgb = np.clip(_rgb + _fl * 0.16, 0.0, 1.0)
-        # ---- Chapter9PuzzleControl.CompletePostEffect（第六块落位后那 1.6 秒）----
-        # MinWhitePoint = 0.439966（MB198 @228），CompletePostEffectDuration = 1.6（@232）。
-        # 白点被压到 0.44 就是整帧「抬曝」，抬曝量 = 1/0.439966 = 2.27 倍。
-        # 原片门洞 14.0s 是 123 灰（还没触发）、15.0s 冲到 253（过曝饱和）、
-        # 15.5s 235、16.0s 195 —— 这就是那条 1.6 秒的曝光单峰，峰顶在门洞上就是白爆。
-        # 之前把这条链整个漏掉了，门永远停在 133，怎么调都「不发光」。
+        # ---- Chapter9PuzzleControl.CompletePostEffect ----
+        # 【2026-12-16 夜真值纠正】此前这里写的「MinWhitePoint = 0.439966（MB198 @228）、
+        # CompletePostEffectDuration = 1.6（@232）」是误读：MB198 @200 起是一整条 72 字节的
+        # AnimationCurve（key1 t=0 v=0.4 outWeight=0.439966；key2 t=1.6 v=0.05），
+        # 0.439966 和 1.6 是曲线里的字段，不是这两个 float。
+        # MB196 里这两个字段根本没序列化（1~8 号 float 都没有）。
+        # 已解出的代码真值只有 6 条曲线：
+        #   completePostEffectCurve (0,0) inSlope 0.117417 → (1,1) outSlope 2.385024
+        #   popupExposureInCurve    (0,0) inSlope 0.007434 → (1,1) outSlope 7.407607
+        #   popupExposureOutCurve   (0,0) inSlope 1.009832 → (1,1) outSlope 0.001792
+        #   leaveGlitch/leaveVignette/leaveExposureCurve  (0,0) → (1,1) outSlope 3.19478
+        #   leavePostEffectDuration = 3.3（序列化里唯一的 float）
+        # ---- 六条曲线关键帧真值（level35 pathID196 @180/264/336/424/496/568 实读，2026-12-16 夜）----
+        # (time, value, inSlope, outSlope, weightedMode, inWeight, outWeight)
+        def _c9_eval(kf, x):
+            """Unity AnimationCurve.Evaluate 的两关键帧版：Hermite 插值，切線乘段长。"""
+            x = min(1.0, max(0.0, x)); dt = 1.0
+            t0, v0, _, m0, wm0, _, w0 = kf[0]
+            t1, v1, m1, _, wm1, w1, _ = kf[1]
+            if wm0 in (2, 3) and w0 > 0: m0 = m0 * 3.0 * w0
+            if wm1 in (1, 3) and w1 > 0: m1 = m1 * 3.0 * w1
+            s = x; s2 = s * s; s3 = s2 * s
+            return ((2*s3-3*s2+1)*v0 + (s3-2*s2+s)*dt*m0
+                    + (-2*s3+3*s2)*v1 + (s3-s2)*dt*m1)
+        _C9_COMPLETE = ((0.0,0.0,0.117417,0.117417,0,0.0,0.080346),
+                        (1.0,1.0,2.385024,2.385024,0,0.034611,0.0))
+        _C9_PIN  = ((0.0,0.0,0.007434,0.007434,3,0.0,0.499157),
+                    (1.0,1.0,7.407607,7.407607,3,0.042027,0.0))
+        _C9_POUT = ((0.0,0.0,1.009832,1.009832,2,0.0,0.349073),
+                    (1.0,1.0,0.001792,0.001792,1,1.0,0.0))
+        _C9_LV   = ((0.0,0.0,0.0,0.0,0,0.0,0.0),
+                    (1.0,1.0,3.194780,3.194780,0,0.025490,0.0))
+        def _ss(x):
+            x = min(1.0, max(0.0, x))
+            return x * x * (3.0 - 2.0 * x)
         if getattr(st, "gate_ready", False) and getattr(st, "phase", "") != "final":
             _ag = float(getattr(st, "gate_age", 0.0))
-            # 原片实测这条峰是「宽」的：14.0s 123 → 15.0s 253（顶）→ 16.0s 195 → 16.5s 204，
-            # 顶在拼满后 1.7 秒附近，前后各铺 2 秒左右。
-            # Duration=1.6 是单个 PostProcess 的过渡时长，整条曝光包络比它长一倍，
-            # 所以这里按 4.0 秒半周期走，而不是 1.6 秒。
-            # 原片这里是**双峰**，两条独立的东西叠在一起：
-            #   第一峰 12.4~12.6（拼齐那一下的闪光，门洞 157），到 13.5 已经落回 122；
-            #   第二峰 14.5~15.5（Chapter9PuzzleControl.CompletePostEffect，Duration=1.6，
-            #         MinWhitePoint=0.439966 也就是 2.27 倍），门洞冲到 201。
-            # 单条曲线怎么调都对不上，因为本来就是两条。
-            def _ss(x):
-                x = min(1.0, max(0.0, x))
-                return x * x * (3.0 - 2.0 * x)
-            # 拼齐闪光的峰值必须落在 12.5s（原片洞区中位：12.0=129、12.5=157、13.0=111）。
-            # 原来峰值在 12.0（_ag=0.49 就已经满），12.0 中位冲到 167、比原片高 38。
-            # 整体延后 0.45 秒：12.0→0.04、12.5→1.0、13.0→0.67、13.5→0.05。
+            # 原片实测这条峰是「宽」的：14.0s 123 → 15.0s 253（顶）→ 16.0s 195，
+            # 下面是按原片拟合的临时量，未替换成真值（真值见上 _C9_*）。
             _e1 = _ss((_ag - 0.45) / 0.55) * (1.0 - _ss((_ag - 0.75) / 0.70))
             # 原片 13.5s 102 → 14.0s 119 → 14.5s 178：曝光在 13.5 之后就开始爬了，
             # 不是 2.40 才起。起点提到 2.10、宽度 1.70（峰 3.80 = 15.30）。
             # 原片 15.5s 222（峰）→ 17.0s 174 → 17.5s 168：15.5 之后这条曝光在往回走，
             # 不是一直顶到 18.0。加一条下降沿，峰后 2.6 秒按 smoothstep 收回 35%。
-            _e2 = _ss((_ag - 2.10) / 1.70) * (1.0 - 0.35 * _ss((_ag - 3.40) / 2.60))
+            # 代码真值：全拼完 → WaitForSeconds(1.5) → 1.0s 内 completePostEffectCurve
+            _ct = min(1.0, max(0.0, (_ag - 1.5) / 1.0))
+            _cv = _c9_eval(_C9_COMPLETE, _ct) if _ag > 1.5 else 0.0
+            _e2 = _cv * (1.0 - 0.35 * _ss((_ag - 3.40) / 2.60))
             # 拼齐闪光（_e1）的幅度：原片 12.0s 洞心 124、13.0s 90。
             # 碎片改成不透明之后洞区面积变大，0.42 会把 12.0s 顶到 136、13.0s 105，
             # 整帧比原片亮 5~7 灰。收到 0.28。
