@@ -276,7 +276,55 @@ def _op_env_at(st, t, idx, span=0.42):
             e = max(e, _v * _v * (3.0 - 2.0 * _v))
     return e
 
-_PP_SNAP_DUR = 1.009832   # MB212 @100 snapDuration
+# 2026-12-16 深夜逐字节复核 level35 MB212~217 + 反汇编 Chapter9PuzzlePiece：
+#   MB 偏移 80 snapThreshold=40，84 snapDuration=0.2，160 returnDuration=0.4。
+# 之前把 100 偏移处曲线切线 1.009832 当成秒数，是错的。
+_PP_SNAP_DUR = 0.2
+_PP_RETURN_DUR = 0.4
+
+# snapCurve / returnCurve 两条两帧曲线六块完全同形（Unity weighted Hermite）：
+#   key0 t=0 v=0 in/outSlope=1.009832 weightedMode=2(Out) inW=0 outW=0.349073
+#   key1 t=1 v=1 in/outSlope=0.001792 weightedMode=1(In)  inW=1 outW=0
+# 注意 0.349073 是 outWeight，不是时长也不是透明度。
+_PP_MOVE_CURVE = (
+    (0.0, 0.0, 1.009832, 1.009832, 2, 0.0, 0.349073),
+    (1.0, 1.0, 0.001792, 0.001792, 1, 1.0, 0.0),
+)
+
+
+def _u_curve_value(keys, x):
+    """按 Unity 加权切线（weightedMode/inWeight/outWeight）求两帧曲线值。
+
+    加权段等价于三次贝塞尔：出切线权重决定第一控制点，入切线权重决定第二控制点；
+    weightedMode 不含对应位时权重用 Unity 默认的 1/3。x 是时间轴上的 0~1。
+    """
+    x = min(1.0, max(0.0, float(x)))
+    t0, v0, _, mo0, wm0, iw0, ow0 = keys[0]
+    t1, v1, mi1, _, wm1, iw1, _ = keys[1]
+    dt = max(1e-8, t1 - t0)
+    wo = ow0 if wm0 in (2, 3) else 1.0 / 3.0
+    wi = iw1 if wm1 in (1, 3) else 1.0 / 3.0
+    c1x = t0 + wo * dt
+    c1y = v0 + mo0 * wo * dt
+    c2x = t1 - wi * dt
+    c2y = v1 - mi1 * wi * dt
+
+    def _bx(u):
+        q = 1.0 - u
+        return q * q * q * t0 + 3.0 * q * q * u * c1x + 3.0 * q * u * u * c2x + u * u * u * t1
+
+    def _by(u):
+        q = 1.0 - u
+        return q * q * q * v0 + 3.0 * q * q * u * c1y + 3.0 * q * u * u * c2y + u * u * u * v1
+
+    lo, hi = 0.0, 1.0
+    for _ in range(28):
+        mid = (lo + hi) * 0.5
+        if _bx(mid) < x:
+            lo = mid
+        else:
+            hi = mid
+    return _by((lo + hi) * 0.5)
 
 
 # 碎片拼进槽后 CharacterOpacity 的落点，直接从 level35 的
@@ -306,8 +354,8 @@ _PP_SNAP_DUR = 1.009832   # MB212 @100 snapDuration
 # 不是靠 color.a。
 _PP_PLACED_A = {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0, 5: 1.0, 6: 1.0}
 
-# 碎片 1 的 returnDuration 也跟别人不一样（0.557025，其余 1.009832）。
-_PP_RETURN_DUR = {1: 0.557025}
+# returnDuration 六块都是 0.4（MB212~217 @160）；0.557025 只在 MB215 的
+# characterShowCurve 切线/权重那一组里出现，不是 returnDuration。
 
 
 def _placed_base_a(p=1.0, idx=1):
@@ -831,6 +879,9 @@ class State:
         idx = self.piece_at(x, y)
         if idx is not None:
             p = self.pieces[idx]
+            # TryBeginDrag 只在 state==0 受理；吸附/退回动画途中不能重新抓。
+            if getattr(p, "settle", 1.0) < 1.0:
+                return
             cx, cy = p.center
             self.drag = idx
             self.grab = (x - cx, y - cy)
@@ -856,54 +907,54 @@ class State:
         cx, cy = p.center
         tx, ty = target_center(idx)
         if math.hypot(cx - tx, cy - ty) < SNAP_DIST:
+            # TryEndDrag：达标那一帧 state=3、settleFrom=当前位置、settleTo=target，
+            # 并立刻调 PuzzleControl.OnPieceCompleted（不是等 0.2s 吸附走完）。
             p.settle_from = list(p.pos)
             p.settle_to_out = list(piece_world(idx)[:2])
             p.settle = 0.0
             p.placed = True
             p.pop = 0.0
-            p.pos = list(piece_world(idx)[:2])
+            p.pos = list(p.pos)
             if self.placed_count() == 6:
                 play_se(SE_LAST)
                 play_se(SE_AMBIENT, loop=True)   # 原片 16.1s 起环境音一直在响
                 self.gate_ready = True
                 self.gate_pop = 0.0
+                # TweenCompletePostEffects 由 OnPieceCompleted 在这一帧启动协程，
+                # 协程内部先硬等 1.5s；gate_age 的零点就是这次松手，不是吸附完成。
                 self.gate_age = 0.0
             else:
                 play_se(SE_PLACE)
+                # 非最后一块：OnPieceCompleted 重启 pieceCompletedTween。
+                self.flash_times.append((getattr(self, "t_now", 0.0), idx))
         else:
-            pass          # 放错静默回位，原版就是这样
+            # TryEndDrag 未达标：state=2，用 returnDuration=0.4s 沿 returnCurve
+            # 回到 initialPosition（拖拽起点/栖位）。
+            p.settle_from = list(p.pos)
+            p.settle_to_out = list(p.home)
+            p.settle = 0.0
+            p.placed = False
 
     # --- 更新
     def update(self, dt):
         self.t_now = getattr(self, "t_now", 0.0) + dt
-        # 门光的计时从「最后一块吸附到位」开始，不是从松手开始。
-        # 原片 13.4s 拼齐、14.2s 才泛青，中间那 0.8 秒是 snapDuration 在走。
-        if self.gate_ready and all((not p.placed) or p.settle >= 1.0
-                                   for p in self.pieces.values()):
+        # OnPieceCompleted 在最后一块达标松手、state 刚进 3 时就启动完成协程，
+        # 协程内部先 WaitForSeconds(1.5)。gate_age 从 gate_ready 这一帧直接走，
+        # 不再等 0.2s snap 走完。
+        if self.gate_ready and self.phase == "play":
             self.gate_age += dt
         for p in self.pieces.values():
             if p.placed and p.pop < 1.0:
                 p.pop = min(1.0, p.pop + dt * 6.0)
             if p.settle < 1.0:
-                # 0.35 秒滑进槽里，ease-out（原片是「被吸进去」的手感）
-                # snapDuration 的真值：MB212 @100 = 1.009832 秒。
-                # 原来写 0.35，「被吸进去」那一下太快，而且下面 base_a 是从
-                # 1.0 直接跳到 0.55，碎片落到门上的瞬间会「啪」一下暗掉。
-                # 游戏里这一秒是缓过去的，alpha 跟着一起缓。
-                _was = p.settle
-                p.settle = min(1.0, p.settle + dt / _PP_SNAP_DUR)
-                if _was < 1.0 and p.settle >= 1.0:
-                    # Chapter9PuzzleControl.pieceCompletedTween 的触发点就在这里：
-                    # 一块碎片 snapDuration 走完、真正落进槽的那一帧。
-                    # 原片洞心在 4.5s 是 (53,55,61)、5.5s (33,38,43)、9.5s (30,35,40)、
-                    # 11.0s (38,42,47)，都是「拼上一块的一瞬间洞里亮一下」，
-                    # 前后各一帧就落回去（5.0s 12、6.0s 10）。这条之前完全没实现。
-                    self.flash_times.append((getattr(self, 't_now', 0.0), p.idx))
-                u = p.settle
-                e = 1.0 - (1.0 - u) * (1.0 - u)
+                # Piece.Update：state==3 吸附 0.2s，state==2 退回 0.4s，
+                # 位置都走序列化的 weighted AnimationCurve（_PP_MOVE_CURVE）。
+                _dur = _PP_SNAP_DUR if p.placed else _PP_RETURN_DUR
+                p.settle = min(1.0, p.settle + dt / _dur)
+                e = _u_curve_value(_PP_MOVE_CURVE, p.settle)
                 p.pos = [p.settle_from[0] + (p.settle_to_out[0] - p.settle_from[0]) * e,
                          p.settle_from[1] + (p.settle_to_out[1] - p.settle_from[1]) * e]
-            if not p.placed and self.drag != p.idx:
+            elif not p.placed and self.drag != p.idx:
                 if abs(p.pos[0] - p.home[0]) > 0.4 or abs(p.pos[1] - p.home[1]) > 0.4:
                     k = min(1.0, dt * 9.0)
                     p.pos[0] += (p.home[0] - p.pos[0]) * k
@@ -2610,6 +2661,44 @@ def _apply_exposure(rgb01, target):
     return np.clip(rgb01 * (target / m), 0.0, 1.0)
 
 
+_C9_COMPLETE = ((0.0,0.0,0.117417,0.117417,0,0.0,0.080346),(1.0,1.0,2.385024,2.385024,0,0.034611,0.0))
+_C9_PIN  = ((0.0,0.0,0.007434,0.007434,3,0.0,0.499157),(1.0,1.0,7.407607,7.407607,3,0.042027,0.0))
+_C9_POUT = ((0.0,0.0,1.009832,1.009832,2,0.0,0.349073),(1.0,1.0,0.001792,0.001792,1,1.0,0.0))
+_C9_LV   = ((0.0,0.0,0.0,0.0,0,0.0,0.0),(1.0,1.0,3.194780,3.194780,0,0.025490,0.0))
+
+
+def _c9_eval(kf, x):
+    # 统一走 Unity weighted curve 的贝塞尔求值；旧实现把 key0 的 inWeight
+    # 当成出切线权重，wm=2(Out) 时取错字段。
+    return _u_curve_value(kf, x)
+
+
+def _c9_complete_vals(ag):
+    """真值：全拼完(t=ag=0) → 等 1.5s → 1.0s 按 completePostEffectCurve 推三值。"""
+    v = _c9_eval(_C9_COMPLETE, min(1.0, max(0.0, (ag - 1.5) / 1.0))) if ag > 1.5 else 0.0
+    return {"glitchDog": v, "vigRadius": 0.55 - 0.2 * v, "bloom": 1.0 - v}
+
+
+def _c9_leave_vals(ag_leave):
+    """真值：点确认后 3.3s，三条 leave 曲线同形，目标 0.5 / 0.1 / 0.0。"""
+    t = min(1.0, max(0.0, ag_leave / 3.3))
+    v = _c9_eval(_C9_LV, t)
+    return {"glitch": 0.5 * v, "vigRadius": 0.55 + (0.1 - 0.55) * v, "exposureZero": v}
+
+
+def _c9_exposure(ag_popup):
+    """真值：ShowPopupExposure — 等 0.9s → 0.1s e 0→0.5(popIn) → 0.5s e 0.5→0(popOut) → 复位；返回 e。"""
+    if ag_popup <= 0.9: return 0.0
+    if ag_popup <= 1.0: return 0.5 * _c9_eval(_C9_PIN, (ag_popup - 0.9) / 0.1)
+    if ag_popup <= 1.5: return 0.5 - 0.5 * _c9_eval(_C9_POUT, (ag_popup - 1.0) / 0.5)
+    return 0.0
+
+
+def _c9_whiteout(e):
+    """ApplyExposure：whiteoutLevels +0x3c=e，+0x34=1-0.999e。"""
+    return {"level": e, "white": 1.0 - 0.999 * e}
+
+
 def render(st, t=0.0):
     a = st.a
     # 每帧刷新六块碎片的 _CharacterOpacity 短脉冲包络（见 _op_env_at 的注释）。
@@ -2665,6 +2754,14 @@ def render(st, t=0.0):
     # 曝光 override（MB196 组1 的第一值 0.11742 一带）而不是一层黑。
 
     _fage0 = float(getattr(st, "gate_age", 0.0))
+    # TweenCompletePostEffects 协程真值（TD3737 MoveNext 逐句）：
+    # gate_ready 后先等 1.5s，再用 1.0s 把 completePostEffectCurve 从 0 推到 1，
+    # 之后三个设置停在终值：GlitchDog.glitchMapBrightness=v、
+    # Vignette.radius=0.55-0.2v、Bloom 颜色整体乘 brightness=1-v。
+    if getattr(st, "gate_ready", False):
+        _c9v = _c9_complete_vals(_fage0)
+    else:
+        _c9v = {"glitchDog": 0.0, "vigRadius": 0.55, "bloom": 1.0}
     # 兄弟顺序：Pieces(30) 在 Gate(132) **之前**，所以门板的白框（横条 + 两条竖边）
     # 是盖在碎片上面的 —— 原片 5.0s 槽 3 已落、洞顶 y110 仍是 205（碎片只有 58），
     # 说明那条 x[589,747] y[94,150] 的白横条压在碎片之上，不是被碎片挡着。
@@ -2835,12 +2932,19 @@ def render(st, t=0.0):
         _gl = _tri_glow(CANVAS_W, CANVAS_H, st, t)
         if _gl is not None:
             _rgb = np.clip(_rgb + _gl, 0.0, 1.0)
+        # BloomSettings.SetMaterialData 把 bloomColor 四个分量都乘 brightness 后
+        # 才 SetColor；完成协程里 brightness=1-v。
+        _bloom_col = (float(_c9v["bloom"]),) * 3
         _rgb = _post_bloom(_rgb, threshold=0.13, radius=2.6, intensity=1.2,
-                           levels=1, protect=_prot * 0.85)
+                           color=_bloom_col, levels=1, protect=_prot * 0.85)
         if _os.environ.get("HP_DBG"): _dbg("bloom")
-        _rgb = _post_glitchdog(_rgb, a, t)
+        _gd_p = dict(_GD)
+        _gd_p["glitchMapBrightness"] = float(_c9v["glitchDog"])
+        _rgb = _post_glitchdog(_rgb, a, t, P=_gd_p)
         if _os.environ.get("HP_DBG"): _dbg("gdog")
-        _rgb = _post_vignette(_rgb)
+        _vig_p = dict(_VIG)
+        _vig_p["radius"] = float(_c9v["vigRadius"])
+        _rgb = _post_vignette(_rgb, P=_vig_p)
         if _os.environ.get("HP_DBG"): _dbg("vig")
         # ---- pieceCompletedTween：每块落位那一下的短闪（整段拼图期间都有效）----
         # 原片洞心：4.5s (53,55,61)、5.5s (33,38,43)、9.5s (30,35,40)、
@@ -2871,16 +2975,7 @@ def render(st, t=0.0):
         #   leavePostEffectDuration = 3.3（序列化里唯一的 float）
         # ---- 六条曲线关键帧真值（level35 pathID196 @180/264/336/424/496/568 实读，2026-12-16 夜）----
         # (time, value, inSlope, outSlope, weightedMode, inWeight, outWeight)
-        def _c9_eval(kf, x):
-            """Unity AnimationCurve.Evaluate 的两关键帧版：Hermite 插值，切線乘段长。"""
-            x = min(1.0, max(0.0, x)); dt = 1.0
-            t0, v0, _, m0, wm0, _, w0 = kf[0]
-            t1, v1, m1, _, wm1, w1, _ = kf[1]
-            if wm0 in (2, 3) and w0 > 0: m0 = m0 * 3.0 * w0
-            if wm1 in (1, 3) and w1 > 0: m1 = m1 * 3.0 * w1
-            s = x; s2 = s * s; s3 = s2 * s
-            return ((2*s3-3*s2+1)*v0 + (s3-2*s2+s)*dt*m0
-                    + (-2*s3+3*s2)*v1 + (s3-s2)*dt*m1)
+        # 求值统一用模块级 _c9_eval（Unity 加权贝塞尔），这里不再复制一份。
         _C9_COMPLETE = ((0.0,0.0,0.117417,0.117417,0,0.0,0.080346),
                         (1.0,1.0,2.385024,2.385024,0,0.034611,0.0))
         _C9_PIN  = ((0.0,0.0,0.007434,0.007434,3,0.0,0.499157),
@@ -3547,14 +3642,16 @@ def preview(out_dir, fps=30, seconds=16.0, start=None, end=None):
     # 顺序不是 1..6，也不是之前记的 (3,1,2,4,5,6)。之前那版是拿错坐标（U_H=576）
     # 采样推出来的，整张表都偏了 134 像素，所以 7.0s 我这有三块、原片只有一块 ——
     # 这就是「跟原片不一样」的最大结构差。
-    # settle = 松手 + _PP_SNAP_DUR(1.0098)，所以松手 = 落定 − 1.0098。
-    _SNAP = 1.009832
+    # 代码真值：达标松手即进吸附（state=3），snapDuration=0.2s；OnPieceCompleted
+    # 也在松手这一帧触发。原片槽位亮度跳变对应的就是松手/吸附起步，所以 t1 直接
+    # 用观测到的 hit，不再减一个错把切线当秒数的 1.0098。
+    _SNAP = _PP_SNAP_DUR
     _seq = ((1, 1.50), (6, 5.80), (5, 6.60), (4, 7.90), (2, 8.80), (3, 9.80))
     _hit = (4.90, 8.00, 8.80, 10.10, 11.00, 12.00)
     plan = []
     for (i, t0), hit in zip(_seq, _hit):
-        plan.append((i, t0, hit - _SNAP))    # t0=开始拖, t1=松手（之后 1.0098 秒吸进去）
-    gate_t = plan[-1][2] + _SNAP + 7.70   # 11.8 拼满 + 7.7 = 19.5 弹窗起渐显
+        plan.append((i, t0, hit))    # t0=开始拖, t1=达标松手（之后 0.2s 吸进去）
+    gate_t = plan[-1][2] + 7.70      # 12.0 最后一次松手 + 7.7 ≈ 19.7 弹窗起渐显
     yes_t = gate_t + POP_SHOW_TIME + 0.15
 
     total = int(fps * seconds)
@@ -3582,16 +3679,9 @@ def preview(out_dir, fps=30, seconds=16.0, start=None, end=None):
                 if st.drag == idx:
                     st.on_move(sx + (tx - sx) * k, sy + (ty - sy) * k)
             elif st.drag == idx and now >= t1:
-                # 松手点必须是槽位（SNAP_DIST=40 是 prefab 真值，离远了根本吸不上），
-                # 但「吸附」那 1.009832 秒要走的是「从散落位飞进槽」这一整段 ——
-                # 原片 7.0s 槽 6 还是 25（空的），7.5s 就 103（碎片盖上来），
-                # 说明碎片是在 snap 中途才进洞的。
-                # 所以：先让 on_up 在槽位正常吸附（音效/状态都走正规流程），
-                # 紧接着把 settle_from 改回散落位，让那 1 秒真的从外面飞进来。
-                _p = st.pieces[idx]
-                _home_c = (_p.home[0] + _p.size[0] / 2.0, _p.home[1] + _p.size[1] / 2.0)
+                # 预览轨迹在 t1 已经把指针送到槽心，on_up 走正规吸附：
+                # settleFrom 是松手时位置，0.2s 曲线吸进 target。
                 st.on_up(*target_center(idx))
-                _p.settle_from = [_home_c[0] - _p.size[0] / 2.0, _home_c[1] - _p.size[1] / 2.0]
         if st.gate_ready and st.phase == "play" and now >= gate_t:
             st.gate_hover = True
             st.on_down(0.0, 100.0)
@@ -3637,7 +3727,7 @@ def selftest():
         for k in range(1, 11):
             st.on_move(cx + (tx - cx) * k / 10, cy + (ty - cy) * k / 10)
         st.on_up(tx, ty)
-        for _ in range(10):
+        for _ in range(20):   # snapDuration=0.2s，留一帧余量
             st.update(1 / 60)
         check(f"第{i}块吸附", st.pieces[i].placed)
         _w = piece_world(i)
