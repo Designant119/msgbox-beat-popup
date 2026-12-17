@@ -522,6 +522,20 @@ def selftest():
         ok = ok and bool(cond)
         log.append(("PASS" if cond else "FAIL") + "  " + name + ("  " + extra if extra else ""))
 
+    # 0. 门完成阶段 shader 的流动向量必须是真值 vec3，不能被当 vec4 上传失败变成全 0
+    _pr = g.r.program(36)
+    g.r.bind_material(_pr, 3, start_unit=1)
+    _nd = tuple(round(float(x), 3) for x in _pr["_NormalMoveDir"].value)
+    _td = tuple(round(float(x), 3) for x in _pr["_TransMoveDir"].value)
+    check("DoorFinished 流动方向真值", _nd == (0.5, 0.5, 0.0) and _td == (-0.5, -0.5, 0.0),
+          f"n={_nd} t={_td}")
+    _pg = g.r.program(40)
+    g.r.bind_material(_pg, 4, start_unit=1)
+    _gnd = tuple(round(float(x), 3) for x in _pg["_NormalMoveDir"].value)
+    _gtd = tuple(round(float(x), 3) for x in _pg["_TransMoveDir"].value)
+    check("GateHL 流动方向真值", _gnd == (0.5, 0.5, 0.0) and _gtd == (-0.5, -0.5, 0.0),
+          f"n={_gnd} t={_gtd}")
+
     def scr(lx, ly):
         return lx * g.scale, g.h - ly * g.scale
 

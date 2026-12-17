@@ -387,7 +387,12 @@ class TruthRenderer:
                     pass
         for k, v in mat["colors"].items():
             try:
-                prog[k].value = (v["r"], v["g"], v["b"], v["a"])
+                u = prog[k]
+                # 材质 colors 里可能存 vec2/vec3（如 _NormalMoveDir/_TransMoveDir），
+                # 必须按 shader uniform 的真实维度上传，塞 4 个分量会抛异常被吞掉变全 0。
+                dim = getattr(u, "dimension", 4)
+                vals = (v["r"], v["g"], v["b"], v["a"])
+                u.value = vals[0] if dim == 1 else vals[:dim]
             except Exception:
                 pass
         unit = start_unit
