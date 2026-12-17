@@ -3,7 +3,7 @@
 
 用法：
     python render_chart_filter_demo.py --out "ハテ谱面滤镜_曲绘演示.mp4"
-注意：底图是官方 AT 曲绘，不是游戏谱面原片；滤镜链/关键帧/贴图全部来自原版资源真值。
+注意：底图是ハテ 曲绘（assets/hate/曲绘.png 合成的黑底图），不是游戏谱面原片；滤镜链/关键帧/贴图全部来自原版资源真值。
 """
 import argparse
 import os
@@ -28,7 +28,7 @@ def fit_cover(path, w, h):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--image", default=os.path.join(HERE, "artwork", "hate_AT_illustration.png"))
+    ap.add_argument("--image", default=os.path.join(HERE, "artwork", "hate_illustration.png"))
     ap.add_argument("--audio", default=os.path.join(HERE, "hate_music.wav"))
     ap.add_argument("--out", default=os.path.join(HERE, "ハテ谱面滤镜_曲绘演示.mp4"))
     ap.add_argument("--width", type=int, default=1280)

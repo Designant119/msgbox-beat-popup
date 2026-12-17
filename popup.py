@@ -357,7 +357,7 @@ SPI_SETDESKWALLPAPER = 0x0014
 SPIF_UPDATEINIFILE = 0x01
 SPIF_SENDCHANGE = 0x02
 
-WALLPAPER = "artwork/hate_AT_illustration.png"   # 跑的时候换成这张（ハテ AT 曲绘），退出还原；None = 不碰桌面
+WALLPAPER = "artwork/hate_illustration.png"   # 跑的时候换成这张（ハテ 曲绘），退出还原；None = 不碰桌面
 _orig_wp = None
 _orig_style = None
 _wp_armed = False   # 只有真换过壁纸才需要还原，原桌面是纯色也得还原

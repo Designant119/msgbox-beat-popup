@@ -50,7 +50,7 @@ python hate_puzzle.py --preview frames --fps 12 --seconds 17   # 导帧（自动
 | `hate_music.wav` | 《ハテ》游戏原版音频（4.1.0.1 安装包抽出，174.97 秒） |
 | `hate_AT_chart.json` / `hate_AT_chart_rpe.json` | 《ハテ》AT 官方谱面原文件 / RPE 转换版 |
 | `subtitles.txt` | 旁白字幕，`秒|正文`，可选 |
-| `artwork/hate_AT_illustration.png` | 当前运行时桌面壁纸（ハテ AT 曲绘），打包进 exe |
+| `artwork/hate_illustration.png` | 当前运行时桌面壁纸（ハテ 曲绘，`assets/hate/曲绘.png` 合成的 1920×1080 黑底图），打包进 exe |
 | `artwork/pus_crystal_1920.png` | 旧 PUS 曲绘备份 |
 | `.github/workflows/build.yml` | GitHub Actions 打包 exe |
 
@@ -68,7 +68,7 @@ python hate_puzzle.py --preview frames --fps 12 --seconds 17   # 导帧（自动
 python popup.py
 ```
 
-需要 `popup.py`、`beats.py`、`hate_music.wav`、`artwork/hate_AT_illustration.png` 在同目录结构，字幕可选。
+需要 `popup.py`、`beats.py`、`hate_music.wav`、`artwork/hate_illustration.png` 在同目录结构，字幕可选。
 
 ## 运行时会做什么
 
@@ -97,7 +97,7 @@ python popup.py
 | `QUIET` | `True` | 控制台一句不吭；调试改成 `False` |
 | `FADE_SECS` | `2.5` | 曲终暗下来的时长 |
 | `FADE_HOLD` | `1.2` | 黑屏停留多久 |
-| `WALLPAPER` | `artwork/hate_AT_illustration.png` | 运行时换的壁纸（ハテ AT 曲绘），`None` = 不碰桌面 |
+| `WALLPAPER` | `artwork/hate_illustration.png` | 运行时换的壁纸（ハテ 曲绘），`None` = 不碰桌面 |
 | `DESKTOP_FX` | `True` | 整屏特效层开关 |
 | `FX_MODE` | `"hate"` | `"hate"`《ハテ》谱面原版滤镜（默认）/`"full"` 染色+粒子/`"tint"` 只染色/`"spark"` 只粒子/`"warp"` 整屏扭曲 |
 | `FX_FPS` | `60` | 特效目标帧率 |

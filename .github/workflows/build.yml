@@ -37,7 +37,7 @@ jobs:
             --collect-all moderngl `
             --collect-all glcontext `
             --add-data "artwork/pus_crystal_1920.png;artwork" `
-            --add-data "artwork/hate_AT_illustration.png;artwork" `
+            --add-data "artwork/hate_illustration.png;artwork" `
             --add-data "assets/hate/chart;assets/hate/chart" `
             --add-data "assets/hate/glitch/tex_Glitch4in1.png;assets/hate/glitch" `
             --add-data "hate_music.wav;." `
