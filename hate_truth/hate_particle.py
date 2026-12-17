@@ -7,12 +7,14 @@
   - Shape：type=5 = Box（Unity 6000 ParticleSystemShapeType.Box=5），体积均匀采样，
            m_Scale=(50.3,13,1)，无旋转；世界坐标中心 (0,0)（相机正交 size=5，视野 10 单位高）
   - Initial：startLifetime 常数 99999；startSpeed 0；startSize 两常数随机 1.5..3；
-             startColor RandomColor 0..1 随机（黑↔红插值：R∈[0,1], G=B=0），alpha=1
+             startColor mode=RandomColor(4) 在 Gradient(白→黑, alpha=1) 上随机取点：
+             vColor=(v,v,v,1)，v∈[0,1]（不是 minColor/maxColor 的黑↔红插值）
   - ColorOverLifetime：白→白（0..0.9735）→透明，寿命极长所以 3.3s 内 alpha≈1
   - Renderer：Billboard，材质 HateParticle（Hidden/HateParticle shader 39），贴图 Hate.png（Clamp/Bilinear）
-  - Shader：vertex color 的 R 选贴图通道（min(floor(R*4),3)：0=R,1=G,2=B,3=A）；
-           saturation = lerp(0.8,1,vColor.y)=0.8；brightness=max(lerp(-0.5,1,vColor.z),0)=0；
-           out.rgb = (sat*HSV色 + 1) * brightness = 0 → 纯黑；
+  - Shader：vertex color 的 R=v 选贴图通道（min(floor(v*4),3)：0=R,1=G,2=B,3=A）；
+           saturation = lerp(0.8,1,v)；brightness = max(lerp(-0.5,1,v),0)；
+           _Color=(1,0,0,1) 时 HSL 基色=(1,1-sat,1-sat)；
+           out.rgb = 基色 * brightness（红色系，v<1/3 时亮度为 0）；
            out.a = selectedChannel * _Color.w * vColor.a
   - UV：v' = v * 2.67 - 0.89，Clamp；横向 u 不变
 
@@ -99,7 +101,11 @@ class HateParticles:
         self.sim_t = 0.0
         self.spawn_acc = 0.0
         self.rng = random.Random(0x9E3779B9)
-        self.particles = []  # [x_world, y_world, size_world, channel]
+        mat = self.cfg["renderer"]["material"]
+        self._color = tuple(float(x) for x in mat.get("color", [1.0, 0.0, 0.0, 1.0]))
+        self._sat = tuple(float(x) for x in mat.get("saturationRange", [0.8, 1.0]))
+        self._br = tuple(float(x) for x in mat.get("brightnessRange", [-0.5, 1.0]))
+        self.particles = []  # [x_world, y_world, size_world, channel, r, g, b]
         self.started_at = None
         self._ready = False
         self._tex = []
@@ -134,8 +140,10 @@ class HateParticles:
             map_y_c = np.clip(map_y, 0.0, H - 1.0)
             a = cv2.remap(src, map_x_c, map_y_c, cv2.INTER_LINEAR,
                           borderMode=cv2.BORDER_REPLICATE)
-            # out.rgb = 0；out.a = 选定通道值（_Color.w=1, vColor.a=1）
-            rgba = np.zeros((n, n, 4), dtype=np.uint8)
+            # 烘焙 RGBA=(白, selectedChannel)：绘制时 UI shader 用 vertex color 乘出红色 RGB，
+            # alpha 由选定通道遮罩决定（等价于原 shader 的 out.a = selectedChannel）。
+            rgba = np.empty((n, n, 4), dtype=np.uint8)
+            rgba[:, :, :3] = 255
             rgba[:, :, 3] = np.clip(a * 255.0 + 0.5, 0, 255).astype(np.uint8)
             chans.append(rgba)
         self._baked = chans
@@ -186,8 +194,18 @@ class HateParticles:
         x = (self.rng.random() - 0.5) * self.sx + self.base_x
         y = (self.rng.random() - 0.5) * self.sy + self.base_y
         size = self.size_min + self.rng.random() * (self.size_max - self.size_min)
-        chan = min(int(math.floor(self.rng.random() * 4.0)), 3)
-        self.particles.append([x, y, size, chan])
+        # RandomColor 模式在 Gradient(白→黑) 上随机取点：vColor=(v,v,v,1)
+        v = self.rng.random()
+        chan = min(int(math.floor(v * 4.0)), 3)
+        sat = self._sat[0] + (self._sat[1] - self._sat[0]) * v
+        bright = max(self._br[0] + (self._br[1] - self._br[0]) * v, 0.0)
+        # 当前材质 _Color=(1,0,0,1)，shader 中 HSL 基色为 (1, 1-sat, 1-sat)
+        if self._color[:3] == (1.0, 0.0, 0.0):
+            base_r, base_g, base_b = 1.0, 1.0 - sat, 1.0 - sat
+        else:
+            base_r, base_g, base_b = self._color[:3]
+        self.particles.append([x, y, size, chan,
+                               base_r * bright, base_g * bright, base_b * bright])
 
     def update(self, dt):
         if not self.active:
@@ -216,14 +234,14 @@ class HateParticles:
         # 每通道收集可见粒子的三角形
         arrays = [None, None, None, None]
         buckets = [[], [], [], []]
-        for (wx, wy, sz, chan) in self.particles:
+        for (wx, wy, sz, chan, cr, cg, cb) in self.particles:
             cx = cw * 0.5 + wx * f
             cy = ch * 0.5 + wy * f
             h = sz * f
             x0, y0, x1, y1 = cx - h * 0.5, cy - h * 0.5, cx + h * 0.5, cy + h * 0.5
             if x1 < 0 or y1 < 0 or x0 > cw or y0 > ch:
                 continue
-            buckets[chan].append((x0, y0, x1, y1))
+            buckets[chan].append((x0, y0, x1, y1, cr, cg, cb))
         any_draw = False
         ctx.enable(moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
@@ -247,9 +265,10 @@ class HateParticles:
             arr[:, :, 2] = 0.0
             arr[:, :, 3] = qx[None, :]
             arr[:, :, 4] = qy[None, :]
-            arr[:, :, 5] = 1.0
-            arr[:, :, 6] = 1.0
-            arr[:, :, 7] = 1.0
+            cols = np.array([[a[4], a[5], a[6]] for a in lst], dtype=np.float32)
+            arr[:, :, 5] = cols[:, 0:1]
+            arr[:, :, 6] = cols[:, 1:2]
+            arr[:, :, 7] = cols[:, 2:3]
             arr[:, :, 8] = 1.0
             buf = arr.reshape(-1).tobytes()
             self._vbo[ci].write(buf)

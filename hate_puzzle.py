@@ -674,6 +674,11 @@ def selftest():
     check("离场 1.0s：粒子已发射并持续增加", g.hate_particles.active and len(g.hate_particles.particles) > 5,
           f"n={len(g.hate_particles.particles)}")
     check("离场 1.0s：文字替换已启动", len(pop.scrambles) > 0)
+    _cols = [tuple(p[4:7]) for p in g.hate_particles.particles]
+    _red_ok = (any(c[0] > 0.05 for c in _cols) and
+               all(abs(c[1] - c[2]) < 1e-6 and c[0] >= c[1] - 1e-6 for c in _cols))
+    check("离场粒子 RGB 为红色系(非纯黑)", _red_ok,
+          "r=%.3f g=%.3f b=%.3f" % _cols[-1])
     # 粒子必须落在 Box 形状 m_Scale=(50.3,13) 的半个范围内（世界坐标）
     hx, hy = 50.3 / 2.0 + 1e-3, 13.0 / 2.0 + 1e-3
     inside = all(abs(p[0]) <= hx and abs(p[1]) <= hy for p in g.hate_particles.particles)

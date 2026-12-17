@@ -37,6 +37,29 @@
    "keys": []
   },
   "startColor": {
+   "minMaxState": 4,
+   "mode": "RandomColor",
+   "gradient": {
+    "times": [
+     0.0,
+     1.0
+    ],
+    "colors": [
+     [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+     ]
+    ]
+   },
+   "note": "RandomColor samples gradient(white->black, alpha=1) at random point -> vColor=(v,v,v,1)",
    "minColor": [
     0.0,
     0.0,
@@ -48,8 +71,7 @@
     0.0,
     0.0,
     1.0
-   ],
-   "minMaxState": 4
+   ]
   },
   "gravityModifier": {
    "minMaxState": 0.0,
