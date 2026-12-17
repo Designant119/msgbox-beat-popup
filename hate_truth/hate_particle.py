@@ -7,8 +7,8 @@
   - Shape：type=5 = Box（Unity 6000 ParticleSystemShapeType.Box=5），体积均匀采样，
            m_Scale=(50.3,13,1)，无旋转；世界坐标中心 (0,0)（相机正交 size=5，视野 10 单位高）
   - Initial：startLifetime 常数 99999；startSpeed 0；startSize 两常数随机 1.5..3；
-             startColor mode=RandomColor(4) 在 Gradient(白→黑, alpha=1) 上随机取点：
-             vColor=(v,v,v,1)，v∈[0,1]（不是 minColor/maxColor 的黑↔红插值）
+             startColor mode=RandomColor(4) 在 Gradient(白→黑, alpha=1) 上随机取点并插值：
+             vColor=(v,v,v,1)，v∈[0,1)（不是 minColor/maxColor 的黑↔红插值）
   - ColorOverLifetime：白→白（0..0.9735）→透明，寿命极长所以 3.3s 内 alpha≈1
   - Renderer：Billboard，材质 HateParticle（Hidden/HateParticle shader 39），贴图 Hate.png（Clamp/Bilinear）
   - Shader：vertex color 的 R=v 选贴图通道（min(floor(v*4),3)：0=R,1=G,2=B,3=A）；
@@ -194,8 +194,30 @@ class HateParticles:
         x = (self.rng.random() - 0.5) * self.sx + self.base_x
         y = (self.rng.random() - 0.5) * self.sy + self.base_y
         size = self.size_min + self.rng.random() * (self.size_max - self.size_min)
-        # RandomColor 模式在 Gradient(白→黑) 上随机取点：vColor=(v,v,v,1)
-        v = self.rng.random()
+        # RandomColor 模式：Unity 在 maxGradient（白→黑）上均匀随机取一点，按渐变
+        # 做线性插值得到 vColor=(v,v,v,1)，v∈[0,1)。原片可直接看到四种通道的结果：
+        #   v<0.25 → R 通道（brightness=0，全黑不可见）
+        #   0.25~0.5 → G 通道碎片，暗红；0.5~0.75 → B 通道碎片，中亮红
+        #   0.75~1 → A 通道完整「縄上ユ」字，bright=0.625~1，最亮
+        # 原片 22.8s 左下是分段的红碎片、右侧才是完整亮字，且整帧红色峰值长期在
+        # 150~200 而非 255，正对应 v 连续分布；若取不插值白键会所有粒子都是 A 通道
+        # 满亮整字（密度和亮度都翻数倍），与原片不符。
+        grad = self.cfg["initial"]["startColor"].get("gradient", {})
+        g_times = grad.get("times", [0.0, 1.0])
+        g_cols = grad.get("colors", [[1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0]])
+        gt = self.rng.random()
+        col = g_cols[-1]
+        if gt <= float(g_times[0]):
+            col = g_cols[0]
+        else:
+            for k in range(len(g_times) - 1):
+                t0, t1 = float(g_times[k]), float(g_times[k + 1])
+                if gt <= t1:
+                    f = (gt - t0) / max(1e-9, t1 - t0)
+                    c0, c1 = g_cols[k], g_cols[k + 1]
+                    col = [float(c0[j]) + (float(c1[j]) - float(c0[j])) * f for j in range(4)]
+                    break
+        v = float(col[0])
         chan = min(int(math.floor(v * 4.0)), 3)
         sat = self._sat[0] + (self._sat[1] - self._sat[0]) * v
         bright = max(self._br[0] + (self._br[1] - self._br[0]) * v, 0.0)

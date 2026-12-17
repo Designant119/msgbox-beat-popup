@@ -1,257 +1,258 @@
 {
- "meta": {
-  "source": "level35 ParticleSystem component 80 / ParticleSystemRenderer 81 / Material sharedassets35 pathID5 / Hidden/HateParticle shader 39",
-  "node": "HateParticle/Particle System"
- },
- "main": {
-  "lengthInSec": 5.0,
-  "looping": true,
-  "playOnAwake": false,
-  "simulationSpeed": 1.0,
-  "scalingMode": 1,
-  "maxParticles": 30000
- },
- "initial": {
-  "startLifetime": {
-   "minMaxState": 0.0,
-   "scalar": 99999.0,
-   "minScalar": 20.0,
-   "keys": []
+  "meta": {
+    "source": "level35 ParticleSystem component 80 / ParticleSystemRenderer 81 / Material sharedassets35 pathID5 / Hidden/HateParticle shader 39",
+    "node": "HateParticle/Particle System"
   },
-  "startSpeed": {
-   "minMaxState": 0.0,
-   "scalar": 0.0,
-   "minScalar": 5.0,
-   "keys": []
+  "main": {
+    "lengthInSec": 5.0,
+    "looping": true,
+    "playOnAwake": false,
+    "simulationSpeed": 1.0,
+    "scalingMode": 1,
+    "maxParticles": 30000
   },
-  "startSize": {
-   "minMaxState": 3.0,
-   "scalar": 3.0,
-   "minScalar": 1.5,
-   "keys": []
-  },
-  "startRotation": {
-   "minMaxState": 0.0,
-   "scalar": 0.0,
-   "minScalar": 0.0,
-   "keys": []
-  },
-  "startColor": {
-   "minMaxState": 4,
-   "mode": "RandomColor",
-   "gradient": {
-    "times": [
-     0.0,
-     1.0
-    ],
-    "colors": [
-     [
-      1.0,
-      1.0,
-      1.0,
-      1.0
-     ],
-     [
-      0.0,
-      0.0,
-      0.0,
-      1.0
-     ]
-    ]
-   },
-   "note": "RandomColor samples gradient(white->black, alpha=1) at random point -> vColor=(v,v,v,1)",
-   "minColor": [
-    0.0,
-    0.0,
-    0.0,
-    1.0
-   ],
-   "maxColor": [
-    1.0,
-    0.0,
-    0.0,
-    1.0
-   ]
-  },
-  "gravityModifier": {
-   "minMaxState": 0.0,
-   "scalar": 0.0,
-   "minScalar": 0.0,
-   "keys": []
-  }
- },
- "emission": {
-  "enabled": true,
-  "rateOverTime": {
-   "minMaxState": 1.0,
-   "scalar": 5000.0,
-   "minScalar": 10.0,
-   "keys": [
-    {
-     "inSlope": -0.004956403281539679,
-     "outSlope": -0.004956403281539679,
-     "time": 0.0,
-     "value": 0.0010000000474974513,
-     "inWeight": 0.3333333432674408,
-     "outWeight": 0.8370606303215027,
-     "weightedMode": 3.0
+  "initial": {
+    "startLifetime": {
+      "minMaxState": 0.0,
+      "scalar": 99999.0,
+      "minScalar": 20.0,
+      "keys": []
     },
-    {
-     "inSlope": 0.011359374038875103,
-     "outSlope": 0.011359374038875103,
-     "time": 1.0,
-     "value": 1.0,
-     "inWeight": 1.0,
-     "outWeight": 0.3333333432674408,
-     "weightedMode": 3.0
+    "startSpeed": {
+      "minMaxState": 0.0,
+      "scalar": 0.0,
+      "minScalar": 5.0,
+      "keys": []
+    },
+    "startSize": {
+      "minMaxState": 3.0,
+      "scalar": 3.0,
+      "minScalar": 1.5,
+      "keys": []
+    },
+    "startRotation": {
+      "minMaxState": 0.0,
+      "scalar": 0.0,
+      "minScalar": 0.0,
+      "keys": []
+    },
+    "startColor": {
+      "minMaxState": 4,
+      "mode": "RandomColor",
+      "gradient": {
+        "times": [
+          0.0,
+          1.0
+        ],
+        "colors": [
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "note": "RandomColor: sample maxGradient (white@t0 -> black@t1) at uniform random t and linearly interpolate -> vColor=(v,v,v,1), v in [0,1). Shader maps r=v to channel floor(v*4) (R/G/B/A), saturation=lerp(.8,1,v), brightness=max(lerp(-.5,1,v),0): v<1/3 black(invisible); v in [.25,.5) dim G fragments; [.5,.75) medium B fragments; [.75,1] bright A full glyphs with brightness .625..1. Original frames show both fragmented channel masks and full glyphs with varying peak ~150-200, confirming interpolated sampling.",
+      "minColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "maxColor": [
+        1.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "randomColorInterpolated": true
+    },
+    "gravityModifier": {
+      "minMaxState": 0.0,
+      "scalar": 0.0,
+      "minScalar": 0.0,
+      "keys": []
     }
-   ]
   },
-  "rateOverDistance": {
-   "minMaxState": 0.0,
-   "scalar": 0.0,
-   "minScalar": 0.0,
-   "keys": []
-  }
- },
- "shape": {
-  "enabled": true,
-  "type": 5,
-  "angle": 25.0,
-  "radius": 1.0,
-  "radiusThickness": 1.0,
-  "length": 5.0,
-  "scale": [
-   50.29999923706055,
-   13.0,
-   1.0
-  ],
-  "rotation": [
-   0.0,
-   0.0,
-   0.0
-  ],
-  "position": [
-   0.0,
-   0.0,
-   0.0
-  ]
- },
- "colorOverLifetime": {
-  "enabled": true,
-  "gradient": {
-   "times": [
-    0.0,
-    0.9735256,
-    1.0,
-    1.0
-   ],
-   "colors": [
-    [
-     1.0,
-     1.0,
-     1.0,
-     1.0
-    ],
-    [
-     1.0,
-     1.0,
-     1.0,
-     1.0
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     0.0
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     0.0
-    ]
-   ]
+  "emission": {
+    "enabled": true,
+    "rateOverTime": {
+      "minMaxState": 1.0,
+      "scalar": 5000.0,
+      "minScalar": 10.0,
+      "keys": [
+        {
+          "inSlope": -0.004956403281539679,
+          "outSlope": -0.004956403281539679,
+          "time": 0.0,
+          "value": 0.0010000000474974513,
+          "inWeight": 0.3333333432674408,
+          "outWeight": 0.8370606303215027,
+          "weightedMode": 3.0
+        },
+        {
+          "inSlope": 0.011359374038875103,
+          "outSlope": 0.011359374038875103,
+          "time": 1.0,
+          "value": 1.0,
+          "inWeight": 1.0,
+          "outWeight": 0.3333333432674408,
+          "weightedMode": 3.0
+        }
+      ]
+    },
+    "rateOverDistance": {
+      "minMaxState": 0.0,
+      "scalar": 0.0,
+      "minScalar": 0.0,
+      "keys": []
+    }
   },
-  "minMaxState": 1
- },
- "sizeOverLifetime": {
-  "enabled": false
- },
- "rotationOverLifetime": {
-  "enabled": false
- },
- "velocityOverLifetime": {
-  "enabled": false
- },
- "forceOverLifetime": {
-  "enabled": false
- },
- "noise": {
-  "enabled": false
- },
- "uv": {
-  "enabled": false
- },
- "renderer": {
-  "renderMode": 0,
-  "material": {
-   "name": "HateParticle",
-   "shader": "Hidden/HateParticle",
-   "color": [
-    1.0,
-    0.0,
-    0.0,
-    1.0
-   ],
-   "saturationRange": [
-    0.8,
-    1.0
-   ],
-   "brightnessRange": [
-    -0.5,
-    1.0
-   ],
-   "hateText_ST": {
+  "shape": {
+    "enabled": true,
+    "type": 5,
+    "angle": 25.0,
+    "radius": 1.0,
+    "radiusThickness": 1.0,
+    "length": 5.0,
     "scale": [
-     1.0,
-     2.67
+      50.29999923706055,
+      13.0,
+      1.0
     ],
-    "offset": [
-     0.0,
-     -0.89
+    "rotation": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "position": [
+      0.0,
+      0.0,
+      0.0
     ]
-   },
-   "texture": "assets/hate/Hate.png",
-   "wrap": "clamp",
-   "filter": "bilinear"
+  },
+  "colorOverLifetime": {
+    "enabled": true,
+    "gradient": {
+      "times": [
+        0.0,
+        0.9735256,
+        1.0,
+        1.0
+      ],
+      "colors": [
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ]
+    },
+    "minMaxState": 1
+  },
+  "sizeOverLifetime": {
+    "enabled": false
+  },
+  "rotationOverLifetime": {
+    "enabled": false
+  },
+  "velocityOverLifetime": {
+    "enabled": false
+  },
+  "forceOverLifetime": {
+    "enabled": false
+  },
+  "noise": {
+    "enabled": false
+  },
+  "uv": {
+    "enabled": false
+  },
+  "renderer": {
+    "renderMode": 0,
+    "material": {
+      "name": "HateParticle",
+      "shader": "Hidden/HateParticle",
+      "color": [
+        1.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "saturationRange": [
+        0.8,
+        1.0
+      ],
+      "brightnessRange": [
+        -0.5,
+        1.0
+      ],
+      "hateText_ST": {
+        "scale": [
+          1.0,
+          2.67
+        ],
+        "offset": [
+          0.0,
+          -0.89
+        ]
+      },
+      "texture": "assets/hate/Hate.png",
+      "wrap": "clamp",
+      "filter": "bilinear"
+    }
+  },
+  "transform": {
+    "position": [
+      0.0,
+      0.0,
+      95.5
+    ],
+    "rotation": [
+      0,
+      0,
+      0,
+      1
+    ],
+    "scale": [
+      1,
+      1,
+      1
+    ]
+  },
+  "camera": {
+    "ortho": true,
+    "orthoSize": 5.0,
+    "position": [
+      0,
+      0,
+      -10
+    ]
   }
- },
- "transform": {
-  "position": [
-   0.0,
-   0.0,
-   95.5
-  ],
-  "rotation": [
-   0,
-   0,
-   0,
-   1
-  ],
-  "scale": [
-   1,
-   1,
-   1
-  ]
- },
- "camera": {
-  "ortho": true,
-  "orthoSize": 5.0,
-  "position": [
-   0,
-   0,
-   -10
-  ]
- }
 }

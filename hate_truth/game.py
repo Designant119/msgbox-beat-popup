@@ -549,12 +549,12 @@ class PuzzleGame:
             gate = r.by_path[self.FINAL_GATE_PATH]
             r.draw_node(face, time=t, group_alpha=self.final_alpha)
             r.draw_node(gate, time=t, group_alpha=self.final_alpha)
-        # 世界层粒子：确认瞬间 hateParticles.Play() 开始发射（画在 PopupCanvas 之下、后处理之前）
-        if self.hate_particles.active:
-            self.hate_particles.draw(r)
-        # PopupCanvas（sortingOrder=1）叠在主 Canvas 之上
+        # PopupCanvas 在主 Canvas 之上，但粒子排序层是 Top（sortingLayerID 816144859），
+        # 排在 Default 之后，因此先画弹窗、再画离场粒子（粒子叠在弹窗之上），最后过后处理。
         if self.popup.visible:
             self.popup.draw(r, t)
+        if self.hate_particles.active:
+            self.hate_particles.draw(r)
         raw = r.read()
         if not post:
             return raw

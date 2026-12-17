@@ -194,15 +194,6 @@ _GD_CACHE = {}
 _GD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "hate")
 
 
-def _fold_tri(p):
-    """shader 的镜像折叠：abs(p)*0.5 → fract → 保留符号 → *2-1 → 1-abs。"""
-    q = np.abs(p) * 0.5
-    q = q - np.floor(q)
-    q = np.copysign(q, p)
-    q = q * 2.0 - 1.0
-    return 1.0 - np.abs(q)
-
-
 def _sample_wrap(tex, u, v):
     """Unity Repeat 双线性采样；tex 是 HxWxC float32，uv 为屏幕阵列形状。"""
     h, w = tex.shape[:2]
@@ -269,8 +260,12 @@ def _gd_grid(h, w, aspect, scale):
 
 
 def _fold_tri(x):
-    """shader 的 tri-fold：a=abs(x)*.5; fract(a); 若原x<0取负；再 1-|2*a-1|。"""
-    return (1.0 - np.abs(2.0 * x - 1.0)).astype(np.float32)
+    """逐指令照 shader：先 abs(x)*0.5 再 fract，然后 2a-1 取绝对值。
+    反汇编层面 HLSLCC 把符号判断放在 fract 之前，而 abs 后值恒非负，比较恒真，
+    因此 shader 实际不恢复原符号（不是 copysign）；之前多写了 copysign 导致环纹错位。"""
+    a = np.abs(x) * 0.5
+    a = a - np.floor(a)
+    return (1.0 - np.abs(2.0 * a - 1.0)).astype(np.float32)
 
 
 def _remap(tex, u, v):
@@ -444,7 +439,7 @@ def _sample_channel(ch, u, v_up, wrap=False):
 
 
 def glitch(rgb, t, glitch_range, P=None):
-    """PostEffects/Glitch 的 rgbChannelOffset=true 分支（cleanpost_GlitchSettings.glsl 第二份片段）。"""
+    """PostEffects/Glitch 的 rgbChannelOffset=true 分支：对应带 _RGB_CHANNEL_OFFSET 关键字编译的第一份程序，R/G/B 依次累积通道偏移。"""
     rng = float(glitch_range)
     if rng <= 1e-6:
         return rgb

@@ -675,10 +675,13 @@ def selftest():
           f"n={len(g.hate_particles.particles)}")
     check("离场 1.0s：文字替换已启动", len(pop.scrambles) > 0)
     _cols = [tuple(p[4:7]) for p in g.hate_particles.particles]
-    _red_ok = (any(c[0] > 0.05 for c in _cols) and
-               all(abs(c[1] - c[2]) < 1e-6 and c[0] >= c[1] - 1e-6 for c in _cols))
-    check("离场粒子 RGB 为红色系(非纯黑)", _red_ok,
-          "r=%.3f g=%.3f b=%.3f" % _cols[-1])
+    _chans = set(p[3] for p in g.hate_particles.particles)
+    _red_ok = (all(c[0] >= c[1] >= c[2] for c in _cols)
+               and _chans == {0, 1, 2, 3}
+               and any(p[3] == 3 and p[4] > 0.7 for p in g.hate_particles.particles)
+               and any(p[3] == 2 and p[4] > 0.2 for p in g.hate_particles.particles))
+    check("离场粒子沿白→黑渐变随机插值：红基色且四通道混发", _red_ok,
+          "r=%.3f g=%.3f b=%.3f chans=%s" % (_cols[-1] + (sorted(_chans),)))
     # 粒子必须落在 Box 形状 m_Scale=(50.3,13) 的半个范围内（世界坐标）
     hx, hy = 50.3 / 2.0 + 1e-3, 13.0 / 2.0 + 1e-3
     inside = all(abs(p[0]) <= hx and abs(p[1]) <= hy for p in g.hate_particles.particles)
@@ -689,6 +692,12 @@ def selftest():
     check("离场终点 levels_out_white=0", abs(pop.levels_out_white) < 1e-6)
     check("离场 3.3s：粒子数达千级", len(g.hate_particles.particles) > 1000,
           f"n={len(g.hate_particles.particles)}")
+    _late_chans = set(p[3] for p in g.hate_particles.particles)
+    _late_bright = [p[4] for p in g.hate_particles.particles if p[3] == 3]
+    check("RandomColor 插值覆盖 4 通道且 A 通道亮度有梯度(0.625~1)",
+          _late_chans == {0, 1, 2, 3} and bool(_late_bright)
+          and min(_late_bright) >= 0.624 and max(_late_bright) <= 1.0,
+          f"chans={sorted(_late_chans)} A_range=({min(_late_bright):.3f},{max(_late_bright):.3f})")
     print("\n".join(log))
     print("\n结果：" + ("全部通过" if ok else "有失败项"))
     return 0 if ok else 1

@@ -40,7 +40,7 @@ MB = glcore.MB
 
 
 def curve_eval(keys, x):
-    """Unity TextureCurve Evaluate（与 game.curve_eval 同实现；这里独立一份避免循环引用）。"""
+    """Unity AnimationCurve.Evaluate：按 weightedMode 选用切线权重，做三次贝塞尔（等价 Hermite）。"""
     if not keys:
         return 0.0
     if x <= keys[0]["t"]:
