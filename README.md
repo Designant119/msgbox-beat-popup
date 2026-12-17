@@ -2,7 +2,7 @@
 
 Windows 原生 MessageBox 卡点弹窗。一首歌放多久，屏幕就炸多久：鼓点一响弹一个系统弹窗，位置随机铺开，一直留着，点“确定”才走。
 
-节奏点直接从谱面文件扒，不用手数。整首歌 3263 个窗口，平均每秒 7.8 个，最密的地方一秒二十多个。
+节奏点直接从谱面文件扒，不用手数。当前配的是《ハテ》AT 官方谱面：1132 个卡点，平均每秒 6.6 个。
 
 ## ハテ 拼图解锁（`hate_puzzle.py`）
 
@@ -46,16 +46,19 @@ python hate_puzzle.py --preview frames --fps 12 --seconds 17   # 导帧（自动
 | `hate_truth/` | 拼图阶段真值引擎：场景 GL 渲染、后处理链、玩法状态机与数据 |
 | `hate_puzzle_legacy.py` | 旧版入口，仅暂时承接点门后的弹窗/故障段 |
 | `extract_beats.py` | 从 `chart.json` 扒节奏点，生成 `beats.py` |
-| `beats.py` | 节奏点列表（3366 个时间点 + 每个点的音符类型） |
+| `beats.py` | 节奏点列表（当前《ハテ》AT 谱面：1132 个时间点 + 音符类型；PUS 旧版备份在 `beats_pus.py`） |
+| `hate_music.wav` | 《ハテ》游戏原版音频（4.1.0.1 安装包抽出，174.97 秒） |
+| `hate_AT_chart.json` / `hate_AT_chart_rpe.json` | 《ハテ》AT 官方谱面原文件 / RPE 转换版 |
 | `subtitles.txt` | 旁白字幕，`秒|正文`，可选 |
-| `artwork/pus_crystal_1920.png` | 运行时用的桌面壁纸，打包进 exe |
+| `artwork/hate_AT_illustration.png` | 当前运行时桌面壁纸（ハテ AT 曲绘），打包进 exe |
+| `artwork/pus_crystal_1920.png` | 旧 PUS 曲绘备份 |
 | `.github/workflows/build.yml` | GitHub Actions 打包 exe |
 
 ## 直接用 exe
 
-从 Release 下 `CardPopup.exe`，和 `subtitles.txt`、你的 mp3 放同一个文件夹，双击。
+从 Release 下 `CardPopup.exe`，双击就行（新版把 `hate_music.wav` 和曲绘一起打包进 exe 了）。
 
-- 音乐最好命名成 `audio.mp3`；叫别的也行，程序会在同目录抓第一个 mp3。
+- 音乐现在的默认是 `hate_music.wav`（《ハテ》原版音频）；想换歌改 `MUSIC`。
 - 字幕是可选的，没有就纯按节奏点弹。
 - `beats.py` 已经打进 exe 了，不用单独放。
 
@@ -65,7 +68,7 @@ python hate_puzzle.py --preview frames --fps 12 --seconds 17   # 导帧（自动
 python popup.py
 ```
 
-需要 `popup.py`、`beats.py`、`audio.mp3` 在同一目录，字幕可选。
+需要 `popup.py`、`beats.py`、`hate_music.wav`、`artwork/hate_AT_illustration.png` 在同目录结构，字幕可选。
 
 ## 运行时会做什么
 
@@ -83,7 +86,7 @@ python popup.py
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
-| `MUSIC` | `audio.mp3` | 音乐路径，相对 exe 目录 |
+| `MUSIC` | `hate_music.wav` | 音乐路径，相对 exe 目录（PUS 旧曲 `audio.mp3` 还在） |
 | `LOOP_MUSIC` | `False` | 播完要不要循环。开着有已知问题，见文末 |
 | `USE_TOAST` | `True` | 通知类走真 Toast，要装 winsdk |
 | `STYLE_MODE` | `"type"` | 图标跟音符类型走，还是全体轮换 |
@@ -94,7 +97,7 @@ python popup.py
 | `QUIET` | `True` | 控制台一句不吭；调试改成 `False` |
 | `FADE_SECS` | `2.5` | 曲终暗下来的时长 |
 | `FADE_HOLD` | `1.2` | 黑屏停留多久 |
-| `WALLPAPER` | `artwork/pus_crystal_1920.png` | 运行时换的壁纸，`None` = 不碰桌面 |
+| `WALLPAPER` | `artwork/hate_AT_illustration.png` | 运行时换的壁纸（ハテ AT 曲绘），`None` = 不碰桌面 |
 | `DESKTOP_FX` | `True` | 整屏特效层开关 |
 | `FX_MODE` | `"full"` | `"full"` 染色+粒子（默认）/`"tint"` 只染色/`"spark"` 只粒子/`"warp"` 整屏扭曲 |
 | `FX_FPS` | `60` | 特效目标帧率 |
@@ -202,7 +205,7 @@ CardPopup.exe
 ## 已知问题
 
 - `LOOP_MUSIC = True` 时第二圈只有音乐不弹窗：指针走完不会归零。默认关着，不影响。
-- 曲终那个点如果时间正好压在歌尾，可能等不到。现在这份最后一个点在 417.24 秒，歌长 429 秒，够得着。
+- 曲终那个点如果时间正好压在歌尾，可能等不到。现在这份最后一个点在 170.92 秒，歌长 174.97 秒，够得着。
 - 程序被任务管理器强杀时来不及还原壁纸，桌面会停在曲绘上，手动改回即可。
 - 特效层只铺主屏，多显示器副屏没有。
 - 全屏独占游戏会盖住特效层，看不见。

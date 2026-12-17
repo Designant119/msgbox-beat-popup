@@ -95,7 +95,7 @@ def main():
     with open(args.out, "w", encoding="utf-8") as f:
         f.write("# -*- coding: utf-8 -*-\n")
         f.write("# 由 extract_beats.py 自动生成\n")
-        f.write(f"# 来源: {os.path.basename(args.chart)}  区间 {args.start}~{args.end}s  "
+        f.write(f"# 来源: {os.path.basename(args.chart)}  区间 {args.start}~{'末尾' if args.end is None else str(args.end) + 's'}  "
                 f"间隔 {args.gap}s\n")
         f.write("# 类型: 1=点击 2=长按 3=滑动 4=拖拽\n\n")
 

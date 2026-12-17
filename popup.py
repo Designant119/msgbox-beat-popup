@@ -6,7 +6,8 @@
 把 DIALOG_MODE 改回 "native" 就退回原来的系统 MessageBoxW。
 
 节奏点从 beats.py 读（由 extract_beats.py 从谱面扒出来的），
-音乐走系统 MCI 直接播 mp3，不用转 wav。
+当前用的是《ハテ》AT 官方谱面（1397 音符 -> 1132 个卡点）和游戏原版音频；
+音乐走系统 MCI 直接播 wav/mp3。
 每个弹窗单独开一个线程，所以能排着一起弹，不会卡在第一个上。
 位置随机铺开，弹出来就一直留着，点按钮才走。
 
@@ -24,7 +25,7 @@ import time
 from xml.sax.saxutils import escape as xml_escape
 
 # ========================= 配置区 =========================
-MUSIC = r"audio.mp3"      # 音乐文件，mp3 可以直接用，写绝对路径更稳
+MUSIC = r"hate_music.wav"  # 音乐文件：现在是《ハテ》游戏原版音频（PUS 的 audio.mp3 还留着）
 LOOP_MUSIC = False        # 播完要不要从头再来
 USE_TOAST = True          # 通知类用真系统通知（要装 winsdk）
 STYLE_MODE = "type"       # "type" = 图标跟音符类型走；"all" = 全轮换
@@ -350,7 +351,7 @@ SPI_SETDESKWALLPAPER = 0x0014
 SPIF_UPDATEINIFILE = 0x01
 SPIF_SENDCHANGE = 0x02
 
-WALLPAPER = "artwork/pus_crystal_1920.png"   # 跑的时候换成这张，退出还原；None = 不碰桌面
+WALLPAPER = "artwork/hate_AT_illustration.png"   # 跑的时候换成这张（ハテ AT 曲绘），退出还原；None = 不碰桌面
 _orig_wp = None
 _orig_style = None
 _wp_armed = False   # 只有真换过壁纸才需要还原，原桌面是纯色也得还原
@@ -760,11 +761,10 @@ def pop(txt, title, flag, x, y):
 def main():
     path = MUSIC if os.path.isabs(MUSIC) else os.path.join(BASE_DIR, MUSIC)
     if not os.path.exists(path):
-        # 名字不对就顺手抓同目录里的第一个 mp3，省得改名
-        import glob as _glob
-        for p in sorted(_glob.glob(os.path.join(BASE_DIR, "*.mp3"))):
-            path = p
-            break
+        # 打包成 exe 后素材解在 _MEIPASS 里，回退去找一遍；别再乱抓别的歌顶替
+        hit = _asset_path(MUSIC)
+        if hit:
+            path = hit
     if not os.path.exists(path):
         print(f"找不到音乐：{path}")
         sys.exit(1)
