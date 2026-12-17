@@ -21,7 +21,7 @@ jobs:
       - name: 安装依赖
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller winsdk numpy pillow
+          pip install pyinstaller winsdk numpy pillow moderngl
 
       - name: 打包
         run: |
@@ -30,9 +30,16 @@ jobs:
             --hidden-import tint `
             --hidden-import spark `
             --hidden-import win11_dialog `
+            --hidden-import chart_fx `
+            --hidden-import hate_truth.chart_gl `
+            --hidden-import hate_truth.chart_timeline `
             --collect-all winsdk `
+            --collect-all moderngl `
+            --collect-all glcontext `
             --add-data "artwork/pus_crystal_1920.png;artwork" `
             --add-data "artwork/hate_AT_illustration.png;artwork" `
+            --add-data "assets/hate/chart;assets/hate/chart" `
+            --add-data "assets/hate/glitch/tex_Glitch4in1.png;assets/hate/glitch" `
             --add-data "hate_music.wav;." `
             popup.py
 

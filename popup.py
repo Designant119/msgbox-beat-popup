@@ -38,9 +38,9 @@ FADE_HOLD = 1.2           # 黑屏停留多久再收场（秒）
 START_WINDOWS = 60        # 起手先开这么多，后面跑顺了自动往上加
 WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
 DESKTOP_FX = True         # True = 开整屏特效层
-FX_MODE = "full"          # "full" 染色+粒子（默认）/"tint" 只染色/"spark" 只粒子/"warp" 整屏扭曲
+FX_MODE = "hate"          # "hate"《ハテ》谱面原版滤镜（默认）/"full" 染色+粒子/"tint" 只染色/"spark" 只粒子/"warp" 整屏扭曲
 FX_FPS = 60               # 特效目标帧率
-FX_OVER_POPUPS = True     # True = 连弹窗也一起染色/扭曲
+FX_OVER_POPUPS = True     # True = 连弹窗也一起进滤镜（不想弹窗被压暗就改 False）
 DIALOG_MODE = "win11"     # "win11" = 自绘 Win11 风格弹窗（跟系统深浅色/强调色）；"native" = 系统 MessageBoxW
 # ==========================================================
 
@@ -69,7 +69,7 @@ except ImportError:
         TYPES = [1] * len(BEATS)
         say("没找到 beats.py，先用默认的 6 个节奏点。")
 
-# 整屏特效层：默认走染色（不抓屏、开销极低），想扭曲就把 FX_MODE 改 "warp"（要 numpy）
+# 整屏特效层：默认 "hate"《ハテ》谱面原版滤镜（抓屏+OpenGL）；"tint"/"spark" 不抓屏开销低；"warp" 整屏扭曲（要 numpy）
 _fx_mods = []
 if DESKTOP_FX:
     if FX_MODE in ("tint", "full"):
@@ -88,6 +88,12 @@ if DESKTOP_FX:
         try:
             import fx
             _fx_mods.append(fx)
+        except Exception:
+            pass
+    if FX_MODE == "hate":
+        try:
+            import chart_fx
+            _fx_mods.append(chart_fx)
         except Exception:
             pass
 

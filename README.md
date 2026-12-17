@@ -99,9 +99,9 @@ python popup.py
 | `FADE_HOLD` | `1.2` | 黑屏停留多久 |
 | `WALLPAPER` | `artwork/hate_AT_illustration.png` | 运行时换的壁纸（ハテ AT 曲绘），`None` = 不碰桌面 |
 | `DESKTOP_FX` | `True` | 整屏特效层开关 |
-| `FX_MODE` | `"full"` | `"full"` 染色+粒子（默认）/`"tint"` 只染色/`"spark"` 只粒子/`"warp"` 整屏扭曲 |
+| `FX_MODE` | `"hate"` | `"hate"`《ハテ》谱面原版滤镜（默认）/`"full"` 染色+粒子/`"tint"` 只染色/`"spark"` 只粒子/`"warp"` 整屏扭曲 |
 | `FX_FPS` | `60` | 特效目标帧率 |
-| `FX_OVER_POPUPS` | `True` | 连弹窗一起染色；改 `False` 弹窗就清楚好点 |
+| `FX_OVER_POPUPS` | `True` | 连弹窗一起进特效；改 `False` 弹窗就留在滤镜上面、清楚好点 |
 | `DIALOG_MODE` | `"win11"` | 弹窗样式：`"win11"` = 自绘 Win11 卡片（跟系统深浅色/强调色，`win11_dialog.py`）；`"native"` = 系统 MessageBoxW |
 
 ## 窗口数量怎么定
@@ -133,7 +133,21 @@ python popup.py
 
 ## 整屏特效
 
-分两层，都不抓屏。
+### 默认：《ハテ》谱面原版滤镜（`chart_fx.py`）
+
+整套滤镜和关键帧都是从 4.1.0.1 安装包的 `HateLevelEffects` 资源里原样搬出来的，不是照视频手调：
+
+- **关键帧**（`hate_truth/chart_timeline.py`，谱面自己的时间）：77.83s 暗角开始压暗；98.8s 背景黑幕 + 镜头畸变 + 红蓝分离启动；104.38s 第一波峰值（黑幕 80%、畸变拉满）；119.7 / 127.33 / 134.94 / 142.57 / 150.18 / 157.8s 每隔约 7.3 秒一次故障跳变；159.72s 对比度 1.3；165.43s 对比度 1.8、噪点拉到最亮；170.9s 暗角半径跳 -2、全屏收黑；174s 保持末帧。
+- **渲染链路**（`hate_truth/chart_gl.py` + `assets/hate/chart/*.glsl`）：黑幕 → Glitch → RGBShift → VignettePlus → LensDistortion → 对比度（ESCContol），全部 GPU 上跑，逐 pass RGBA8 量化，和游戏里 ARGB32 临时 RT 一致。
+- **怎么铺到桌面上**：全屏点击穿透透明覆盖窗 + GDI 抓屏（用 `WDA_EXCLUDEFROMCAPTURE` 把自己摘出去）→ OpenGL 跑完滤镜 → `UpdateLayeredWindow` 贴回屏幕。支持 Win10 2004 以上，需要 OpenGL 3.3。
+- **只主屏、覆盖整个桌面**（不抓别的显示器）；`FX_OVER_POPUPS=True` 时弹窗也一起被压暗/扭曲，想让弹窗保持清楚就改成 `False`。
+- 跑一帧的耗时决定帧率；机器吃力可以把 `FX_FPS` 降到 30，或者把 `FX_MODE` 改回 `"tint"`。
+
+想看纯滤镜效果可以跑 `render_chart_filter_demo.py`：拿官方 AT 曲绘做底图、配 `hate_music.wav` 渲染完整 174 秒演示（底图不是游戏谱面原片，滤镜链是真值）。
+
+### 染色 + 粒子（`full`）
+
+这两层都不抓屏。
 
 **染色层（`tint.py`）**：整屏一直淡淡染着当前音符的颜色（约 6%），重音冲到 40% 再回落。颜色：Tap 红、Hold 紫、Flick 蓝、Drag 琥珀、旁白白。
 
@@ -147,9 +161,9 @@ python popup.py
 
 `FX_MODE` 可以切：`"full"` 染色+粒子、`"tint"` 只染色、`"spark"` 只粒子、`"warp"` 换回整屏扭曲。
 
-## 整屏扭曲（备选）
+## 整屏扭曲（备选 `warp`）
 
-整屏跟着音符变色，不抓屏、不搬像素，开销可以忽略。
+抓屏 + numpy 做几何扭曲；有 numpy 就能跑。
 
 一层全屏纯色窗贴在最上面，点击穿透、不抢焦点：
 
@@ -161,7 +175,7 @@ python popup.py
 
 **弹窗也一起染**：这层每两帧顶到最上层，新弹的原生 msgbox 也会被染上去。想留一版清楚的弹窗就把 `FX_OVER_POPUPS` 改成 `False`。
 
-想换回整屏扭曲（抓屏那种，字和图标会真的变形），把 `FX_MODE` 改成 `"warp"`，另外得 `pip install numpy`，并且把 `build.yml` 里的 `--hidden-import tint` / `--hidden-import spark` 换成 `--hidden-import fx`。
+想换回整屏扭曲（抓屏那种，字和图标会真的变形），把 `FX_MODE` 改成 `"warp"`；打包时 `build.yml` 里加上 `--hidden-import fx`（要 `numpy`）。
 
 ## 字幕
 
@@ -209,12 +223,13 @@ CardPopup.exe
 - 程序被任务管理器强杀时来不及还原壁纸，桌面会停在曲绘上，手动改回即可。
 - 特效层只铺主屏，多显示器副屏没有。
 - 全屏独占游戏会盖住特效层，看不见。
+- 《ハテ》滤镜要 Win10 2004 以上（窗口排除抓屏 API）和 OpenGL 3.3；拿不到就自动不启用，不影响弹窗本体。
 - 染色是整块纯色叠上去，画面整体偏那个色，不是局部上色。
 - 粒子层的画布封在 960 宽，4K 屏也只是画得少一点、放大看，会有点糊。
 - 特效跟弹窗抢 CPU 是可能的：粒子层自己一帧超过 1.2 倍帧时间、连续 20 帧，就自动降到 30 帧、再降到 20 帧，把 CPU 让回去。机器实在弱，直接把 `FX_MODE` 改成 `"tint"`。
 
 ## 依赖
 
-Python 3，仅 Windows。需要 `pip install numpy`（粒子层用），可选 `pip install winsdk`，装上通知类就是右下角真通知，不装退回问号弹窗。
+Python 3，仅 Windows。需要 `pip install numpy pillow`；默认《ハテ》滤镜还要 `pip install moderngl`（自带 glcontext）；可选 `pip install winsdk`，装上通知类就是右下角真通知，不装退回问号弹窗。
 
 谱面是 Phira / RPE 格式（`chart.json` + `audio.mp3`）。BPM 不是 60 的会自动换算成秒。
