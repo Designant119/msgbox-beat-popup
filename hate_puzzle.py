@@ -438,7 +438,7 @@ class TkShell:
 
 # ---------------------------------------------------------------- 预览
 def preview(out_dir, fps=12, seconds=17.0, start=None, end=None,
-            width=CANVAS_W, height=CANVAS_H):
+            width=CANVAS_W, height=CANVAS_H, click_gate=False):
     """按固定时刻表模拟拖拽并导帧；音效时间轴打到 stdout。"""
     global _MUTE, _VT
     os.makedirs(out_dir, exist_ok=True)
@@ -446,8 +446,8 @@ def preview(out_dir, fps=12, seconds=17.0, start=None, end=None,
     g = app.game
     _MUTE = True
     # (碎片编号, 开始拖, 松手) —— 只用于预览；真窗口里完全由玩家鼠标驱动
-    plan = [(1, 0.8, 1.9), (6, 2.2, 3.4), (5, 3.6, 4.8), (4, 5.0, 6.3),
-            (2, 6.6, 7.9), (3, 8.2, 9.5)]
+    plan = [(1, 1.2, 2.6), (6, 4.6, 6.2), (5, 6.8, 8.2), (4, 8.6, 10.2),
+            (2, 10.6, 11.8), (3, 12.0, 13.0)]
     last_release = plan[-1][2]
     gate_click_t = last_release + 3.65
 
@@ -491,7 +491,7 @@ def preview(out_dir, fps=12, seconds=17.0, start=None, end=None,
                 app.on_move(tx, ty)
                 app.on_up(tx, ty)
                 dragging = None
-        if (not gate_clicked) and now >= gate_click_t and app.mode == "puzzle":
+        if click_gate and (not gate_clicked) and now >= gate_click_t and app.mode == "puzzle":
             gx, gy = gate_center_scr()
             app.on_down(gx, gy)
             app.on_up(gx, gy)
@@ -500,7 +500,7 @@ def preview(out_dir, fps=12, seconds=17.0, start=None, end=None,
         if f >= f0:
             app.render_image().save(os.path.join(out_dir, f"f{f:05d}.png"))
     print("帧数", f1)
-    for t, name in g.cues:
+    for name, t in g.cues:
         print("CUE %.3f %s" % (t, name))
     for c in _CUES:
         print("AUDIO %.3f %s %s" % (c[0], c[1], "loop" if c[2] else ""))
@@ -613,7 +613,8 @@ def main(argv):
             st_ = float(argv[argv.index("--start") + 1])
         if "--end" in argv:
             en_ = float(argv[argv.index("--end") + 1])
-        preview(out, fps=fps, seconds=secs, start=st_, end=en_)
+        preview(out, fps=fps, seconds=secs, start=st_, end=en_,
+                click_gate=("--click-gate" in argv))
         return 0
     app = App()
     try:
