@@ -535,6 +535,10 @@ def selftest():
     _gtd = tuple(round(float(x), 3) for x in _pg["_TransMoveDir"].value)
     check("GateHL 流动方向真值", _gnd == (0.5, 0.5, 0.0) and _gtd == (-0.5, -0.5, 0.0),
           f"n={_gnd} t={_gtd}")
+    _uvn = tuple(round(float(x), 4) for x in g.r.sprite_uv(50))
+    _uvy = tuple(round(float(x), 4) for x in g.r.sprite_uv(51))
+    check("按钮 L/R 精灵子矩形", _uvn == (0.0, 0.0, 0.5, 1.0) and _uvy == (0.5, 0.0, 1.0, 1.0),
+          f"L={_uvn} R={_uvy}")
 
     def scr(lx, ly):
         return lx * g.scale, g.h - ly * g.scale

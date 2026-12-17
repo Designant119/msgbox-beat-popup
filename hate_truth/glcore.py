@@ -439,6 +439,21 @@ class TruthRenderer:
             return None
         return sp.get("texture")
 
+    def sprite_uv(self, sprite_id):
+        # Unity Sprite 可能只是贴图里的一块矩形（例如 PopupButtonBG 的 L/R 两半）。
+        # 贴图上传时已上下翻转，rect 的 y 从原图底部起算，正好对应 GL 的 v。
+        sp = ASSETS["sprites"].get(str(sprite_id))
+        if not sp:
+            return (0.0, 0.0, 1.0, 1.0)
+        rc = sp.get("rect") or {}
+        rw, rh = rc.get("w"), rc.get("h")
+        tex = ASSETS["textures"].get(str(sp.get("texture")), {})
+        tw, th = tex.get("w"), tex.get("h")
+        if not rw or not rh or not tw or not th:
+            return (0.0, 0.0, 1.0, 1.0)
+        x, y = rc.get("x", 0.0), rc.get("y", 0.0)
+        return (x / tw, y / th, (x + rw) / tw, (y + rh) / th)
+
     # 节点绘制
     def draw_node(self, node, time=0.0, matrix=None, color=None, extra_floats=None,
                   group_alpha=None):
@@ -475,7 +490,7 @@ class TruthRenderer:
             prog["_MainTex"].value = 0
             prog["_Color"].value = (1.0, 1.0, 1.0, 1.0)
             prog["_MVP"].write(self.mvp(M).T.tobytes())
-            self.quad(prog, M, node.w, node.h, color=c).render()
+            self.quad(prog, M, node.w, node.h, uv=self.sprite_uv(sprite), color=c).render()
             return True
 
         shader_pid = ASSETS["materials"][str(mat_id)]["shader"]
