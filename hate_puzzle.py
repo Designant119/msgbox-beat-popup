@@ -230,6 +230,7 @@ class Win32Shell:
             pass
         self._x = self._y = 0
         self.hwnd = None
+        self._done_at = None
 
     def _proto(self):
         u, g, k = self.u, self.g, self.k
@@ -316,12 +317,22 @@ class Win32Shell:
                 self.u.DestroyWindow(hwnd)
             elif msg == self.WM_TIMER:
                 now = time.perf_counter()
+                if app.done:
+                    # 最后一帧已经是黑屏：先把 popup.py 拉起来，让它在黑帧背后完成
+                    # 启动/换壁纸/开音乐，停 HANDOFF_HOLD 秒再撤窗，别露出桌面空档。
+                    if self._done_at is None:
+                        self._done_at = now
+                        launch_song()
+                    if now - self._done_at >= HANDOFF_HOLD:
+                        self.u.DestroyWindow(hwnd)
+                    return 0
                 dt = min(0.1, now - self._last)
                 self._last = now
                 app.update(dt)
                 self._present(app.render_image())
                 if app.done:
-                    self.u.DestroyWindow(hwnd)
+                    self._done_at = time.perf_counter()
+                    launch_song()
                     return 0
                 cost = (time.perf_counter() - now) * 1000.0
                 want = int(max(1000.0 / FPS, min(66.6, cost + 2)))
@@ -703,14 +714,31 @@ def selftest():
     return 0 if ok else 1
 
 
+_song_launched = False
+_song_proc = None
+HANDOFF_HOLD = 1.5   # 离场黑帧多停一会儿，盖住 popup.py 启动、换壁纸和起播的空档
+
+
 def launch_song():
+    """把真值拼图收尾接给卡点弹窗主程序 popup.py。只接一次。"""
+    global _song_launched, _song_proc
+    if _song_launched:
+        return
     import subprocess
     here = HERE
     entry = os.path.join(here, "popup.py")
     if not os.path.exists(entry):
         print("没找到 popup.py，拼图就停在这了")
         return
-    subprocess.Popen([sys.executable, entry], cwd=here)
+    try:
+        stop_se()   # 交接前先把拼图这边还挂着的 MCI 音轨收干净
+    except Exception:
+        pass
+    try:
+        _song_proc = subprocess.Popen([sys.executable, entry], cwd=here)
+        _song_launched = True
+    except Exception as e:
+        print("popup.py 起不来：%s" % e)
 
 
 def main(argv):
