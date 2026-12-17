@@ -344,6 +344,139 @@ def glitchdog(rgb, t, brightness, aspect, P=None):
     return np.clip(gb[..., None] * diff + rgb, 0.0, 1.0)
 
 
+
+
+# ------------------------------------------------------------------ Glitch (离场故障)
+_GLITCH_CACHE = {}
+
+
+def _glitch_settings():
+    import json
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "settings_decoded.json")
+    d = json.load(open(p, encoding="utf-8"))
+    return d["35:68"]["values"]
+
+
+def _glitch_tex():
+    """PostEffects/Glitch 的 _GlitchTex（512x512，来自 assets/hate/glitch/tex_Glitch4in1.png）。
+    返回 HxWx3 float32，行0=顶部。"""
+    if "tex" in _GLITCH_CACHE:
+        return _GLITCH_CACHE["tex"]
+    from PIL import Image
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "assets", "hate", "glitch", "tex_Glitch4in1.png")
+    im = Image.open(p).convert("RGB")
+    arr = np.asarray(im).astype(np.float32) / 255.0
+    _GLITCH_CACHE["tex"] = arr
+    return arr
+
+
+def _fract32(x):
+    x = np.float32(x)
+    return np.float32(x - np.floor(x))
+
+
+def _glitch_coeffs(t, P):
+    """逐行转写 PostEffects_Glitch.glsl 顶点着色器（float32 计算，与 GLSL 精度一致）。
+
+    _Time.yzw = (t, 2t, 3t) 分别乘 Layer1/2/3Speed 作为三层种子：
+      layer1 种子 t*s1，layer2 种子 2t*s2，layer3 种子 3t*s3。
+    每层：f1=fract(seed*.1031+.546)，f2=fract(seed*.1031+.153)；
+      u=[f1+0.224, f1+33.554, f2+0.474, f2+33.804]；
+      q=u.yw*u.xz；v=fract(2*q*q)*cos(t)；归一化后乘 Strength。
+    """
+    f = np.float32
+    t = f(t)
+    c = f(np.cos(float(t)))      # _CosTime.ww = cos(t)
+    s1, s2, s3 = f(P["layer1Speed"]), f(P["layer2Speed"]), f(P["layer3Speed"])
+    L1 = np.array(P["layer1Strength"][:2], dtype=np.float32)
+    L2 = np.array(P["layer2Strength"][:2], dtype=np.float32)
+    L3 = np.array(P["layer3Strength"][:2], dtype=np.float32)
+    OFF = np.array([0.224023432, 33.5540237, 0.474389642, 33.80439], dtype=np.float32)
+
+    def layer_seed(seed):
+        seed = f(seed)
+        a = f(seed * f(0.1031))
+        f1 = f(a + f(0.546))
+        f2 = f(a + f(0.153))
+        f1 = f(f1 - np.floor(f1))
+        f2 = f(f2 - np.floor(f2))
+        # u_xlat2/u_xlat1: 把 [f1,f2] 按 .xxyy 展开成 4 分量再和偏移相加
+        u = np.array([f1, f1, f2, f2], dtype=np.float32) + OFF
+        q = np.array([f(u[1] * u[0]), f(u[3] * u[2])], dtype=np.float32)
+        # dot(q,q)=2*q^2，fract 后乘 cos，再归一化
+        v = np.array([f(f(2.0) * q[0] * q[0]), f(f(2.0) * q[1] * q[1])], dtype=np.float32)
+        v = np.array([f(v[0] - np.floor(v[0])), f(v[1] - np.floor(v[1]))], dtype=np.float32)
+        v = (v * c).astype(np.float32)
+        n = f(np.sqrt(f(v[0] * v[0] + v[1] * v[1])))
+        if n == 0.0:
+            return np.zeros(2, dtype=np.float32)
+        return np.array([f(v[0] / n), f(v[1] / n)], dtype=np.float32)
+
+    layer1 = (layer_seed(f(f(t) * s1)) * L1).astype(np.float32)
+    layer2 = (layer_seed(f(f(t) * f(2.0) * s2)) * L2).astype(np.float32)
+    layer3 = (layer_seed(f(f(t) * f(3.0) * s3)) * L3).astype(np.float32)
+
+    # vs_TEXCOORD4.xyz：另一套 hash（同样按分量不交叉）
+    z = [float(np.float32(x - np.floor(x))) for x in (
+        f(f(t) * f(0.1031) + f(0.1919)),
+        f(f(t) * f(2.0) * f(0.1031) + f(0.810)),
+        f(f(t) * f(3.0) * f(0.1031) + f(0.1145)),
+    )]
+    z0, z1, z2 = f(z[0]), f(z[1]), f(z[2])
+    qx = f(f(z0 + f(33.4939346)) * f(z0 + f(0.16393432)))
+    qy = f(f(z1 + f(34.2789078)) * f(z1 + f(0.948907495)))
+    qz = f(f(z2 + f(34.0607834)) * f(z2 + f(0.730783105)))
+    vs4 = []
+    for q in (qx, qy, qz):
+        v = f(f(2.0) * q * q)
+        vs4.append(float(f(v - np.floor(v))))
+    return layer1, layer2, layer3, tuple(vs4)
+
+
+def _sample_channel(ch, u, v_up, wrap=False):
+    """按 top-down 单通道图采样（u,v_up 是 Unity 的 uv，v 朝上）。"""
+    h, w = ch.shape[:2]
+    x = (u * w - 0.5).astype(np.float32)
+    y = ((1.0 - v_up) * h - 0.5).astype(np.float32)
+    bm = cv2.BORDER_WRAP if wrap else cv2.BORDER_REPLICATE
+    return cv2.remap(ch, x, y, cv2.INTER_LINEAR, borderMode=bm)
+
+
+def glitch(rgb, t, glitch_range, P=None):
+    """PostEffects/Glitch 的 rgbChannelOffset=true 分支（cleanpost_GlitchSettings.glsl 第二份片段）。"""
+    rng = float(glitch_range)
+    if rng <= 1e-6:
+        return rgb
+    if P is None:
+        P = _glitch_settings()
+    layer1, layer2, layer3, vs4 = _glitch_coeffs(t, P)
+    tex = _glitch_tex()
+    H, W = rgb.shape[:2]
+    xs = (np.arange(W, dtype=np.float32) + 0.5) / W
+    ys = (np.arange(H, dtype=np.float32) + 0.5) / H
+    U, Ytop = np.meshgrid(xs, ys)
+    Vup = 1.0 - Ytop
+    # _GlitchTex 采样（shader: texture(_GlitchTex, vs_TEXCOORD1.xy)，uv 与屏幕同）
+    n = np.empty((H, W, 3), dtype=np.float32)
+    for c in range(3):
+        # glitch tex 也按 Unity uv 朝上采样 -> 内部转 top-down
+        n[..., c] = _sample_channel(tex[..., c], U, Vup, wrap=True)
+    n = (n - 0.5) * rng
+    # R/G/B 各自 UV 累积偏移
+    uR = U + n[..., 0] * np.float32(layer1[0]) * np.float32(vs4[0])
+    vR = Vup + n[..., 0] * np.float32(layer1[1]) * np.float32(vs4[0])
+    uG = uR + n[..., 1] * np.float32(layer2[0]) * np.float32(vs4[1])
+    vG = vR + n[..., 1] * np.float32(layer2[1]) * np.float32(vs4[1])
+    uB = uG + n[..., 2] * np.float32(layer3[0]) * np.float32(vs4[2])
+    vB = vG + n[..., 2] * np.float32(layer3[1]) * np.float32(vs4[2])
+    out = np.empty_like(rgb)
+    out[..., 0] = _sample_channel(rgb[..., 0], uR, vR, wrap=False)
+    out[..., 1] = _sample_channel(rgb[..., 1], uG, vG, wrap=False)
+    out[..., 2] = _sample_channel(rgb[..., 2], uB, vB, wrap=False)
+    return np.clip(out, 0.0, 1.0)
+
+
 # ------------------------------------------------------------------ 总链
 # 链序照 Chapter9 的 PostEffect 栈：GlitchDog → Bloom → LensDistortion → SimpleVignette → Levels
 # 初始态：GlitchDog.glitchMapBrightness=0（恒等）→ Bloom(threshold .13) → LensDistortion
@@ -360,6 +493,8 @@ DEFAULTS = dict(
     glitch_brightness=0.0,
     time=0.0,
     exposure=0.0,
+    glitch_range=0.0,
+    levels_out_white=1.0,
 )
 
 
@@ -387,10 +522,16 @@ def process(raw, **kw):
     base = np.concatenate([rgb, ones], -1)
     base = lens_distortion(base, center=(0.5, 0.5), size=c["ld_size"],
                            convergence=c["ld_convergence"], aspect=c["ld_aspect"])
+    gr = float(c.get("glitch_range", 0.0))
+    if gr > 1e-6:
+        g_rgb = glitch(base[..., :3], float(c.get("time", 0.0)), gr)
+        base = np.concatenate([g_rgb, ones], -1)
     base = simple_vignette(base, center=(0.5, 0.5), smoothness=c["vig_smoothness"],
                            radius=c["vig_radius"], darkness=c["vig_darkness"],
                            line_opacity=c["vig_line"])
-    if c["exposure"] and c["exposure"] > 0:
-        base = levels(base, in_black=0.0, in_white=1.0 - 0.999 * min(1.0, c["exposure"]),
-                      gamma=1.0, out_black=min(1.0, c["exposure"]), out_white=1.0)
+    exp = min(1.0, max(0.0, float(c.get("exposure", 0.0))))
+    ow = float(c.get("levels_out_white", 1.0))
+    if exp > 1e-6 or abs(ow - 1.0) > 1e-6:
+        base = levels(base, in_black=0.0, in_white=1.0 - 0.999 * exp,
+                      gamma=1.0, out_black=exp, out_white=ow)
     return base, blur

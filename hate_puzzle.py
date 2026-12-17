@@ -7,7 +7,7 @@
   hate_truth/game.py    拖拽 / 吸附 / 弹回 / ShowCharacter / 落位闪光 / 完成过渡
 
 本文件只负责：窗口呈现、鼠标输入、音效、--preview 导帧、--selftest 自测。
-点门后的弹窗/故障段暂由 hate_puzzle_legacy 里的旧流程接上（其后处理仍待按真值重写）。
+点门后的确认弹窗（PopupCanvas）和确认后的离场故障段也由 hate_truth/popup.py + post.py 真值驱动。
 """
 import os
 import sys
@@ -128,6 +128,9 @@ def play_se(name, loop=False):
 
 
 def stop_se(name=None):
+    if _MUTE:
+        _CUES.append((round(_VT, 3), "__stop__" + (name or "*"), False))
+        return
     a = _audio()
     if name is None:
         a.stop_all()
@@ -137,7 +140,7 @@ def stop_se(name=None):
 
 # ---------------------------------------------------------------- 应用层
 class App:
-    """把真值状态机、音效、弹窗交接绑在一起。输入坐标都是窗口像素（左上原点）。"""
+    """把真值状态机、音效、弹窗绑在一起。输入坐标都是窗口像素（左上原点）。"""
 
     def __init__(self, width=CANVAS_W, height=CANVAS_H):
         self.width, self.height = width, height
@@ -145,80 +148,66 @@ class App:
         self.mode = "puzzle"        # puzzle / popup / done
         self.done = False
         self._cue_i = 0
-        self._lg = None
-        self._lst = None
+        self._pending = []          # 未来时刻的 cue（如弹窗音效 +0.8s）
 
     # ---- 音效 cue
+    def _play_cue_now(self, name):
+        if name == "select":
+            play_se(SE_SELECT)
+        elif name == "place":
+            play_se(SE_PLACE)
+        elif name == "place_last":
+            play_se(SE_LAST)
+        elif name == "complete_ambient":
+            play_se(SE_AMBIENT, loop=True)
+        elif name == "popup_show":
+            play_se(SE_POPUP)
+        elif name == "confirm_glitch":
+            play_se(SE_GLITCH)
+        elif name == "stop_ambient":
+            stop_se(SE_AMBIENT)
+        elif name == "stop_last":
+            stop_se(SE_LAST)
+
     def _drain_cues(self):
         g = self.game
         while self._cue_i < len(g.cues):
-            name, _t = g.cues[self._cue_i]
+            name, t = g.cues[self._cue_i]
             self._cue_i += 1
-            if name == "select":
-                play_se(SE_SELECT)
-            elif name == "place":
-                play_se(SE_PLACE)
-            elif name == "place_last":
-                play_se(SE_LAST)
-            elif name == "complete_ambient":
-                play_se(SE_AMBIENT, loop=True)
-            elif name == "gate_click":
-                self._open_popup()
-
-    def _open_popup(self):
-        # 弹窗/故障段先沿用旧流程接上（弹窗不在 level35 场景里，是运行时实例化的预制体）
-        import hate_puzzle_legacy as lg
-        st = lg.State(lg.Assets())
-        st.phase = "play"
-        st.gate_ready = True
-        st.auto_fired = True
-        st.open_popup()
-        self._lg, self._lst = lg, st
-        self.mode = "popup"
+            if t > g.time + 1e-6:
+                self._pending.append((t, name))
+            else:
+                self._play_cue_now(name)
+        self._pending.sort()
+        while self._pending and self._pending[0][0] <= g.time + 1e-6:
+            _t, name = self._pending.pop(0)
+            self._play_cue_now(name)
 
     def update(self, dt):
-        if self.mode == "puzzle":
-            self.game.update(dt)
-            self._drain_cues()
-        elif self.mode == "popup":
-            self._lst.update(dt)
-            if self._lst.phase == "play":
-                # 弹窗点「否」关掉，回到真值拼图画面
-                self.mode = "puzzle"
-                self._lg = self._lst = None
-            elif self._lst.phase == "done":
-                self.mode = "done"
-                self.done = True
+        self.game.update(dt)
+        self._drain_cues()
+        if self.game.popup.done:
+            self.mode = "done"
+            self.done = True
+        elif self.game.popup.visible:
+            self.mode = "popup"
+        else:
+            self.mode = "puzzle"
 
     def render_image(self):
-        if self.mode == "popup":
-            img = self._lg.render(self._lst, time.time() - self._lst.t0)
-            return img.convert("RGBA")
         raw = self.game.render()
         a = (np.clip(raw[..., :4], 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
         return Image.fromarray(a, "RGBA")
 
     # ---- 输入
     def on_down(self, px, py):
-        if self.mode == "popup":
-            self._lst.on_down(*self._lg.to_unity(px, py))
-        elif self.mode == "puzzle":
-            self.game.pointer_down(px, py)
+        self.game.pointer_down(px, py)
 
     def on_move(self, px, py):
-        if self.mode == "popup":
-            self._lst.on_move(*self._lg.to_unity(px, py))
-        elif self.mode == "puzzle":
-            self.game.pointer_move(px, py)
+        self.game.pointer_move(px, py)
 
     def on_up(self, px, py):
-        if self.mode == "popup":
-            self._lst.on_up(*self._lg.to_unity(px, py))
-            if self._lst.phase == "play":
-                self.mode = "puzzle"
-                self._lg = self._lst = None
-        elif self.mode == "puzzle":
-            self.game.pointer_up(px, py)
+        self.game.pointer_up(px, py)
 
 
 # ---------------------------------------------------------------- 窗口（Win32）
@@ -438,7 +427,7 @@ class TkShell:
 
 # ---------------------------------------------------------------- 预览
 def preview(out_dir, fps=12, seconds=17.0, start=None, end=None,
-            width=CANVAS_W, height=CANVAS_H, click_gate=False):
+            width=CANVAS_W, height=CANVAS_H, click_gate=False, click_yes=None):
     """按固定时刻表模拟拖拽并导帧；音效时间轴打到 stdout。"""
     global _MUTE, _VT
     os.makedirs(out_dir, exist_ok=True)
@@ -471,6 +460,7 @@ def preview(out_dir, fps=12, seconds=17.0, start=None, end=None,
     f1 = int(round((seconds if end is None else min(seconds, end)) * fps))
     dragging = None
     gate_clicked = False
+    yes_clicked = False
     for f in range(f1):
         now = f / fps
         _VT = now
@@ -496,6 +486,16 @@ def preview(out_dir, fps=12, seconds=17.0, start=None, end=None,
             app.on_down(gx, gy)
             app.on_up(gx, gy)
             gate_clicked = True
+        # 可选：弹窗打开 2.5s 按钮可点后，自动点「是」
+        if (click_yes is not None and not yes_clicked and now >= click_yes
+                and g.popup.state == "show" and g.popup.window_blocks):
+            yn = g.popup.yes_node
+            yx, yy = glcore.xform(yn.m, yn.w * 0.5, yn.h * 0.5)
+            ysx, ysy = yx * g.scale, g.h - yy * g.scale
+            app.on_move(ysx, ysy)
+            app.on_down(ysx, ysy)
+            app.on_up(ysx, ysy)
+            yes_clicked = True
         app.update(1.0 / fps)
         if f >= f0:
             app.render_image().save(os.path.join(out_dir, f"f{f:05d}.png"))
@@ -504,6 +504,11 @@ def preview(out_dir, fps=12, seconds=17.0, start=None, end=None,
         print("CUE %.3f %s" % (t, name))
     for c in _CUES:
         print("AUDIO %.3f %s %s" % (c[0], c[1], "loop" if c[2] else ""))
+    import json as _json
+    with open(os.path.join(out_dir, "cues.json"), "w", encoding="utf-8") as _f:
+        _json.dump({"game_cues": [[float(t), n] for n, t in g.cues],
+                    "audio_cues": [[float(c[0]), c[1], bool(c[2])] for c in _CUES]},
+                   _f, ensure_ascii=False, indent=1)
 
 
 # ---------------------------------------------------------------- 自测
@@ -581,6 +586,86 @@ def selftest():
     gx, gy = glcore.xform(ng.m, ng.w * 0.5, ng.h * 0.5)
     g.pointer_down(*scr(gx, gy))
     check("点门发 gate_click", any(c[0] == "gate_click" for c in g.cues))
+    pop = g.popup
+    check("点门后弹窗开始显示", pop.visible and pop.state == "show")
+    # PopupShow 真值曲线：BG 0..0.5s，Window 1..1.5s，ButtonBGLine 2..2.5s
+    for _ in range(31):
+        g.update(1 / 60)
+    check("PopupShow 0.5s：BG alpha 到 1", abs(pop.bg_alpha - 1.0) < 0.02, f"bg={pop.bg_alpha:.3f}")
+    check("PopupShow 0.5s：Window 仍为 0", abs(pop.win_alpha) < 0.02, f"win={pop.win_alpha:.3f}")
+    for _ in range(60):
+        g.update(1 / 60)
+    check("PopupShow 1.5s：Window alpha 到 1", abs(pop.win_alpha - 1.0) < 0.02, f"win={pop.win_alpha:.3f}")
+    check("PopupShow 1.5s：按钮线仍为 0", abs(pop.line_alpha) < 0.02, f"line={pop.line_alpha:.3f}")
+    check("PopupShow 1.5s：按钮尚不可点", not pop.window_blocks)
+    for _ in range(60):
+        g.update(1 / 60)
+    check("PopupShow 2.5s：按钮线到 1", abs(pop.line_alpha - 1.0) < 0.02, f"line={pop.line_alpha:.3f}")
+    check("PopupShow 2.5s：按钮可点", pop.window_blocks)
+    # Selectable ColorTint fadeDuration=0.1s：highlighted/pressed 从当前色线性过渡
+    def btn_center(node):
+        lx, ly = glcore.xform(node.m, node.w * 0.5, node.h * 0.5)
+        return lx, ly
+    nx, ny = btn_center(pop.no_node)
+    pop.handle_move(nx, ny)
+    check("鼠标移上按钮 → 目标 highlighted", abs(pop._btn["no"]["to"][0] - 0.960784) < 1e-4)
+    for _ in range(3):
+        g.update(1 / 60)
+    mid = pop._btn["no"]["cur"][0]
+    check("ColorTint 0.1s 中途在线性过渡", 0.960784 < mid < 1.0, f"mid={mid:.4f}")
+    for _ in range(5):
+        g.update(1 / 60)
+    check("ColorTint 0.1s 到达 highlighted", abs(pop._btn["no"]["cur"][0] - 0.960784) < 1e-4)
+    pop.handle_down(nx, ny)
+    for _ in range(4):
+        g.update(1 / 60)
+    midp = pop._btn["no"]["cur"][0]
+    check("ColorTint 按下中途过渡", 0.784314 < midp < 0.960784, f"midp={midp:.4f}")
+    for _ in range(4):
+        g.update(1 / 60)
+    check("ColorTint 到 pressed", abs(pop._btn["no"]["cur"][0] - 0.784314) < 1e-4)
+    pop.handle_move(-100.0, -100.0)
+    pop.handle_up(-100.0, -100.0)
+    for _ in range(8):
+        g.update(1 / 60)
+    check("移出松手不触发关闭/确认", pop.state == "show" and not pop.confirmed)
+    check("ColorTint 回到 normal", abs(pop._btn["no"]["cur"][0] - 1.0) < 1e-4)
+    # TrueShadow 真值参数：Title 26 -> iter3/radius2.0175；Content 12 -> iter2/radius2.0485
+    from hate_truth.popup import Popup as _Popup
+    it_t, rad_t = _Popup._ts_params(26)
+    it_c, rad_c = _Popup._ts_params(12)
+    check("TrueShadow Title 参数(iter3,r≈2.0175)", it_t == 3 and abs(rad_t - 2.0175) < 0.002,
+          f"it={it_t},r={rad_t:.4f}")
+    check("TrueShadow Content 参数(iter2,r≈2.0485)", it_c == 2 and abs(rad_c - 2.0485) < 0.002,
+          f"it={it_c},r={rad_c:.4f}")
+    # 点「是」：确认 → 3.3s 离场 + hateParticles.Play()
+    yx, yy = btn_center(pop.yes_node)
+    pop.handle_move(yx, yy)
+    for _ in range(8):
+        g.update(1 / 60)
+    check("悬停 Yes 到达 highlighted", abs(pop._btn["yes"]["cur"][0] - 0.960784) < 1e-3)
+    pop.handle_down(yx, yy)
+    pop.handle_up(yx, yy)
+    check("点 Yes 进入 leaving", pop.state == "leaving" and pop.confirmed)
+    check("确认瞬间 hateParticles.Play()", g.hate_particles.active)
+    for _ in range(12):
+        g.update(1 / 60)
+    check("离场 0.2s 内文字尚未开始整段乱码替换", pop.replace_delay > 0 or len(pop.scrambles) == 0)
+    for _ in range(48):
+        g.update(1 / 60)
+    check("离场 1.0s：粒子已发射并持续增加", g.hate_particles.active and len(g.hate_particles.particles) > 5,
+          f"n={len(g.hate_particles.particles)}")
+    check("离场 1.0s：文字替换已启动", len(pop.scrambles) > 0)
+    # 粒子必须落在 Box 形状 m_Scale=(50.3,13) 的半个范围内（世界坐标）
+    hx, hy = 50.3 / 2.0 + 1e-3, 13.0 / 2.0 + 1e-3
+    inside = all(abs(p[0]) <= hx and abs(p[1]) <= hy for p in g.hate_particles.particles)
+    check("粒子位置在 Box(50.3×13) 内", inside)
+    for _ in range(int(2.5 * 60)):
+        g.update(1 / 60)
+    check("离场 3.3s：弹窗完成并退出", pop.done and g.done)
+    check("离场终点 levels_out_white=0", abs(pop.levels_out_white) < 1e-6)
+    check("离场 3.3s：粒子数达千级", len(g.hate_particles.particles) > 1000,
+          f"n={len(g.hate_particles.particles)}")
     print("\n".join(log))
     print("\n结果：" + ("全部通过" if ok else "有失败项"))
     return 0 if ok else 1
@@ -613,8 +698,11 @@ def main(argv):
             st_ = float(argv[argv.index("--start") + 1])
         if "--end" in argv:
             en_ = float(argv[argv.index("--end") + 1])
+        click_yes = None
+        if "--click-yes" in argv:
+            click_yes = float(argv[argv.index("--click-yes") + 1])
         preview(out, fps=fps, seconds=secs, start=st_, end=en_,
-                click_gate=("--click-gate" in argv))
+                click_gate=("--click-gate" in argv), click_yes=click_yes)
         return 0
     app = App()
     try:

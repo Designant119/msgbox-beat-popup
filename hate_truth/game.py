@@ -363,6 +363,13 @@ class PuzzleGame:
         self.tweens_active = []
         # 对照视频已知时序用的时间轴（记录事件发生时刻）
         self.log = []
+        self.done = False
+        # 点门后的确认弹窗（PopupCanvas）+ 确认后的离场故障过渡
+        from .popup import Popup
+        self.popup = Popup(self)
+        # 离场粒子系统 hateParticles（ParticleSystem 组件80/81）
+        from .hate_particle import HateParticles
+        self.hate_particles = HateParticles(self)
 
     # ---------- 调度
     def cue(self, name):
@@ -393,12 +400,17 @@ class PuzzleGame:
         cx, cy = self._to_logical(px, py)
         self.pointer_screen = (px, py)
         self.pointer = (cx, cy)
+        # 弹窗可见时拦截所有输入（ScreenSpaceCamera Canvas sortingOrder=1 在最上层）
+        if self.popup.visible:
+            self.popup.handle_down(cx, cy)
+            return True
         # 1) Final 层的 Gate 按钮（CanvasGroup.blocksRaycasts 开了才可点）
         if self.final_blocks and self.phase != "popup":
             ng = self.r.by_path[self.FINAL_GATE_PATH]
             lx, ly = xform(inv(ng.m), cx, cy)
             if 0 <= lx <= ng.w and 0 <= ly <= ng.h:
                 self.cue("gate_click")
+                self.popup.show()
                 return True
         # 2) 碎片（后画的在顶层：拼图子物体顺序倒序）
         if self.phase == "puzzle":
@@ -417,6 +429,9 @@ class PuzzleGame:
         cx, cy = self._to_logical(px, py)
         self.pointer_screen = (px, py)
         self.pointer = (cx, cy)
+        if self.popup.visible:
+            self.popup.handle_move(cx, cy)
+            return
         if self.phase == "puzzle":
             for idx in range(1, 7):
                 p = self.pieces[idx]
@@ -427,6 +442,9 @@ class PuzzleGame:
         cx, cy = self._to_logical(px, py)
         self.pointer_screen = (px, py)
         self.pointer = (cx, cy)
+        if self.popup.visible:
+            self.popup.handle_up(cx, cy)
+            return
         if self.phase == "puzzle":
             for idx in range(1, 7):
                 p = self.pieces[idx]
@@ -477,6 +495,10 @@ class PuzzleGame:
                 done = self.pieces[idx].step_showchar(dt)
                 if done:
                     self.coroutines.remove(co)
+        self.hate_particles.update(dt)
+        self.popup.update(dt)
+        if self.popup.done:
+            self.done = True
         # TweenCompletePostEffects
         if self.post_wait is not None and not self.post_done:
             if self.post_wait > 0:
@@ -527,12 +549,25 @@ class PuzzleGame:
             gate = r.by_path[self.FINAL_GATE_PATH]
             r.draw_node(face, time=t, group_alpha=self.final_alpha)
             r.draw_node(gate, time=t, group_alpha=self.final_alpha)
+        # 世界层粒子：确认瞬间 hateParticles.Play() 开始发射（画在 PopupCanvas 之下、后处理之前）
+        if self.hate_particles.active:
+            self.hate_particles.draw(r)
+        # PopupCanvas（sortingOrder=1）叠在主 Canvas 之上
+        if self.popup.visible:
+            self.popup.draw(r, t)
         raw = r.read()
         if not post:
             return raw
         from . import post as postmod
-        out, _ = postmod.process(raw, bloom_brightness=self.bloom_brightness,
-                                 vig_radius=self.vig_radius,
-                                 glitch_brightness=self.glitch_brightness,
-                                 time=t, exposure=self.exposure)
+        kw = dict(bloom_brightness=self.bloom_brightness,
+                  vig_radius=self.vig_radius,
+                  glitch_brightness=self.glitch_brightness,
+                  time=t, exposure=self.exposure)
+        if self.popup.visible:
+            kw["exposure"] = self.popup.exposure
+            kw["glitch_range"] = self.popup.glitch_range
+            if self.popup.vig_radius is not None:
+                kw["vig_radius"] = self.popup.vig_radius
+            kw["levels_out_white"] = self.popup.levels_out_white
+        out, _ = postmod.process(raw, **kw)
         return out
