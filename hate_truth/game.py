@@ -17,6 +17,74 @@ from . import glcore
 from .glcore import MB, ASSETS, TEXIDX, TEXDIR, local_matrix, mm, inv, xform, node_component, comp_by_id
 
 
+# ---------------------------------------------------------------- 镜头畸变坐标反算
+# 原版 Canvas / PopupCanvas 都挂了 LensDistortionGraphicRaycaster：
+# 画面经 LensDistortionSettings 扭曲后再显示，射线检测和 PuzzlePiece.TryGetLocalPoint
+# 都会先调 ScreenToSource(鼠标屏幕坐标)，把“看到的输出坐标”换回“未扭曲的源坐标”。
+# 参数与 post.py::lens_distortion 同源：size=1.95, convergence=0.489, aspect=5,
+# center=(0.5,0.5)。少了这一步，实际游玩点击/拖拽会与画面错位（左右 10% 处约 40px，越靠边越大）。
+LENS_CENTER = (0.5, 0.5)
+LENS_SIZE = 1.95
+LENS_CONVERGENCE = 0.489
+LENS_ASPECT = 5.0
+
+
+def _lens_params():
+    cx, cy = LENS_CENTER
+    mx = max(1.0 - cx, cx)
+    my = max(1.0 - cy, cy)
+    corner = math.hypot(mx * LENS_ASPECT, my) * LENS_SIZE
+    return cx, cy, corner
+
+
+def lens_output_uv_to_source_uv(u, v):
+    """LensDistortionSettings.OutputUvToSourceUv（uv 顶部向下/Unity 底部向上等价，中心对称）。"""
+    cx, cy, corner = _lens_params()
+    dx = u - cx
+    dy = v - cy
+    px = dx * LENS_ASPECT
+    r = math.hypot(px, dy) / corner
+    f = 1.0 - r * r * LENS_CONVERGENCE
+    return px * f / LENS_ASPECT + cx, dy * f + cy
+
+
+def lens_output_to_source_px(px, py, w, h):
+    """窗口像素（左上原点）→ 未扭曲源像素（左上原点），对应 raycaster.ScreenToSource。"""
+    sx, sy = lens_output_uv_to_source_uv(px / w, py / h)
+    return sx * w, sy * h
+
+
+def lens_source_to_output_px(sx, sy, w, h):
+    """上式的反函数：未扭曲源像素 → 它最终显示在窗口里的像素（供测试/预览模拟“点看到的位置”）。"""
+    cx, cy, corner = _lens_params()
+    us, vs = sx / w, sy / h
+    pxs = (us - cx) * LENS_ASPECT
+    pys = vs - cy
+    rs = math.hypot(pxs, pys)
+    if rs < 1e-12:
+        return sx, sy
+    # 径向映射 Rs = Ro * (1 - (Ro/corner)^2 * conv)，在有效显示范围内单调递增。
+    rmax = corner / math.sqrt(3.0 * LENS_CONVERGENCE)
+    def rs_of(ro):
+        rr = ro / corner
+        return ro * (1.0 - rr * rr * LENS_CONVERGENCE)
+    lo, hi = 0.0, rmax
+    if rs_of(hi) < rs:
+        ro = hi
+    else:
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            if rs_of(mid) < rs:
+                lo = mid
+            else:
+                hi = mid
+        ro = 0.5 * (lo + hi)
+    scale = ro / rs
+    uo = cx + (pxs * scale) / LENS_ASPECT
+    vo = cy + pys * scale
+    return uo * w, vo * h
+
+
 # ---------------------------------------------------------------- AnimationCurve
 def curve_eval(keys, x):
     """Unity AnimationCurve.Evaluate（仅 Clamped 两端 + 加权切线）。"""
@@ -233,7 +301,8 @@ class Piece:
     def try_end_drag(self, cx, cy):
         if self.state != 1:
             return
-        self.try_get_local_point(cx, cy)
+        # 原版 OnPointerUp -> TryEndDrag：直接用最后一次 OnDrag/PointerDown 记录的
+        # pointerLocal 做 ApplyDragPosition，不会拿抬起事件的坐标再算一次。
         self.apply_drag_position()
         self.settle_from = list(self.ap)
         dx = self.ap[0] - self.target_ap[0]
@@ -394,7 +463,15 @@ class PuzzleGame:
 
     # ---------- 输入（px,py 为窗口像素坐标，左上原点）
     def _to_logical(self, px, py):
-        return px / self.scale, (self.h - py) / self.scale
+        # LensDistortionGraphicRaycaster.ScreenToSource：屏幕显示坐标 → 未扭曲源坐标
+        sx, sy = lens_output_to_source_px(px, py, self.w, self.h)
+        return sx / self.scale, (self.h - sy) / self.scale
+
+    def logical_to_visible_px(self, lx, ly):
+        """未扭曲 UI 逻辑坐标 → 玩家肉眼看到它的窗口像素坐标（测试/自动预览用）。"""
+        sx = lx * self.scale
+        sy = self.h - ly * self.scale
+        return lens_source_to_output_px(sx, sy, self.w, self.h)
 
     def pointer_down(self, px, py):
         cx, cy = self._to_logical(px, py)

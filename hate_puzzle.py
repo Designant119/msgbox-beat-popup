@@ -138,6 +138,16 @@ def stop_se(name=None):
         a.stop(name)
 
 
+def _wav_duration(name):
+    """取音效时长（秒），用于复现 PlayScheduled 的 dspTime + clip.length。"""
+    try:
+        import wave
+        with wave.open(os.path.join(AUDIO_DIR, name), "rb") as w:
+            return w.getnframes() / float(w.getframerate())
+    except Exception:
+        return 10.286
+
+
 # ---------------------------------------------------------------- 应用层
 class App:
     """把真值状态机、音效、弹窗绑在一起。输入坐标都是窗口像素（左上原点）。"""
@@ -149,6 +159,11 @@ class App:
         self.done = False
         self._cue_i = 0
         self._pending = []          # 未来时刻的 cue（如弹窗音效 +0.8s）
+        # 原版 OnPieceCompleted 用 PlayScheduled 把 completeAmbient 排在
+        # placeLastPieceSE 播完之后（dspTime + clip.length ≈ 10.286s）；
+        # 提前点确认还会把两路音量都置 0，所以正常流程里根本听不到环境音。
+        self._ambient_due = None
+        self._ambient_playing = False
 
     # ---- 音效 cue
     def _play_cue_now(self, name):
@@ -159,12 +174,14 @@ class App:
         elif name == "place_last":
             play_se(SE_LAST)
         elif name == "complete_ambient":
-            play_se(SE_AMBIENT, loop=True)
+            self._ambient_due = self.game.time + _wav_duration(SE_LAST)
         elif name == "popup_show":
             play_se(SE_POPUP)
         elif name == "confirm_glitch":
             play_se(SE_GLITCH)
         elif name == "stop_ambient":
+            self._ambient_due = None
+            self._ambient_playing = False
             stop_se(SE_AMBIENT)
         elif name == "stop_last":
             stop_se(SE_LAST)
@@ -186,6 +203,11 @@ class App:
     def update(self, dt):
         self.game.update(dt)
         self._drain_cues()
+        if (self._ambient_due is not None and not self._ambient_playing
+                and self.game.time >= self._ambient_due and not self.game.popup.confirmed):
+            self._ambient_due = None
+            self._ambient_playing = True
+            play_se(SE_AMBIENT, loop=True)
         if self.game.popup.done:
             self.mode = "done"
             self.done = True
@@ -454,18 +476,18 @@ def preview(out_dir, fps=12, seconds=17.0, start=None, end=None,
     def piece_center_scr(idx):
         p = g.pieces[idx]
         lx, ly = glcore.xform(p.matrix(), p.node.w * 0.5, p.node.h * 0.5)
-        return lx * g.scale, g.h - ly * g.scale
+        return g.logical_to_visible_px(lx, ly)
 
     def target_center_scr(idx):
         p = g.pieces[idx]
         tg = p.target_node
         lx, ly = glcore.xform(tg.m, tg.w * 0.5, tg.h * 0.5)
-        return lx * g.scale, g.h - ly * g.scale
+        return g.logical_to_visible_px(lx, ly)
 
     def gate_center_scr():
         ng = g.r.by_path[g.FINAL_GATE_PATH]
         lx, ly = glcore.xform(ng.m, ng.w * 0.5, ng.h * 0.5)
-        return lx * g.scale, g.h - ly * g.scale
+        return g.logical_to_visible_px(lx, ly)
 
     f0 = 0 if start is None else max(0, int(round(start * fps)))
     f1 = int(round((seconds if end is None else min(seconds, end)) * fps))
@@ -502,7 +524,7 @@ def preview(out_dir, fps=12, seconds=17.0, start=None, end=None,
                 and g.popup.state == "show" and g.popup.window_blocks):
             yn = g.popup.yes_node
             yx, yy = glcore.xform(yn.m, yn.w * 0.5, yn.h * 0.5)
-            ysx, ysy = yx * g.scale, g.h - yy * g.scale
+            ysx, ysy = g.logical_to_visible_px(yx, yy)
             app.on_move(ysx, ysy)
             app.on_down(ysx, ysy)
             app.on_up(ysx, ysy)
@@ -552,7 +574,18 @@ def selftest():
           f"L={_uvn} R={_uvy}")
 
     def scr(lx, ly):
-        return lx * g.scale, g.h - ly * g.scale
+        # 模拟玩家点“肉眼看到的位置”：先经镜头畸变正向映射到输出屏幕，
+        # 再交给 pointer_down 走原版 ScreenToSource 反算，坐标应回到 (lx,ly)。
+        return g.logical_to_visible_px(lx, ly)
+
+    # 0.1 镜头畸变射线补偿（LensDistortionGraphicRaycaster.ScreenToSource）
+    from hate_truth.game import (lens_output_to_source_px, lens_source_to_output_px)
+    _sx, _sy = lens_output_to_source_px(128.0, 288.0, 1280, 576)
+    check("屏幕左/右 10% 处反畸变约 40.5px", abs((_sx - 128.0) - 40.52) < 0.2,
+          f"shift={_sx - 128.0:.2f}")
+    _rt = lens_source_to_output_px(320.0, 144.0, 1280, 576)
+    _back = lens_output_to_source_px(_rt[0], _rt[1], 1280, 576)
+    check("畸变坐标正反算往返一致", abs(_back[0] - 320.0) < 1e-3 and abs(_back[1] - 144.0) < 1e-3)
 
     def piece_center(idx):
         p = g.pieces[idx]
@@ -659,6 +692,22 @@ def selftest():
         g.update(1 / 60)
     check("移出松手不触发关闭/确认", pop.state == "show" and not pop.confirmed)
     check("ColorTint 回到 normal", abs(pop._btn["no"]["cur"][0] - 1.0) < 1e-4)
+    # 点「否」：0.25s 淡出，关完不锁死；再点门可以重新弹
+    pop.handle_down(nx, ny)
+    pop.handle_up(nx, ny)
+    check("点 No 进入 closing", pop.state == "closing")
+    for _ in range(17):
+        g.update(1 / 60)
+    check("0.25s 后弹窗关闭且门恢复可点", (not pop.visible) and g.phase == "complete"
+          and g.final_blocks)
+    g.pointer_down(*scr(gx, gy))
+    g.pointer_up(*scr(gx, gy))
+    check("取消后重点门可重新打开", pop.visible and pop.state == "show")
+    pop.handle_move(nx, ny)   # 直接给逻辑坐标，不走 _to_logical
+    for _ in range(31 + 60 + 60 + 8):
+        g.update(1 / 60)
+    check("重点门后按钮可再次就绪", pop.window_blocks and pop.line_alpha > 0.98)
+    check("取消关闭再重开无残留暂停态", not pop.confirmed and g.phase == "popup")
     # TrueShadow 真值参数：Title 26 -> iter3/radius2.0175；Content 12 -> iter2/radius2.0485
     from hate_truth.popup import Popup as _Popup
     it_t, rad_t = _Popup._ts_params(26)
