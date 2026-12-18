@@ -88,6 +88,7 @@ CELL = 4                      # 形状栅格（物理像素），照 noise_jagge
 AREA = "-300,-200,300,200"    # 默认包围盒：RPE 绝对坐标 x0,y0,x1,y1（左下 / 右上）
 AREAS = [                     # 多块清单：一行一块，想加几块就多写几行，重叠随便叠
     AREA,
+    "@win",                   # 最左下角的 Win 开始图标：自动贴着屏幕左下角，大小跟着 DPI 走
 ]
 DEFAULT_SCALE = 0.5           # 默认半分辨率渲染省内存；要全分辨率就传 --scale 1
 PRESS_GROW = 0.10             # 按下后 hover 0→1（秒）
@@ -1111,6 +1112,61 @@ def _area_px(area, SW, SH):
     return x, y, w, h
 
 
+# ---- 特殊区域：贴着屏幕左下角的 Win 开始图标 ----
+WIN_ICON_SPECS = ("@win", "win", "win_icon")
+WIN_ICON_BASE = 48.0          # Win10/11 开始按钮逻辑尺寸约 48px（96 DPI）
+
+
+def _is_win_icon_spec(spec):
+    return isinstance(spec, str) and spec.strip().lower() in WIN_ICON_SPECS
+
+
+def _win_icon_side(dpi=96):
+    """开始按钮外框边长（物理像素，8 的倍数）：按 DPI 缩放并留 8px 余量，怕边缘没盖住。"""
+    dpi = max(96, int(dpi or 96))
+    px = WIN_ICON_BASE * dpi / 96.0 + 8.0
+    return max(48, int(px / 8.0 + 0.5) * 8)
+
+
+def _system_dpi():
+    """取系统 DPI（96=100%，120=125%，144=150%，192=200%）；拿不到按 96。"""
+    try:
+        u = ctypes.windll.user32
+        if hasattr(u, "GetDpiForSystem"):
+            u.GetDpiForSystem.restype = ctypes.c_uint
+            d = int(u.GetDpiForSystem())
+            if d > 0:
+                return d
+    except Exception:
+        pass
+    try:
+        u = ctypes.windll.user32
+        g = ctypes.windll.gdi32
+        u.GetDC.argtypes = [ctypes.c_void_p]
+        u.GetDC.restype = ctypes.c_void_p
+        u.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        g.GetDeviceCaps.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        g.GetDeviceCaps.restype = ctypes.c_int
+        hdc = u.GetDC(None)
+        d = int(g.GetDeviceCaps(hdc, 88)) if hdc else 0      # 88 = LOGPIXELSX
+        if hdc:
+            u.ReleaseDC(None, hdc)
+        if d > 0:
+            return d
+    except Exception:
+        pass
+    return 96
+
+
+def _resolve_rect(spec, SW, SH, dpi=96):
+    """把 AREAS 里的一项转成屏幕矩形（相对当前显示器左上角，物理像素）。"""
+    if _is_win_icon_spec(spec):
+        side = min(SH, _win_icon_side(dpi))
+        return 0, SH - side, side, side          # 屏幕左下角，贴着底边和左边
+    area = spec if isinstance(spec, (list, tuple)) else _parse_area(spec)
+    return _area_px(area, SW, SH)
+
+
 def _setup_win32_protos():
     """统一设置 Win32 函数签名（同一进程所有窗口共用，只调一次）。"""
     user32 = ctypes.windll.user32
@@ -1565,35 +1621,42 @@ def main(argv=None):
     ap.add_argument("--bench", type=int, default=0, metavar="N", help="不开窗，跑 N 帧测耗时")
     a = ap.parse_args(argv)
 
-    areas = a.area
-    if not areas:
-        try:
-            areas = [_parse_area(s) for s in AREAS]
-        except Exception as e:
-            ap.error("顶部 AREAS 格式不对：%s" % e)
+    raw_areas = a.area if a.area else AREAS
+    specs = []
+    for item in raw_areas:
+        if _is_win_icon_spec(item):
+            specs.append(item)
+            continue
+        if isinstance(item, str):
+            try:
+                item = _parse_area(item)
+            except Exception as e:
+                ap.error("顶部 AREAS 里这一项格式不对（%s）：%s" % (item, e))
+        specs.append(item)
     scale = a.scale if a.scale is not None else DEFAULT_SCALE
     if abs(scale - 1.0) > 1e-6 and abs(scale - 0.5) > 1e-6:
         ap.error("--scale 只能是 1 或 0.5")
 
     if a.bench:
         SW, SH = 1920, 1080
-        rects = [_area_px(ar, SW, SH) for ar in areas]
+        rects = [_resolve_rect(ar, SW, SH, dpi=96) for ar in specs]
         _bench(a.bench, rects, scale, lambda m: print(m, flush=True))
         return 0
     if os.name != "nt":
         print("这个脚本只能在 Windows 桌面上跑（测耗时用 --bench N）。")
         return 1
 
-    dpi = _set_dpi_aware()
+    _set_dpi_aware()
     mons = _monitors()
     if not mons:
         print("拿不到显示器信息。")
         return 1
     i = max(0, min(len(mons) - 1, a.monitor - 1))
     MX, MY, SW, SH = mons[i]
-    rects = [_area_px(ar, SW, SH) for ar in areas]
+    dpi = _system_dpi()
+    rects = [_resolve_rect(ar, SW, SH, dpi=dpi) for ar in specs]
     state = _dpi_state()
-    print("DPI aware：%s（%s）  屏幕 %d：%d×%d  块数 %d  每块渲染分辨率 1/%d"
+    print("DPI aware：%s（系统 %d DPI）  屏幕 %d：%d×%d  块数 %d  每块渲染分辨率 1/%d"
           % (state, dpi, i + 1, SW, SH, len(rects), int(round(1.0 / scale))), flush=True)
     if state == "unaware":
         print("注意：进程没能设成 DPI aware，全按逻辑像素跑，系统会再拉伸一次（画面发虚，但命中与画面仍一致）。")
