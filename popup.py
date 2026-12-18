@@ -898,6 +898,15 @@ def main():
         except Exception as e:
             say(f"桌特效没起来（{e}）")
 
+    # 拼图交接过来时，父进程正在用离场黑帧挡着等这个标记；起好再让它撤窗
+    _ready = os.environ.get("HATE_SONG_READY")
+    if _ready:
+        try:
+            with open(_ready, "w", encoding="utf-8") as _rf:
+                _rf.write("1")
+        except Exception:
+            pass
+
     i = 0
     fallback_start = time.time()
     slow_hits = 0
