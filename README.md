@@ -101,7 +101,7 @@ python popup.py
 | `DESKTOP_FX` | `True` | 整屏特效层开关 |
 | `FX_MODE` | `"hate"` | `"hate"`《ハテ》谱面原版滤镜（默认）/`"full"` 染色+粒子/`"tint"` 只染色/`"spark"` 只粒子/`"warp"` 整屏扭曲 |
 | `FX_FPS` | `60` | 特效目标帧率 |
-| `FX_OVER_POPUPS` | `True` | 连弹窗一起进特效；改 `False` 弹窗就留在滤镜上面、清楚好点 |
+| `FX_OVER_POPUPS` | `False` | 桌面滤镜层的层级：`False` 留在弹窗下面，只过滤桌面、弹窗保持清晰；`True` 连弹窗一起罩进滤镜 |
 | `DIALOG_MODE` | `"win11"` | 弹窗样式：`"win11"` = 自绘 Win11 卡片（跟系统深浅色/强调色，`win11_dialog.py`）；`"native"` = 系统 MessageBoxW |
 
 ## 窗口数量怎么定
@@ -140,7 +140,7 @@ python popup.py
 - **关键帧**（`hate_truth/chart_timeline.py`，谱面自己的时间）：77.83s 暗角开始压暗；98.8s 背景黑幕 + 镜头畸变 + 红蓝分离启动；104.38s 第一波峰值（黑幕 80%、畸变拉满）；119.7 / 127.33 / 134.94 / 142.57 / 150.18 / 157.8s 每隔约 7.3 秒一次故障跳变；159.72s 对比度 1.3；165.43s 对比度 1.8、噪点拉到最亮；170.9s 暗角半径跳 -2、全屏收黑；174s 保持末帧。
 - **渲染链路**（`hate_truth/chart_gl.py` + `assets/hate/chart/*.glsl`）：黑幕 → Glitch → RGBShift → VignettePlus → LensDistortion → 对比度（ESCContol），全部 GPU 上跑，逐 pass RGBA8 量化，和游戏里 ARGB32 临时 RT 一致。
 - **怎么铺到桌面上**：全屏点击穿透透明覆盖窗 + GDI 抓屏（用 `WDA_EXCLUDEFROMCAPTURE` 把自己摘出去）→ OpenGL 跑完滤镜 → `UpdateLayeredWindow` 贴回屏幕。支持 Win10 2004 以上，需要 OpenGL 3.3。
-- **只主屏、覆盖整个桌面**（不抓别的显示器）；`FX_OVER_POPUPS=True` 时弹窗也一起被压暗/扭曲，想让弹窗保持清楚就改成 `False`。
+- **只主屏、只过滤桌面**（不抓别的显示器）。它是垫在桌面和弹窗之间的桌面滤镜层，弹窗压在它上面保持清晰；把 `FX_OVER_POPUPS` 改成 `True` 才会连弹窗一起压进滤镜。
 - 跑一帧的耗时决定帧率；机器吃力可以把 `FX_FPS` 降到 30，或者把 `FX_MODE` 改回 `"tint"`。
 
 想看纯滤镜效果可以跑 `render_chart_filter_demo.py`：拿官方 AT 曲绘做底图、配 `hate_music.wav` 渲染完整 174 秒演示（底图不是游戏谱面原片，滤镜链是真值）。
@@ -173,7 +173,7 @@ python popup.py
 
 换颜色才重刷背景（一首歌也就几千次），平时每帧只调透明度，所以基本不占性能，也不吃分辨率。
 
-**弹窗也一起染**：这层每两帧顶到最上层，新弹的原生 msgbox 也会被染上去。想留一版清楚的弹窗就把 `FX_OVER_POPUPS` 改成 `False`。
+**弹窗层**：默认 `FX_OVER_POPUPS=False`，桌面滤镜留在弹窗下面，弹窗保持清晰；改成 `True` 才会每两帧顶到最上层连弹窗一起染。
 
 想换回整屏扭曲（抓屏那种，字和图标会真的变形），把 `FX_MODE` 改成 `"warp"`；打包时 `build.yml` 里加上 `--hidden-import fx`（要 `numpy`）。
 

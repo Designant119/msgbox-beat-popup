@@ -40,7 +40,7 @@ WIN_W, WIN_H = 640, 360   # 预估弹窗尺寸，只用来算位置别出屏
 DESKTOP_FX = True         # True = 开整屏特效层
 FX_MODE = "hate"          # "hate"《ハテ》谱面原版滤镜（默认）/"full" 染色+粒子/"tint" 只染色/"spark" 只粒子/"warp" 整屏扭曲
 FX_FPS = 60               # 特效目标帧率
-FX_OVER_POPUPS = True     # True = 连弹窗也一起进滤镜（不想弹窗被压暗就改 False）
+FX_OVER_POPUPS = False    # 桌面滤镜层在弹窗下面：False=只过滤桌面、弹窗保持清晰；True=连弹窗一起罩进滤镜
 DIALOG_MODE = "win11"     # "win11" = 自绘 Win11 风格弹窗（跟系统深浅色/强调色）；"native" = 系统 MessageBoxW
 # ==========================================================
 

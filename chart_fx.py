@@ -9,7 +9,8 @@ pulse()/stop() 的对象。clock 返回音乐秒数，滤镜按《ハテ》谱�
 全部数值见 hate_truth/chart_timeline.py，渲染在 hate_truth/chart_gl.py（原版 shader GLSL）。
 
 原理：全屏透明覆盖窗 + GDI 抓屏（把自己排除出抓屏）→ OpenGL 3.3 跑五个原版后处理
-→ 回写 DIB → UpdateLayeredWindow。点击穿透、不抢焦点，弹窗照常能点。
+→ 回写 DIB → UpdateLayeredWindow。它是桌面滤镜层，垫在桌面和弹窗之间：桌面被过滤，
+后来的置顶弹窗压在它上面保持清晰。点击穿透、不抢焦点，弹窗照常能点。
 """
 import ctypes
 import os
@@ -19,7 +20,7 @@ import threading
 import time
 
 FX_FPS = 60
-OVER_POPUPS = True
+OVER_POPUPS = False  # False=桌面滤镜层留在弹窗下面，弹窗不被滤镜罩住
 
 DIB_RGB_COLORS = 0
 BI_RGB = 0
