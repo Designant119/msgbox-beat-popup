@@ -50,7 +50,7 @@ python hate_puzzle.py --preview frames --fps 12 --seconds 17   # 导帧（自动
 | `hate_music.wav` | 《ハテ》游戏原版音频（4.1.0.1 安装包抽出，174.97 秒） |
 | `hate_AT_chart.json` / `hate_AT_chart_rpe.json` | 《ハテ》AT 官方谱面原文件 / RPE 转换版 |
 | `subtitles.txt` | 旁白字幕，`秒|正文`，可选 |
-| `artwork/hate_illustration.png` | 当前运行时桌面壁纸（ハテ 曲绘，`assets/hate/曲绘.png` 合成的 1920×1080 黑底图），打包进 exe |
+| `artwork/hate_illustration.png` | 当前运行时桌面壁纸（ハテ 曲绘，`assets/hate/曲绘.png` 拉满成 16:9 的 1920×1080 黑底图），打包进 exe |
 | `artwork/pus_crystal_1920.png` | 旧 PUS 曲绘备份 |
 | `.github/workflows/build.yml` | GitHub Actions 打包 exe |
 
