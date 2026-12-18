@@ -21,7 +21,7 @@ import subprocess
 import numpy as np
 from PIL import Image
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
@@ -800,28 +800,43 @@ HANDOFF_HOLD = 1.5   # 离场黑帧多停一会儿，盖住 popup.py 启动、�
 
 
 def launch_song():
-    """把真值拼图收尾接给卡点弹窗主程序 popup.py。只接一次。"""
+    """把真值拼图收尾接给卡点弹窗主程序 popup。只接一次。"""
     global _song_launched, _song_proc
     if _song_launched or _quit_requested:
         return
     import subprocess
-    here = HERE
-    entry = os.path.join(here, "popup.py")
-    if not os.path.exists(entry):
-        print("没找到 popup.py，拼图就停在这了")
-        return
+    frozen = getattr(sys, "frozen", False)
+    if frozen:
+        # 单文件 exe：拉自己进 --song 模式，资源都在自己这个包里面
+        cmd = [sys.executable, "--song"]
+        cwd = os.path.dirname(sys.executable)
+    else:
+        entry = os.path.join(HERE, "popup.py")
+        if not os.path.exists(entry):
+            print("没找到 popup.py，拼图就停在这了")
+            return
+        cmd = [sys.executable, entry]
+        cwd = HERE
     try:
         stop_se()   # 交接前先把拼图这边还挂着的 MCI 音轨收干净
     except Exception:
         pass
     try:
-        _song_proc = subprocess.Popen([sys.executable, entry], cwd=here)
+        _song_proc = subprocess.Popen(cmd, cwd=cwd)
         _song_launched = True
     except Exception as e:
-        print("popup.py 起不来：%s" % e)
+        print("popup 起不来：%s" % e)
 
 
 def main(argv):
+    if "--song" in argv:
+        # 打包后由主 exe 用 --song 拉起自己；源码模式也能单独跑这一段
+        import popup as song_program
+        try:
+            song_program.main()
+        except KeyboardInterrupt:
+            song_program.quit_everything()
+        return 0
     if "--selftest" in argv:
         return selftest()
     if "--preview" in argv:

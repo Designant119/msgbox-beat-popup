@@ -27,9 +27,9 @@ jobs:
         run: |
           pyinstaller --onefile --name CardPopup `
             --hidden-import beats `
+            --hidden-import popup `
             --hidden-import quit_key `
             --hidden-import tint `
-            --hidden-import spark `
             --hidden-import win11_dialog `
             --hidden-import chart_fx `
             --hidden-import hate_truth.chart_gl `
@@ -37,12 +37,11 @@ jobs:
             --collect-all winsdk `
             --collect-all moderngl `
             --collect-all glcontext `
-            --add-data "artwork/pus_crystal_1920.png;artwork" `
             --add-data "artwork/hate_illustration.png;artwork" `
-            --add-data "assets/hate/chart;assets/hate/chart" `
-            --add-data "assets/hate/glitch/tex_Glitch4in1.png;assets/hate/glitch" `
+            --add-data "assets/hate;assets/hate" `
+            --add-data "hate_truth/data;hate_truth/data" `
             --add-data "hate_music.wav;." `
-            popup.py
+            hate_puzzle.py
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4

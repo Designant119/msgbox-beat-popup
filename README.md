@@ -56,11 +56,13 @@ python hate_puzzle.py --preview frames --fps 12 --seconds 17   # 导帧（自动
 
 ## 直接用 exe
 
-从 Release 下 `CardPopup.exe`，双击就行（新版把 `hate_music.wav` 和曲绘一起打包进 exe 了）。
+从 Release 下 `CardPopup.exe`，双击就会先进入《ハテ》拼图解锁流程；拼图确认并走完离场故障后，会自动接上《ハテ》卡点弹窗歌曲流程（同一个 exe 自带 `--song` 模式，不用另放源码）。
 
-- 音乐现在的默认是 `hate_music.wav`（《ハテ》原版音频）；想换歌改 `MUSIC`。
-- 字幕是可选的，没有就纯按节奏点弹。
-- `beats.py` 已经打进 exe 了，不用单独放。
+- `CardPopup.exe --song`：跳过拼图，直接只跑卡点弹窗歌曲。
+- `CardPopup.exe --no-song`：只跑拼图，结束后不接歌曲。
+- 音乐默认是打包进去的 `hate_music.wav`（《ハテ》原版音频）；想换歌改 `MUSIC`。
+- 字幕是可选的，没有就纯按节奏点弹；放在 exe 同目录即可。
+- 拼图的真值数据、shader、贴图、原版音效和 `beats.py` 都打进 exe 了，不用单独放。
 
 ## 跑源码
 
