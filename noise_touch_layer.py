@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""噪域交互层：桌面上放一块会动的噪域，点进形状里被吃掉并出触摸反馈，形状外 / 矩形外照常穿透。
+"""噪域交互层：桌面上放一块或多块会动的噪域，点进形状里被吃掉并出触摸反馈，形状外 / 矩形外照常穿透。
+
+多块版：同一个进程、同一个线程里建多个独立窗口，一套消息循环统一管理；点击落在任意一块形状里都被吞掉，
+重叠处由最上层那块接住并播触摸反馈，其余位置照常穿透。
 
 原理
 ====
@@ -83,6 +86,10 @@ import numpy as np
 FPS = 60                      # 目标帧率
 CELL = 4                      # 形状栅格（物理像素），照 noise_jagged.py
 AREA = "-300,-200,300,200"    # 默认包围盒：RPE 绝对坐标 x0,y0,x1,y1（左下 / 右上）
+AREAS = [                     # 多块清单：一行一块，想加几块就多写几行，重叠随便叠
+    AREA,
+]
+DEFAULT_SCALE = 0.5           # 默认半分辨率渲染省内存；要全分辨率就传 --scale 1
 PRESS_GROW = 0.10             # 按下后 hover 0→1（秒）
 RELEASE_FADE = 0.10           # 松手后 hover 1→0（秒）
 AUTO_DEGRADE = True           # 超预算自动降级：先降渲染分辨率到 1/2，再降到 30fps
@@ -1104,24 +1111,88 @@ def _area_px(area, SW, SH):
     return x, y, w, h
 
 
+def _setup_win32_protos():
+    """统一设置 Win32 函数签名（同一进程所有窗口共用，只调一次）。"""
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    kernel32 = ctypes.windll.kernel32
+    user32.GetDC.restype = ctypes.c_void_p
+    user32.GetDC.argtypes = [ctypes.c_void_p]
+    user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user32.CreateWindowExW.restype = ctypes.c_void_p
+    user32.CreateWindowExW.argtypes = [
+        ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    user32.DefWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+    user32.DefWindowProcW.restype = LRESULT
+    user32.RegisterClassW.argtypes = [ctypes.c_void_p]
+    user32.UpdateLayeredWindow.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+    user32.PeekMessageW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint]
+    user32.PeekMessageW.restype = ctypes.c_int
+    user32.TranslateMessage.argtypes = [ctypes.c_void_p]
+    user32.DispatchMessageW.argtypes = [ctypes.c_void_p]
+    user32.DispatchMessageW.restype = ctypes.c_ssize_t
+    user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.DestroyWindow.argtypes = [ctypes.c_void_p]
+    user32.PostQuitMessage.argtypes = [ctypes.c_int]
+    user32.ScreenToClient.argtypes = [ctypes.c_void_p, ctypes.POINTER(POINT)]
+    user32.ScreenToClient.restype = ctypes.c_int
+    user32.SetCapture.argtypes = [ctypes.c_void_p]
+    user32.ReleaseCapture.restype = ctypes.c_int
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
+    user32.GetCursorPos.restype = ctypes.c_int
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
+    user32.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user32.LoadCursorW.restype = ctypes.c_void_p
+    gdi32.CreateCompatibleDC.restype = gdi32.CreateDIBSection.restype = gdi32.SelectObject.restype = ctypes.c_void_p
+    gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+    gdi32.CreateDIBSection.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
+                                       ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+    gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    gdi32.DeleteObject.argtypes = gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+    kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+    kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+
+
 class NoiseTouchLayer:
-    """建窗、消息、主循环。mask 是 Field 每帧刷新的物理像素命中表。"""
+    """一块噪域的窗口 + 触点 + 渲染提交。多块版里同一进程、同一线程里会建多个本对象。"""
     PRESS, RELEASE = 1, 2
 
-    def __init__(self, mon, rect, scale=1.0, fps=FPS, say=None):
+    def __init__(self, mon, rect, scale=1.0, fps=FPS, say=None, app=None):
         self.mon, self.rect, self.scale, self.fps = mon, rect, scale, max(1, fps)
         self.say = say or (lambda m: print(m, flush=True))
+        self.app = app
+        self.index = 0
         self.mask = None
         self._touch = None            # [u, v, 阶段, 起始时刻]
         self._quit = False
         self._hwnd = None
         self._t0 = 0.0
+        self.slow = 0
+        self._field = None
+        self._buf = None
+        self._keep = None
+        self._mem_dc = None
+        self._bmp = None
+        self._screen_dc = None
+        self._proc = None
+        self._abs_xy = (0, 0)
+        self._pt_dst = self._pt_src = self._pt_size = None
+        self._blend = None
 
     # ---- 触点 ----
     def _uv(self, x, y):
-        """屏幕物理像素 → 整块屏的 uv（GL 口径，v 向上）。"""
+        """桌面屏幕绝对物理像素 → Field 用的整屏 uv（GL 口径，v 向上）。"""
         _, _, SW, SH = self.mon
         return x / SW, 1.0 - y / SH
+
+    def _client_to_screen(self, x, y):
+        """客户区坐标 → 桌面屏幕绝对物理像素（窗口在屏上的左上角 = mon 原点 + rect 偏移）。"""
+        return self.mon[0] + self.rect[0] + x + 0.5, self.mon[1] + self.rect[1] + y + 0.5
 
     def _now(self):
         return time.perf_counter() - self._t0
@@ -1133,8 +1204,7 @@ class NoiseTouchLayer:
     def _down(self, hwnd, lp):
         x, y = _lp_xy(lp)
         if self._inside(x, y):
-            mx, my = self.mon[0], self.mon[1]
-            self._touch = [*self._uv(mx + x + 0.5, my + y + 0.5), self.PRESS, self._now()]
+            self._touch = [*self._uv(*self._client_to_screen(x, y)), self.PRESS, self._now()]
             ctypes.windll.user32.SetCapture(hwnd)       # 拿到移出窗口后的坐标
 
     def _move(self, lp):
@@ -1142,7 +1212,7 @@ class NoiseTouchLayer:
         if s is None or s[2] != self.PRESS:
             return
         x, y = _lp_xy(lp)
-        s[0], s[1] = self._uv(self.mon[0] + x + 0.5, self.mon[1] + y + 0.5)
+        s[0], s[1] = self._uv(*self._client_to_screen(x, y))
 
     def _up(self):
         s = self._touch
@@ -1210,9 +1280,12 @@ class NoiseTouchLayer:
                 return 0
             if msg == WM_DPICHANGED:           # 物理像素自管，不接受系统建议的新矩形
                 return 0
-            if msg == WM_DISPLAYCHANGE:        # 屏幕尺寸变了，几何全部作废：退出重开
+            if msg == WM_DISPLAYCHANGE:        # 屏幕尺寸变了，几何全部作废：整组退出重开
                 self._quit = True
-                u.PostQuitMessage(0)
+                if self.app is not None:
+                    self.app.request_quit()
+                else:
+                    u.PostQuitMessage(0)
                 return 0
             if msg == WM_CLOSE:
                 u.DestroyWindow(hwnd)
@@ -1220,64 +1293,23 @@ class NoiseTouchLayer:
             if msg == WM_DESTROY:
                 self._hwnd = None
                 self._quit = True
-                u.PostQuitMessage(0)
+                if self.app is None:
+                    u.PostQuitMessage(0)
                 return 0
         except Exception:
             return HTTRANSPARENT if msg == WM_NCHITTEST else 0
         return u.DefWindowProcW(hwnd, msg, wp, lp)
 
-    # ---- 主循环 ----
-    def run(self):
+    # ---- 建窗 / 显示 / 清理 ----
+    def build(self):
+        """建这一块的置顶透明窗、DIB、Field，先画好第 0 帧但不显示。"""
         user32 = ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
         kernel32 = ctypes.windll.kernel32
-        user32.GetDC.restype = user32.CreateWindowExW.restype = ctypes.c_void_p
-        user32.GetDC.argtypes = [ctypes.c_void_p]
-        user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        user32.CreateWindowExW.argtypes = [
-            ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint,
-            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
-        user32.DefWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
-        user32.DefWindowProcW.restype = LRESULT
-        user32.RegisterClassW.argtypes = [ctypes.c_void_p]
-        user32.UpdateLayeredWindow.argtypes = [
-            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
-        user32.PeekMessageW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint]
-        user32.PeekMessageW.restype = ctypes.c_int
-        user32.TranslateMessage.argtypes = [ctypes.c_void_p]
-        user32.DispatchMessageW.argtypes = [ctypes.c_void_p]
-        user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        user32.DestroyWindow.argtypes = [ctypes.c_void_p]
-        user32.PostQuitMessage.argtypes = [ctypes.c_int]
-        user32.ScreenToClient.argtypes = [ctypes.c_void_p, ctypes.POINTER(POINT)]
-        user32.ScreenToClient.restype = ctypes.c_int
-        user32.SetCapture.argtypes = [ctypes.c_void_p]
-        user32.ReleaseCapture.restype = ctypes.c_int
-        user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
-        user32.GetCursorPos.restype = ctypes.c_int
-        user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-        user32.GetAsyncKeyState.restype = ctypes.c_short
-        user32.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        user32.LoadCursorW.restype = ctypes.c_void_p
-        gdi32.CreateCompatibleDC.restype = gdi32.CreateDIBSection.restype = gdi32.SelectObject.restype = ctypes.c_void_p
-        gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
-        gdi32.CreateDIBSection.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
-                                           ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
-        gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        gdi32.DeleteObject.argtypes = gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
-        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
-        kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
-        try:
-            ctypes.windll.winmm.timeBeginPeriod(1)      # sleep 精度到 1ms，才压得住 60fps
-        except Exception:
-            pass
-
         MX, MY, SW, SH = self.mon
         x, y, w, h = self.rect
-        x, y = MX + x, MY + y
-
+        x_abs, y_abs = MX + x, MY + y
+        self._abs_xy = (x_abs, y_abs)
         cls = "NoiseTouchLayer%d" % random.randint(1, 1 << 30)
 
         @WNDPROC
@@ -1285,105 +1317,210 @@ class NoiseTouchLayer:
             return self._wndproc(hwnd, msg, wp, lp)
 
         self._proc = proc            # 回调对象必须留引用，否则被 GC
-        wc = WNDCLASSW()
-        wc.lpfnWndProc = ctypes.cast(proc, ctypes.c_void_p)
-        wc.hInstance = kernel32.GetModuleHandleW(None)
-        wc.hCursor = user32.LoadCursorW(None, IDC_ARROW)
-        wc.lpszClassName = cls
-        if not user32.RegisterClassW(ctypes.byref(wc)):
-            raise OSError(ctypes.GetLastError(), "RegisterClassW 失败")
-
-        # 没有 WS_EX_TRANSPARENT：穿透与否由 WM_NCHITTEST 逐像素决定
-        ex = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-        hwnd = user32.CreateWindowExW(ex, cls, "noise", WS_POPUP, x, y, w, h, None, None, wc.hInstance, None)
-        if not hwnd:
-            raise OSError(ctypes.GetLastError(), "CreateWindowExW 失败")
-        self._hwnd = hwnd
-
-        screen_dc = user32.GetDC(None)
-        bmi = _bmi(w, h)
-        ptr = ctypes.c_void_p()
-        bmp = gdi32.CreateDIBSection(screen_dc, ctypes.byref(bmi), 0, ctypes.byref(ptr), None, 0)
-        mem_dc = gdi32.CreateCompatibleDC(screen_dc) if bmp else None
-        if not bmp or not mem_dc or not ptr.value:
-            raise RuntimeError("输出位图建不出来")
-        gdi32.SelectObject(mem_dc, bmp)
-        keep = (ctypes.c_ubyte * (w * h * 4)).from_address(ptr.value)
-        buf = np.frombuffer(keep, np.uint8).reshape(h, w, 4)
-
-        field = Field(w, h, x, y, SW, SH, self.scale)
-        self.mask = field.mask
-        pt_dst, pt_src, size = POINT(x, y), POINT(0, 0), POINT(w, h)
-        blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)    # 逐像素 alpha
-
-        def present():
-            return user32.UpdateLayeredWindow(
-                hwnd, screen_dc, ctypes.byref(pt_dst), ctypes.byref(size),
-                mem_dc, ctypes.byref(pt_src), 0, ctypes.byref(blend), ULW_ALPHA)
-
-        self._t0 = time.perf_counter()
-        field.render(0.0, None, buf)        # 先画一帧再显示，免得出现一帧空白
-        present()
-        user32.ShowWindow(hwnd, SW_SHOWNA)
-        self.say("噪域层开了：窗口 %d,%d %d×%d（物理像素）。形状内点击会被吃掉并出触摸反馈，"
-                 "形状外 / 矩形外照常穿透。ESC 退出。" % (x, y, w, h))
-
-        interval = 1.0 / self.fps
-        slow = 0
-        msg = MSG()
         try:
+            wc = WNDCLASSW()
+            wc.lpfnWndProc = ctypes.cast(proc, ctypes.c_void_p)
+            wc.hInstance = kernel32.GetModuleHandleW(None)
+            wc.hCursor = user32.LoadCursorW(None, IDC_ARROW)
+            wc.lpszClassName = cls
+            if not user32.RegisterClassW(ctypes.byref(wc)):
+                raise OSError(ctypes.GetLastError(), "RegisterClassW 失败")
+
+            # 没有 WS_EX_TRANSPARENT：穿透与否由 WM_NCHITTEST 逐像素决定
+            ex = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            hwnd = user32.CreateWindowExW(ex, cls, "noise", WS_POPUP, x_abs, y_abs, w, h,
+                                          None, None, wc.hInstance, None)
+            if not hwnd:
+                raise OSError(ctypes.GetLastError(), "CreateWindowExW 失败")
+            self._hwnd = hwnd
+
+            screen_dc = user32.GetDC(None)
+            self._screen_dc = screen_dc
+            bmi = _bmi(w, h)
+            ptr = ctypes.c_void_p()
+            bmp = gdi32.CreateDIBSection(screen_dc, ctypes.byref(bmi), 0,
+                                         ctypes.byref(ptr), None, 0)
+            self._bmp = bmp
+            mem_dc = gdi32.CreateCompatibleDC(screen_dc) if bmp else None
+            self._mem_dc = mem_dc
+            if not bmp or not mem_dc or not ptr.value:
+                raise RuntimeError("输出位图建不出来")
+            gdi32.SelectObject(mem_dc, bmp)
+            keep = (ctypes.c_ubyte * (w * h * 4)).from_address(ptr.value)
+            buf = np.frombuffer(keep, np.uint8).reshape(h, w, 4)
+            self._keep = keep
+            self._buf = buf
+
+            field = Field(w, h, x_abs, y_abs, SW, SH, self.scale)
+            self._field = field
+            self.mask = field.mask
+            self._pt_dst, self._pt_src, self._pt_size = POINT(x_abs, y_abs), POINT(0, 0), POINT(w, h)
+            self._blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+            field.render(0.0, None, buf)        # 先画一帧再显示，免得出现一帧空白
+            self._present()
+        except Exception:
+            self.cleanup()
+            raise
+
+    def show(self):
+        if self._hwnd:
+            ctypes.windll.user32.ShowWindow(self._hwnd, SW_SHOWNA)
+
+    def _present(self):
+        if not self._hwnd:
+            return 0
+        return ctypes.windll.user32.UpdateLayeredWindow(
+            self._hwnd, self._screen_dc, ctypes.byref(self._pt_dst), ctypes.byref(self._pt_size),
+            self._mem_dc, ctypes.byref(self._pt_src), 0, ctypes.byref(self._blend), ULW_ALPHA)
+
+    def set_scale(self, S):
+        """只换渲染分辨率，窗口和位图原样不动；下一次循环会刷新 mask。"""
+        if not self._hwnd or self._buf is None:
+            return
+        w, h = self.rect[2], self.rect[3]
+        SW, SH = self.mon[2], self.mon[3]
+        x_abs, y_abs = self._abs_xy
+        self._field = Field(w, h, x_abs, y_abs, SW, SH, S)
+        self.scale = S
+        self.mask = self._field.mask
+
+    def render_frame(self, t):
+        """刷新触点兜底、渲染一帧并提交；返回 (是否成功, 本帧耗时秒)。"""
+        if not self._hwnd or self._field is None or self._buf is None:
+            return False, 0.0
+        self._poll(t)
+        c0 = time.perf_counter()
+        self._field.render(t, self._state(t), self._buf)
+        ok = bool(self._present())
+        return ok, time.perf_counter() - c0
+
+    def cleanup(self):
+        self._quit = True
+        u = ctypes.windll.user32
+        g = ctypes.windll.gdi32
+        hwnd, self._hwnd = self._hwnd, None
+        if hwnd:
+            try:
+                u.DestroyWindow(hwnd)
+            except Exception:
+                pass
+        # numpy 数组指向 DIB 内存，先丢掉引用再删位图
+        self._buf = None
+        self._keep = None
+        mem_dc, self._mem_dc = self._mem_dc, None
+        bmp, self._bmp = self._bmp, None
+        screen_dc, self._screen_dc = self._screen_dc, None
+        if mem_dc:
+            try:
+                g.DeleteDC(mem_dc)
+            except Exception:
+                pass
+        if bmp:
+            try:
+                g.DeleteObject(bmp)
+            except Exception:
+                pass
+        if screen_dc:
+            try:
+                u.ReleaseDC(None, screen_dc)
+            except Exception:
+                pass
+        self._field = None
+        self.mask = None
+        self._touch = None
+
+    def run(self):
+        """单块兼容入口：内部也走统一的多块管理器。"""
+        NoiseTouchApp([self], fps=self.fps, say=self.say).run()
+
+
+class NoiseTouchApp:
+    """同一进程、同一线程里管多块噪域：共用一个消息循环、一个时钟、一个 Esc 检查。"""
+
+    def __init__(self, blocks, fps=FPS, say=None):
+        self.blocks = list(blocks)
+        for b in self.blocks:
+            b.app = self
+        self.fps = max(1, int(fps))
+        self.say = say or (lambda m: print(m, flush=True))
+        self._quit = False
+        self._t0 = 0.0
+        self._lowered_30 = False
+
+    def request_quit(self):
+        self._quit = True
+
+    def run(self):
+        _setup_win32_protos()
+        try:
+            ctypes.windll.winmm.timeBeginPeriod(1)      # sleep 精度到 1ms，才压得住 60fps
+        except Exception:
+            pass
+        self._t0 = time.perf_counter()
+        for b in self.blocks:
+            b._t0 = self._t0
+        try:
+            # 先把所有窗建好（隐藏），再一起显示
+            for i, b in enumerate(self.blocks):
+                b.index = i + 1
+                b.build()
+            for b in self.blocks:
+                b.show()
+                ax, ay = b._abs_xy
+                self.say("噪域层开了：第 %d/%d 块，窗口 %d,%d %d×%d（物理像素，1/%d 渲染分辨率）。"
+                         "形状内吞点击，形状外 / 矩形外穿透。ESC 全部退出。"
+                         % (b.index, len(self.blocks), ax, ay, b.rect[2], b.rect[3],
+                            int(round(1.0 / b.scale))))
+            if len(self.blocks) > 1:
+                self.say("共 %d 块同进程管理，重叠区由最上层那块接点击并出触摸反馈。" % len(self.blocks))
+
+            interval = 1.0 / self.fps
+            user32 = ctypes.windll.user32
+            msg = MSG()
+            pmsg = ctypes.cast(ctypes.byref(msg), ctypes.c_void_p)
             while not self._quit:
-                while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
+                while user32.PeekMessageW(pmsg, None, 0, 0, PM_REMOVE):
                     if msg.message == WM_QUIT:
                         self._quit = True
                         break
-                    user32.TranslateMessage(ctypes.byref(msg))
-                    user32.DispatchMessageW(ctypes.byref(msg))
-                if self._quit or (user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000):
+                    user32.TranslateMessage(pmsg)
+                    user32.DispatchMessageW(pmsg)
+                if self._quit:
+                    break
+                if user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000:
+                    break
+                active = [b for b in self.blocks if b._hwnd and not b._quit]
+                if not active:
                     break
                 now = time.perf_counter()
                 t = now - self._t0
-                self._poll(t)
-                touch = self._state(t)
-
-                c0 = time.perf_counter()
-                field.render(t, touch, buf)
-                ok = present()
-                cost = time.perf_counter() - c0
-                if not ok:
-                    break
-
-                if AUTO_DEGRADE:
-                    slow = slow + 1 if cost > interval * 0.5 else max(0, slow - 2)
-                    if slow >= 90:
-                        slow = 0
-                        if field.k == 1:    # 先降渲染分辨率（像素数 1/4）
-                            field = Field(w, h, x, y, SW, SH, 0.5)
-                            self.mask = field.mask
-                            self.say("单帧 %.1fms 超预算，降到半分辨率渲染。" % (cost * 1000))
-                        elif interval < 1.0 / 29.0:
-                            interval = 1.0 / 30.0
-                            self.say("还是超预算，降到 30fps。")
-
+                for b in active:
+                    ok, cost = b.render_frame(t)
+                    if not ok:
+                        self._quit = True
+                        break
+                    if AUTO_DEGRADE:
+                        b.slow = b.slow + 1 if cost > interval * 0.5 else max(0, b.slow - 2)
+                        if b.slow >= 90:
+                            b.slow = 0
+                            if b._field is not None and b._field.k == 1:
+                                b.set_scale(0.5)
+                                self.say("第 %d 块单帧 %.1fms 超预算，降到半分辨率渲染。" % (b.index, cost * 1000.0))
+                            elif not self._lowered_30 and interval < 1.0 / 29.0:
+                                interval = 1.0 / 30.0
+                                self._lowered_30 = True
+                                self.say("还是超预算，整组降到 30fps。")
                 rest = interval - (time.perf_counter() - now)
                 if rest > 0.0015:
                     time.sleep(rest - 0.001)
         finally:
-            # 不管怎么出来的都收摊，否则会留一块关不掉的置顶窗
+            # 不管怎么出来的都收摊，否则会留下关不掉的置顶窗
             self._quit = True
-            if self._hwnd:
+            for b in self.blocks:
                 try:
-                    user32.DestroyWindow(self._hwnd)
+                    b.cleanup()
                 except Exception:
                     pass
-                self._hwnd = None
-            if mem_dc:
-                gdi32.DeleteDC(mem_dc)       # 位图还选在 DC 里时 DeleteObject 会失败，先删 DC
-            if bmp:
-                gdi32.DeleteObject(bmp)
-            if screen_dc:
-                user32.ReleaseDC(None, screen_dc)
-            del keep
             try:
                 ctypes.windll.winmm.timeEndPeriod(1)
             except Exception:
@@ -1391,42 +1528,57 @@ class NoiseTouchLayer:
 
 
 # ============================== 入口 ==============================
-def _bench(frames, W, H, S, say):
+def _bench(frames, rects, S, say):
     """不开窗，在 1080p 虚拟屏上跑渲染器测耗时（任何系统都能跑）。"""
-    field = Field(W, H, 0, 0, 1920, 1080, S)
-    out = np.empty((H, W, 4), np.uint8)
+    blocks = []
+    for (x, y, w, h) in rects:
+        field = Field(w, h, 0, 0, 1920, 1080, S)
+        out = np.empty((h, w, 4), np.uint8)
+        blocks.append((field, out, w, h))
 
     def run(pressing):
         cost = 0.0
         for i in range(frames):
             touch = (0.5, 0.5, 1.0, True) if pressing else None
             t0 = time.perf_counter()
-            field.render(60.0 + i / 60.0, touch, out)
+            for field, out, w, h in blocks:
+                field.render(60.0 + i / 60.0, touch, out)
             cost += time.perf_counter() - t0
         return cost / frames * 1000.0
 
     run(False)                                  # 预热
     a, b = run(False), run(True)
-    say("窗口 %d×%d，渲染分辨率 1/%d：%d 帧平均  空闲 %.2f ms/帧  按住 %.2f ms/帧（不含 UpdateLayeredWindow）"
-        % (W, H, field.k, frames, a, b))
+    desc = " + ".join("%dx%d" % (w, h) for _, _, w, h in blocks)
+    say("共 %d 块（%s）渲染分辨率 1/%d：%d 帧平均  空闲 %.2f ms/帧  按住 %.2f ms/帧（不含 UpdateLayeredWindow）"
+        % (len(blocks), desc, int(round(1.0 / S)), frames, a, b))
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="噪域交互层：桌面上的一块可触摸噪域")
-    ap.add_argument("--area", default=AREA, type=_parse_area,
-                    help="包围盒 x0,y0,x1,y1（RPE 绝对坐标，左下/右上）；负数开头要写成 --area=-300,-200,300,200")
+    ap = argparse.ArgumentParser(description="噪域交互层：桌面上可触摸的噪域，可一次挂多块（同进程多窗口）")
+    ap.add_argument("--area", action="append", type=_parse_area, default=None,
+                    help="包围盒 x0,y0,x1,y1（RPE 绝对坐标，左下/右上）；可重复写多个 --area=...，"
+                         "每写一个多一块；不写就用脚本顶部 AREAS 清单")
     ap.add_argument("--monitor", type=int, default=1, help="放第几块屏（1 起，默认主屏）")
-    ap.add_argument("--scale", type=float, default=None, help="渲染分辨率：1 或 0.5；默认 1，超预算自动降")
+    ap.add_argument("--scale", type=float, default=None,
+                    help="每块渲染分辨率：1 或 0.5；默认 0.5（省内存），超预算自动降")
     ap.add_argument("--fps", type=int, default=FPS)
     ap.add_argument("--bench", type=int, default=0, metavar="N", help="不开窗，跑 N 帧测耗时")
     a = ap.parse_args(argv)
-    if a.scale is not None and abs(a.scale - 1.0) > 1e-6 and abs(a.scale - 0.5) > 1e-6:
+
+    areas = a.area
+    if not areas:
+        try:
+            areas = [_parse_area(s) for s in AREAS]
+        except Exception as e:
+            ap.error("顶部 AREAS 格式不对：%s" % e)
+    scale = a.scale if a.scale is not None else DEFAULT_SCALE
+    if abs(scale - 1.0) > 1e-6 and abs(scale - 0.5) > 1e-6:
         ap.error("--scale 只能是 1 或 0.5")
 
     if a.bench:
         SW, SH = 1920, 1080
-        _, _, w, h = _area_px(a.area, SW, SH)
-        _bench(a.bench, w, h, a.scale or 1.0, lambda m: print(m, flush=True))
+        rects = [_area_px(ar, SW, SH) for ar in areas]
+        _bench(a.bench, rects, scale, lambda m: print(m, flush=True))
         return 0
     if os.name != "nt":
         print("这个脚本只能在 Windows 桌面上跑（测耗时用 --bench N）。")
@@ -1439,20 +1591,19 @@ def main(argv=None):
         return 1
     i = max(0, min(len(mons) - 1, a.monitor - 1))
     MX, MY, SW, SH = mons[i]
-    x, y, w, h = _area_px(a.area, SW, SH)
+    rects = [_area_px(ar, SW, SH) for ar in areas]
     state = _dpi_state()
-    print("DPI aware：%s（%s）  屏幕 %d：%d×%d  渲染分辨率 1/%d"
-          % (state, dpi, i + 1, SW, SH, int(round(1.0 / (a.scale or 1.0)))), flush=True)
+    print("DPI aware：%s（%s）  屏幕 %d：%d×%d  块数 %d  每块渲染分辨率 1/%d"
+          % (state, dpi, i + 1, SW, SH, len(rects), int(round(1.0 / scale))), flush=True)
     if state == "unaware":
         print("注意：进程没能设成 DPI aware，全按逻辑像素跑，系统会再拉伸一次（画面发虚，但命中与画面仍一致）。")
     try:
-        NoiseTouchLayer((MX, MY, SW, SH), (x, y, w, h), a.scale or 1.0, a.fps).run()
+        layers = [NoiseTouchLayer((MX, MY, SW, SH), r, scale, a.fps) for r in rects]
+        NoiseTouchApp(layers, a.fps).run()
     except Exception as e:
         print("噪域层没起来：%r" % (e,))
         return 1
     return 0
-
-
 
 
 # ============================== 内嵌贴图数据 ==============================
