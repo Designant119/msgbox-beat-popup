@@ -38,6 +38,7 @@ SE_LAST = "拼图拼最后一个图块.wav"
 SE_POPUP = "拼图弹出确认窗口音效.wav"
 SE_GLITCH = "拼图点击继续故障音.wav"
 SE_AMBIENT = "bgm_loop.wav"
+GLOBAL_QUIT_KEY = "Ctrl+Alt+Q"   # 全局退出热键：拼图进行中在哪都能按，按下直接退出、不再启动 popup.py
 
 
 # ---------------------------------------------------------------- 音效
@@ -238,7 +239,7 @@ class Win32Shell:
     WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST = 0x00080000, 0x00000080, 0x00000008
     ULW_ALPHA, BI_RGB, DIB_RGB_COLORS = 2, 0, 0
     WM_DESTROY, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0002, 0x0200, 0x0201, 0x0202
-    WM_KEYDOWN, WM_TIMER = 0x0100, 0x0113
+    WM_KEYDOWN, WM_TIMER, WM_HOTKEY = 0x0100, 0x0113, 0x0312
 
     def __init__(self, app):
         self.app = app
@@ -253,9 +254,16 @@ class Win32Shell:
         self._x = self._y = 0
         self.hwnd = None
         self._done_at = None
+        self._hotkey_id = 0x4852
+        self._hotkey_ok = False
 
     def _proto(self):
         u, g, k = self.u, self.g, self.k
+        u.RegisterHotKey.restype = ctypes.c_int
+        u.RegisterHotKey.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                     ctypes.c_uint, ctypes.c_uint]
+        u.UnregisterHotKey.restype = ctypes.c_int
+        u.UnregisterHotKey.argtypes = [ctypes.c_void_p, ctypes.c_int]
         u.CreateWindowExW.restype = ctypes.c_void_p
         u.CreateWindowExW.argtypes = [ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p,
                                       ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -337,6 +345,11 @@ class Win32Shell:
                           ctypes.c_short((lp >> 16) & 0xFFFF).value)
             elif msg == self.WM_KEYDOWN and wp == 0x1B:
                 self.u.DestroyWindow(hwnd)
+            elif msg == self.WM_HOTKEY and int(wp) == self._hotkey_id:
+                global _quit_requested
+                _quit_requested = True
+                self.u.DestroyWindow(hwnd)
+                return 0
             elif msg == self.WM_TIMER:
                 now = time.perf_counter()
                 if app.done:
@@ -363,6 +376,12 @@ class Win32Shell:
                     self.u.KillTimer(hwnd, 1)
                     self.u.SetTimer(hwnd, 1, want, None)
             elif msg == self.WM_DESTROY:
+                if self._hotkey_ok:
+                    try:
+                        self.u.UnregisterHotKey(ctypes.c_void_p(hwnd), self._hotkey_id)
+                    except Exception:
+                        pass
+                    self._hotkey_ok = False
                 self._free_surf()
                 self.u.PostQuitMessage(0)
             return self.u.DefWindowProcW(hwnd, msg, wp, lp)
@@ -392,6 +411,17 @@ class Win32Shell:
         if not self.hwnd:
             raise OSError("窗口创建失败")
         self.u.ShowWindow(self.hwnd, 5)
+        if GLOBAL_QUIT_KEY:
+            try:
+                from quit_key import parse_hotkey, MOD_NOREPEAT
+                parsed = parse_hotkey(GLOBAL_QUIT_KEY)
+                if parsed:
+                    mods, vk = parsed
+                    self._hotkey_ok = bool(self.u.RegisterHotKey(
+                        ctypes.c_void_p(self.hwnd), self._hotkey_id,
+                        mods | MOD_NOREPEAT, vk))
+            except Exception:
+                self._hotkey_ok = False
         self._present(app.render_image())
         self._last = time.perf_counter()
         self._interval = int(1000 / FPS)
@@ -765,13 +795,14 @@ def selftest():
 
 _song_launched = False
 _song_proc = None
+_quit_requested = False
 HANDOFF_HOLD = 1.5   # 离场黑帧多停一会儿，盖住 popup.py 启动、换壁纸和起播的空档
 
 
 def launch_song():
     """把真值拼图收尾接给卡点弹窗主程序 popup.py。只接一次。"""
     global _song_launched, _song_proc
-    if _song_launched:
+    if _song_launched or _quit_requested:
         return
     import subprocess
     here = HERE
@@ -821,7 +852,7 @@ def main(argv):
             TkShell(app).run()
     finally:
         stop_se()
-    if "--no-song" not in argv:
+    if "--no-song" not in argv and not _quit_requested:
         launch_song()
     return 0
 

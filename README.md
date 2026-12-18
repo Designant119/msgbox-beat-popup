@@ -28,7 +28,7 @@ python hate_puzzle.py --selftest # 不开窗，把鼠标事件喂给状态机跑
 python hate_puzzle.py --preview frames --fps 12 --seconds 17   # 导帧（自动模拟拖拽+点门）
 ```
 
-无边框置顶窗口，`Esc` 退出。六块残片拖到凹槽附近松手就吸附；放错自己弹回原位，没有惩罚。
+无边框置顶窗口，`Esc` 关闭拼图（会照常交接 `popup.py`）。任何地方按 `Ctrl+Alt+Q` 直接全局全退；六块残片拖到凹槽附近松手就吸附；放错自己弹回原位，没有惩罚。
 拼满后 Final 面板淡入、门烧起来，3.5 秒后点门弹警告窗；「否」关窗接着留在拼图界面，「是」进故障段并交接主程序。
 `--no-song` 可以只玩拼图不拉起 `popup.py`。
 
@@ -78,7 +78,7 @@ python popup.py
 4. 窗口越堆越多，系统扛不住就自动减。
 5. 曲终先关掉特效层，再渐黑，2.5 秒压到纯黑，黑住了还原你原来的壁纸，停 1.2 秒，退出。
 
-中途按 `Ctrl+C`，壁纸也会还原。
+中途按 `Ctrl+C`（控制台要有焦点），或者在任意界面按全局热键 `Ctrl+Alt+Q`，壁纸都会还原、音乐立刻停、窗口和滤镜一起收掉。全局热键写在 `popup.py` 和 `hate_puzzle.py` 顶部的 `GLOBAL_QUIT_KEY`，改 `""` 可以关掉。不直接占用全局 `Ctrl+C`，免得把所有软件的复制键都抢了。
 
 ## 配置项
 
@@ -102,6 +102,7 @@ python popup.py
 | `FX_MODE` | `"hate"` | `"hate"`《ハテ》谱面原版滤镜（默认）/`"full"` 染色+粒子/`"tint"` 只染色/`"spark"` 只粒子/`"warp"` 整屏扭曲 |
 | `FX_FPS` | `60` | 特效目标帧率 |
 | `FX_OVER_POPUPS` | `False` | 桌面滤镜层的层级：`False` 留在弹窗下面，只过滤桌面、弹窗保持清晰；`True` 连弹窗一起罩进滤镜 |
+| `GLOBAL_QUIT_KEY` | `"Ctrl+Alt+Q"` | 全局退出热键，不挑焦点；`""` 关闭。拼图阶段的同名配置在 `hate_puzzle.py` 顶部 |
 | `DIALOG_MODE` | `"win11"` | 弹窗样式：`"win11"` = 自绘 Win11 卡片（跟系统深浅色/强调色，`win11_dialog.py`）；`"native"` = 系统 MessageBoxW |
 
 ## 窗口数量怎么定
@@ -204,7 +205,7 @@ python extract_beats.py --chart chart.json --gap 0.01
 ## 关掉
 
 - 单个：点弹窗按钮。
-- 全部：`Ctrl+C`，或者任务管理器结束进程。
+- 全部：全局热键 `Ctrl+Alt+Q`（拼图和弹窗阶段都管用，不挑焦点）；控制台有焦点时 `Ctrl+C` 也可以；任务管理器结束进程不还原壁纸。
 - 曲终会自动收场，不用管。
 
 ## 调试

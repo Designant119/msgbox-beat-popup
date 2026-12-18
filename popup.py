@@ -42,6 +42,7 @@ FX_MODE = "hate"          # "hate"《ハテ》谱面原版滤镜（默认）/"fu
 FX_FPS = 60               # 特效目标帧率
 FX_OVER_POPUPS = False    # 桌面滤镜层在弹窗下面：False=只过滤桌面、弹窗保持清晰；True=连弹窗一起罩进滤镜
 DIALOG_MODE = "win11"     # "win11" = 自绘 Win11 风格弹窗（跟系统深浅色/强调色）；"native" = 系统 MessageBoxW
+GLOBAL_QUIT_KEY = "Ctrl+Alt+Q"  # 全局退出热键：焦点在桌面/弹窗上都管用；改 "" 关闭
 # ==========================================================
 
 
@@ -195,6 +196,14 @@ user32.GetSystemMetrics.argtypes     = [ctypes.c_int]
 user32.GetSystemMetrics.restype      = ctypes.c_int
 user32.RegisterClassW.argtypes       = [ctypes.c_void_p]
 user32.RegisterClassW.restype        = ctypes.c_uint
+user32.RegisterHotKey.argtypes       = [ctypes.c_void_p, ctypes.c_int,
+                                        ctypes.c_uint, ctypes.c_uint]
+user32.RegisterHotKey.restype        = ctypes.c_int
+user32.UnregisterHotKey.argtypes     = [ctypes.c_void_p, ctypes.c_int]
+user32.UnregisterHotKey.restype      = ctypes.c_int
+user32.GetMessageW.argtypes          = [ctypes.c_void_p, ctypes.c_void_p,
+                                        ctypes.c_uint, ctypes.c_uint]
+user32.GetMessageW.restype           = ctypes.c_int
 user32.CreateWindowExW.argtypes      = [ctypes.c_uint, ctypes.c_wchar_p,
                                         ctypes.c_wchar_p, ctypes.c_uint,
                                         ctypes.c_int, ctypes.c_int,
@@ -440,6 +449,67 @@ def wallpaper_give_back():
                                      SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)
     except Exception:
         pass
+
+
+# ---------- 全局退出热键 ----------
+_quit_lock = threading.Lock()
+_hotkey_id = 0x4851   # 'HQ'
+
+
+def quit_everything():
+    """不管是 Ctrl+C 还是全局热键，统一走这里：还壁纸、停音乐、立刻清掉所有窗口/线程。"""
+    with _quit_lock:
+        try:
+            wallpaper_give_back()
+        except Exception:
+            pass
+        try:
+            mci('close bgm')
+        except Exception:
+            pass
+        os._exit(0)
+
+
+def start_global_quit():
+    """装一个系统级退出热键，焦点在弹窗、桌面滤镜或别的程序上也能按。"""
+    if os.name != "nt" or not GLOBAL_QUIT_KEY:
+        return
+    try:
+        from quit_key import parse_hotkey, MOD_NOREPEAT
+        parsed = parse_hotkey(GLOBAL_QUIT_KEY)
+    except Exception:
+        parsed = None
+    if not parsed:
+        return
+    mods, vk = parsed
+
+    def _runner():
+        # 拼图程序刚交接时可能还占着热键，等它 1.5 秒退掉再抢
+        registered = False
+        for _ in range(48):
+            if user32.RegisterHotKey(None, _hotkey_id, mods | MOD_NOREPEAT, vk):
+                registered = True
+                break
+            time.sleep(0.25)
+        if not registered:
+            say("全局退出热键被别的程序占了，没装上")
+            return
+        msg = ctypes.wintypes.MSG()
+        pmsg = ctypes.cast(ctypes.byref(msg), ctypes.c_void_p)
+        try:
+            while user32.GetMessageW(pmsg, None, 0, 0) > 0:
+                if msg.message == 0x0312 and int(msg.wParam) == _hotkey_id:
+                    quit_everything()
+                    return
+                user32.TranslateMessage(pmsg)
+                user32.DispatchMessageW(pmsg)
+        finally:
+            try:
+                user32.UnregisterHotKey(None, _hotkey_id)
+            except Exception:
+                pass
+
+    threading.Thread(target=_runner, daemon=True, name="global-quit-hotkey").start()
 
 
 # ---------- 曲终黑幕 ----------
@@ -775,6 +845,8 @@ def main():
         print(f"找不到音乐：{path}")
         sys.exit(1)
 
+    start_global_quit()
+
     subs = load_subtitles(os.path.join(BASE_DIR, SUBTITLE_FILE))
 
     # 第三个数字记住这个点在 BEATS 里的原始位置，后面取音符类型要用
@@ -918,15 +990,11 @@ def main():
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
-        wallpaper_give_back()
-        mci('close bgm')
-        os._exit(0)
+        quit_everything()
 
 
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        wallpaper_give_back()
-        mci('close bgm')
-        os._exit(0)
+        quit_everything()
