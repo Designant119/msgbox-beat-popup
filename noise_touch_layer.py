@@ -2005,7 +2005,16 @@ class NoiseTouchLayer:
                 return 0
             if msg == WM_DPICHANGED:           # 物理像素自管，不接受系统建议的新矩形
                 return 0
-            if msg == WM_DISPLAYCHANGE:        # 屏幕尺寸变了，几何全部作废：整组退出重开
+            if msg == WM_DISPLAYCHANGE:
+                # 截图/远程串流等会偶发广播 WM_DISPLAYCHANGE，实际屏幕尺寸没变时不能跟着退；
+                # 只有真换分辨率才退出重开（几何是按旧 SW/SH 算的，不能硬撑）。
+                sw = u.GetSystemMetrics(0)
+                sh = u.GetSystemMetrics(1)
+                csw, csh = self.mon[2], self.mon[3]
+                if sw == csw and sh == csh:
+                    self.say("忽略 WM_DISPLAYCHANGE（分辨率仍为 %dx%d）" % (sw, sh))
+                    return 0
+                self.say("屏幕分辨率变了：%dx%d -> %dx%d，噪域层退出，请重新打开。" % (csw, csh, sw, sh))
                 self._quit = True
                 if self.app is not None:
                     self.app.request_quit()
@@ -2013,6 +2022,7 @@ class NoiseTouchLayer:
                     u.PostQuitMessage(0)
                 return 0
             if msg == WM_CLOSE:
+                self.say("收到 WM_CLOSE，噪域层退出。")
                 u.DestroyWindow(hwnd)
                 return 0
             if msg == WM_DESTROY:
@@ -2249,6 +2259,7 @@ class NoiseTouchApp:
                 if self._quit:
                     break
                 if user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000:
+                    self.say("检测到 ESC，噪域层退出。")
                     break
                 active = [b for b in self.blocks if b._hwnd and not b._quit]
                 if not active:
@@ -2259,6 +2270,8 @@ class NoiseTouchApp:
                 for b in active:
                     ok, cost = b.render_frame(t, scene)
                     if not ok:
+                        self.say("UpdateLayeredWindow 提交失败（错误码 %d），噪域层退出。"
+                                 % ctypes.windll.kernel32.GetLastError())
                         self._quit = True
                         break
                     if AUTO_DEGRADE:
