@@ -2207,6 +2207,7 @@ class NoiseTouchApp:
         self._t0 = 0.0
         self._lowered_30 = False
         self._lowered_res = False
+        self._esc_since = None
 
     def request_quit(self):
         self._quit = True
@@ -2238,7 +2239,7 @@ class NoiseTouchApp:
                 b.show()
                 ax, ay = b._abs_xy
                 self.say("噪域层开了：第 %d/%d 块，窗口 %d,%d %d×%d（物理像素，官方 NoiseField 管线 + 场景位移）。"
-                         "形状内吞点击，形状外 / 矩形外穿透。ESC 全部退出。"
+                         "形状内吞点击，形状外 / 矩形外穿透。长按 ESC 0.8 秒全部退出。"
                          % (b.index, len(self.blocks), ax, ay, b.rect[2], b.rect[3]))
             if len(self.blocks) > 1:
                 self.say("共 %d 块同进程管理，重叠区由最上层那块接点击并出触摸反馈。" % len(self.blocks))
@@ -2259,8 +2260,13 @@ class NoiseTouchApp:
                 if self._quit:
                     break
                 if user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000:
-                    self.say("检测到 ESC，噪域层退出。")
-                    break
+                    if self._esc_since is None:
+                        self._esc_since = time.perf_counter()
+                    elif time.perf_counter() - self._esc_since >= 0.8:
+                        self.say("检测到长按 ESC，噪域层退出。")
+                        break
+                else:
+                    self._esc_since = None
                 active = [b for b in self.blocks if b._hwnd and not b._quit]
                 if not active:
                     break
