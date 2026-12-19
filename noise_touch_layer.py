@@ -2061,11 +2061,9 @@ class NoiseTouchLayer:
             if not user32.RegisterClassW(ctypes.byref(wc)):
                 raise OSError(ctypes.GetLastError(), "RegisterClassW 失败")
 
-            # 先不建 WS_EX_LAYERED：Windows 不允许直接给分层窗口设 WDA_EXCLUDEFROMCAPTURE
-            # （返回 0/err 8），所以先以普通置顶窗露出来、设好抓屏排除，再切成分层窗。
-            # 实测先设排除再加 WS_EX_LAYERED，排除标记会保留；此后 BitBlt 只拍到底下真实桌面。
+            # 截屏保护关闭：截图工具和 BitBlt 都能看到噪域本窗。
             # 没有 WS_EX_TRANSPARENT：穿透与否仍由 WM_NCHITTEST 逐像素决定。
-            ex_base = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            ex_base = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED
             hwnd = user32.CreateWindowExW(ex_base, cls, "noise", WS_POPUP, x_abs, y_abs, w, h,
                                           None, None, wc.hInstance, None)
             if not hwnd:
@@ -2100,14 +2098,10 @@ class NoiseTouchLayer:
             # 预先跑一次按住态：Numba 首次进触摸分支要现场编译十几秒，等用户点下去再编会让窗口无响应
             field.render(0.0, (0.5, 0.5, 1.0, True), buf, scene)
             field.render(0.0, None, buf, scene)        # 预热完恢复成空闲态第一帧
-            # 显示出来才能设抓屏排除；紧接着切成分层窗并提交第一帧，中间不抽消息，不会闪白。
-            user32.ShowWindow(hwnd, SW_SHOWNA)
-            ctypes.set_last_error(0)
-            if not user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE):
-                self.say("抓屏排除没设上（err=%d），底图可能把噪域自己抓进去" % kernel32.GetLastError())
-            user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_base | WS_EX_LAYERED)
+            # 先提交分层位图再显示，窗口直接以第一帧出现，不会闪白。
             if not self._present():
                 raise OSError(kernel32.GetLastError(), "UpdateLayeredWindow 失败")
+            user32.ShowWindow(hwnd, SW_SHOWNA)
         except Exception:
             self.cleanup()
             raise
