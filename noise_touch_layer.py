@@ -77,10 +77,21 @@ import math
 import os
 import random
 import sys
+import threading
 import time
 import zlib
 
 import numpy as np
+
+try:
+    from numba import njit as _njit
+except Exception:  # 没装 numba 也能跑，只是用回 numpy 慢速路径
+    def _njit(*a, **k):
+        if a and callable(a[0]):
+            return a[0]
+        return lambda f: f
+
+
 
 # ============ 可调参数 ============
 FPS = 60                      # 目标帧率
@@ -90,10 +101,14 @@ AREAS = [                     # 多块清单：一行一块，想加几块就多
     AREA,
     "@win",                   # 最左下角的 Win 开始图标：自动贴着屏幕左下角，大小跟着 DPI 走
 ]
-DEFAULT_SCALE = 0.5           # 默认半分辨率渲染省内存；要全分辨率就传 --scale 1
+DEFAULT_SCALE = 1.0           # 官方 NoiseField 管线固定按物理像素渲染（--scale 仅兼容旧命令，已忽略）
 PRESS_GROW = 0.10             # 按下后 hover 0→1（秒）
 RELEASE_FADE = 0.10           # 松手后 hover 1→0（秒）
 AUTO_DEGRADE = True           # 超预算自动降级：先降渲染分辨率到 1/2，再降到 30fps
+SCENE_SCALE = 6               # 官方 sceneColorRT：整屏缩到 1/6 再采样
+SCENE_REFRESH = 0.5           # 底图刷新间隔（秒）：PrintWindow 拼一次约 50~100ms，放后台线程按 2Hz 刷，文字移动跟得上也不抢主线程
+SCENE_DISP_STRENGTH = 0.15    # 官方 activeDisplaceStrength：噪域里底层文字/图像被推歪的幅度
+SCENE_DISP_SPEED = 1.5        # 官方 activeDisplaceSpeed
 
 # ---- 触摸：官方 main.glsl / touchMask.glsl 的默认值 ----
 T_RADIUS = 0.25               # touchRadius（屏高）
@@ -116,10 +131,12 @@ _C33 = np.float32(33.3300018)
 
 # ============================== 内嵌贴图 ==============================
 def _textures():
-    """官方贴图：BlockNoise1 的 R 通道、FD_Noise 的 R/G 通道。逐行差分 + zlib + base64，无损。"""
+    """官方贴图：BlockNoise1 / PointNoise 的 R 通道、FD_Noise 的 R/G 通道（逐行差分 + zlib + base64，无损）。"""
     raw = zlib.decompress(base64.b64decode("".join(_TEX_B64)))
     p = np.cumsum(np.frombuffer(raw, np.uint8).reshape(3, 256, 256), axis=1, dtype=np.uint8)
-    return p[0], p[1], p[2]
+    rawp = zlib.decompress(base64.b64decode("".join(_POINT_B64)))
+    pt = np.cumsum(np.frombuffer(rawp, np.uint8).reshape(128, 128), axis=1, dtype=np.uint8)
+    return p[0], p[1], p[2], pt
 
 
 # ============================== 小工具 ==============================
@@ -224,740 +241,1045 @@ class _Layer:
         return self._out
 
 
-class Field:
-    """一块噪域的渲染器（纯 numpy，不碰 Win32）。
+# ===== 官方 NoiseField 忠实 CPU 渲染核心（RPE-Next NoiseField shader 逐 pass 复刻）=====
+# -*- coding: utf-8 -*-
+"""Official NoiseField (RPE-Next) faithful CPU renderer for desktop layered windows."""
+import math
+import numpy as np
 
-    render(t, touch, out)：把预乘 BGRA 写进 out（物理分辨率 (H, W, 4)），并刷新 self.mask。
-    touch 为 None 或 (u, v, hover, 按住中)，u/v 是触点在整块屏上的 uv（GL 口径，v 向上）。
-    """
+_NF_SQ2 = 0.7071067811865476
+_NF_T_RADIUS = 0.25
+_NF_T_HOVER = 1.0
+_NF_T_BRIGHT = 2.0
+_NF_T_LOW = 0.63
+_NF_T_POS_R = 0.5
+_NF_T_POS_SPEED = 43.0
+_NF_T_POS_FALLOFF = 0.41
+_NF_T_POS_SDF_SM = 0.47
+_NF_T_DISP_SPEED = 2.9
+_NF_T_DISP_STRENGTH = 0.08
+_NF_T_CELL = 0.11
+_NF_T_MOVE = 9.3
+_NF_T_OFF = 0.34
+_NF_T_SM = 0.63
+_NF_T_FD_ST = (1.50, 1.46)
+_NF_T_FD_EVO = 0.03
+_NF_T_FD_DIR = 60.0
+_NF_OUTLINE = (0.95, 0.16, 0.14)
 
-    def __init__(self, W, H, sx, sy, SW, SH, S=1.0):
-        BLOCK, FR, FG = _textures()
-        k = int(round(1.0 / S))
-        if CELL % k or W % 8 or H % 8 or W < 16 or H < 16:
-            raise ValueError("W/H 要是 8 的倍数，scale 只能是 1 或 0.5")
-        self.k, self.W, self.H, self.SW, self.SH = k, W, H, SW, SH
-        self.aspect = SW / float(SH)
-        Wr, Hr = W // k, H // k
-        cs = CELL // k
-        cw, ch = W // CELL, H // CELL
-        self.Wr, self.Hr, self.cs, self.cw, self.ch = Wr, Hr, cs, cw, ch
-        self.Hp, self.Wp = Hr // 2, Wr // 2
-        self.mask = np.zeros((H, W), np.uint8)
 
-        # 形状栅格（uv）与内嵌贴图
-        uc = (np.arange(cw) + 0.5) / cw
-        vc = 1.0 - (np.arange(ch) + 0.5) / ch
-        self.u_c, self.v_c = uc.astype(np.float32)[None, :], vc.astype(np.float32)[:, None]
-        self.U9, self.V9 = uc * 9.0 * 256.0, vc * 9.0 * 256.0
-        self.U11, self.V11 = uc * 11.0 * 256.0, vc * 11.0 * 256.0
-        self._BK = BLOCK.astype(np.float32) / 255.0 - 0.5
+def _nf_hsv2rgb(h):
+    p = np.clip(np.abs((np.array([h[0], h[0] + 2.0 / 3.0, h[0] + 1.0 / 3.0]) % 1.0) * 6.0 - 3.0) - 1.0, 0.0, 1.0)
+    return np.array(h[2] * (1.0 + h[1] * (p - 1.0)), np.float32)
 
-        # 内纹三层 + 描边抖动层
-        self._L = [
-            _Layer(np.rint(0.52 * BLOCK).astype(np.uint8), (2.2, 2.2), sx, sy, W, H, SW, SH, k),
-            _Layer(np.rint(0.32 * BLOCK).astype(np.uint8), (6.0, 6.0), sx, sy, W, H, SW, SH, k),
-            _Layer(np.rint(0.18 * BLOCK).astype(np.uint8), (14.0, 14.0), sx, sy, W, H, SW, SH, k),
-            _Layer(((0.55 + 0.9 * BLOCK / 255.0) * (BLOCK / 255.0 > 0.22)).astype(np.float32),
-                   (6.0, 6.0), sx, sy, W, H, SW, SH, k),
-        ]
 
-        # 光晕核：σ=5px 的高斯按格距 4px 取样，再乘上连续高斯的峰值 1/(σ√2π)、×2.2、×255
-        d = 4.0 * np.arange(-3, 4)
-        k7 = np.exp(-(d * d) / 50.0)
-        self._k7 = (k7 / k7.sum()).astype(np.float32)
-        self._glow_gain = 2.2 * 255.0 / (5.0 * math.sqrt(2.0 * math.pi))
-        self._g16a = np.float32(np.float32(0.55) / np.float32(16.0))   # 光晕是原尺度 16 倍（见 _smooth3），系数除以 16
-        self._g16b = np.float32(np.float32(0.6) / np.float32(16.0))
-
-        # 工作区（渲染分辨率）——全部预分配。render() 一帧之内不再新建任何全屏数组：
-        # 每帧新分配的大块内存都要重新缺页，实测这部分开销比计算本身还大。
-        shape = (Hr, Wr)
-        self._c8 = np.empty(shape, np.uint8)
-        self._hit = np.empty(shape, np.uint8)
-        self._t8 = np.empty((Hr - 1, Wr), np.uint8)
-        self._se0, self._se1 = np.empty(Hr, np.float32), np.empty(Hr, np.float32)   # _smooth3 的边缘列
-        self._ring, self._h4, self._e16 = (np.empty(shape, np.uint8) for _ in range(3))
-        self._e, self._ew, self._ew3, self._tmp = (np.empty(shape, np.float32) for _ in range(4))
-        self._tex, self._p, self._t1 = (np.empty(shape, np.float32) for _ in range(3))
-        self._o = np.empty((4, Hr, Wr), np.float32)
-        self._b8 = np.empty((Hr, Wr, 4), np.uint8)              # 只在拿不到 out 的 uint32 视图时才用
-        self._full = np.empty(shape, np.uint8)                  # 形状最近邻放大到满分辨率
-        self._g, self._fa = np.empty(shape, np.float32), np.empty(shape, np.float32)   # 光晕 / 每格透明度
-        self._fv = np.empty((Hr, cw), np.uint8)                 # 最近邻放大的中间量（先竖后横，切片赋值）
-        self._gv, self._fav = np.empty((Hr, cw), np.float32), np.empty((Hr, cw), np.float32)
-        self._rh, self._rc = np.empty((Hr, cw), np.uint8), np.empty((ch, cw), np.uint8)   # 环按格求和
-        # 格分辨率的小工作区
-        cell = (ch, cw)
-        self._gc = np.empty(cell, np.float32)                   # 光晕（格分辨率）
-        self._cp0, self._ct0, self._ct1 = (np.empty((ch + 6, cw), np.float32),
-                                           np.empty(cell, np.float32), np.empty(cell, np.float32))
-        self._cp1 = np.empty((ch, cw + 6), np.float32)
-        # 盒式模糊：补零缓冲 + 前缀和（竖向最宽 7，前面再补一行 / 一列 0）
-        self._bt0, self._bc0 = np.empty((ch + 6, cw), np.float32), np.empty((ch + 7, cw), np.float32)
-        self._bt1, self._bc1 = np.empty((ch, cw + 6), np.float32), np.empty((ch, cw + 7), np.float32)
-        self._btm, self._fa_c, self._fa_m = (np.empty(cell, np.float32) for _ in range(3))
-        self._comp, self._compb, self._compf = (np.empty(cell, np.bool_), np.empty(cell, np.bool_),
-                                                np.empty(cell, np.float32))
-        self._c0, self._c1, self._c095, self._cf255 = (np.zeros(cell, np.float32), np.ones(cell, np.float32),
-                                                      np.full(cell, 0.95, np.float32), np.full(cell, 255.0, np.float32))
-        self._s1 = np.empty((ch, 256), np.float32)
-        self._s2, self._s3, self._s4, self._s5, self._s6, self._s7 = (np.empty(cell, np.float32) for _ in range(6))
-        # 落盘：每通道 float → uint16（不会回绕）→ 钳 255，在 uint16 里拼成两个半字，再拼成一个小端 BGRA 字
-        # （uint32），一次 contiguous 写进 out
-        self._u32, self._w1 = np.empty(shape, np.uint32), np.empty(shape, np.uint32)
-        self._u16 = [np.empty(shape, np.uint16) for _ in range(4)]
-        self._c255 = np.full(shape, 255, np.uint16)             # np.minimum 的标量操作数走慢路径，用等值数组
-        if k == 2:
-            self._s32 = np.empty((Hr, 2 * Wr), np.uint32)
-            self._mv = np.empty((Hr, 2 * Wr), np.uint8)
-
-        # 触摸用：半分辨率像素中心 → 物理坐标 → 屏高单位 / 格坐标 / 块下标
-        X = sx + (np.arange(self.Wp) + 0.5) * 2.0 * k
-        Y = sy + (np.arange(self.Hp) + 0.5) * 2.0 * k
-        self.XH = (X / SH).astype(np.float32)                 # u·aspect 就是 x / 屏高
-        self.YH = (1.0 - Y / SH).astype(np.float32)           # v（向上）
-        self.FX = 256.0 * FD_ST[0] * (X / SW)
-        self.FY = 256.0 * FD_ST[1] * (1.0 - Y / SH)
-        self._FDr = (FR.astype(np.float32) / 127.5 - 1.0).ravel()
-        self._FDg = (FG.astype(np.float32) / 127.5 - 1.0).ravel()
-        cell = SH * SDF_CELL
-        self.BXc = (X / cell + 2.0).astype(np.float32)[None, :]   # +2 保证减去位移后仍 > 0
-        self.BYc = ((SH - Y) / cell + 2.0).astype(np.float32)[:, None]
-        self.CX0 = int(math.floor(sx / cell)) - 2
-        self.CX1 = int(math.floor((sx + W) / cell)) + 2
-        self.CY0 = int(math.floor((SH - sy - H) / cell)) - 2
-        self.CY1 = int(math.floor((SH - sy) / cell)) + 2
-        self.NCX = self.CX1 - self.CX0 + 1
-        self._offs = -(self.CY0 + 2) * self.NCX - (self.CX0 + 2)
-        self._dX = 2.0 * k / SH                                # 半分辨率像素间距（屏高单位）
-        self._b8x = np.floor(X / T_DISP_PX).astype(np.int64)  # 每个半分辨率像素中心所在的 8px 位移块
-        self._b8y = np.floor(Y / T_DISP_PX).astype(np.int64)
-
-        # 触摸的工作区。全是一维池：矩形（或块表）取池子前 n 个元素 reshape 成自己的形状，整块连续——
-        # numpy 的向量化快路径只在操作数能并成一段连续内存时才生效，buf[:nh, :nw] 这种视图每行都要付
-        # 一次调度开销，矩形小的时候这笔开销比计算本身还贵。按最大情况（矩形盖住整个画面）预分配，帧内不再分配。
-        half = self.Hp * self.Wp
-        self._w = [np.empty(half, np.float32) for _ in range(13)]
-        self._ix, self._iy, self._si = (np.empty(half, np.int32) for _ in range(3))
-        self._idx = np.empty(half, np.intp)
-        self._mb1, self._mb2 = np.empty(half, np.bool_), np.empty(half, np.bool_)
-        self._cx, self._ry = np.empty(self.Wp, np.int64), np.empty(self.Hp, np.int64)
-        self._ax = np.empty((2, self.Wp), np.float32)         # [0] 触点偏移，[1] 它的平方
-        self._ay = np.empty((2, self.Hp), np.float32)
-        self._ar = np.empty(Hr * Wr, np.float32)               # 矩形内的 alpha / 255，(2nh, 2nw)
-        self._h2 = np.empty(Hr * Wr, np.float32)               # st 横向 ×2 最近邻放大，(nh, 2nw)
-        self._t3 = np.empty(Hr * Wr, np.float32)               # up × a，(nh, 2, 2nw)
-        # 钳位用的等值数组：np.clip / np.minimum 带标量操作数时走的是 numpy 的逐元素慢路径，
-        # 和等值数组做 max / min 结果完全相同（钳位是精确运算），却走向量化路径
-        self._one_h, self._zero_h = np.full(half, 1.0, np.float32), np.zeros(half, np.float32)
-        self._si_max = np.full(half, (self.CY1 - self.CY0 + 1) * self.NCX - 1, np.int32)
-        self._si_zero = np.zeros(half, np.int32)
-
-        # 乘亮（块状近似）：6px 抖动块 = q×q 个渲染像素，块与屏幕物理像素网格对齐；
-        # (_sxoff, _syoff) 是窗口左上角在块网格里的偏移
-        q = SHINE_PX // k
-        self._q = q
-        self._sbx0, self._sby0 = int(math.floor(sx / SHINE_PX)), int(math.floor(sy / SHINE_PX))
-        self._sxoff = int(round((sx - SHINE_PX * self._sbx0) / k))
-        self._syoff = int(round((sy - SHINE_PX * self._sby0) / k))
-        self._snbx, self._snby = -(-(self._sxoff + Wr) // q), -(-(self._syoff + Hr) // q)   # 覆盖整个窗口的块数
-        self._shx = (((self._sbx0 + np.arange(self._snbx) + 0.5) * SHINE_PX) / SH).astype(np.float32)
-        self._shy = (1.0 - ((self._sby0 + np.arange(self._snby) + 0.5) * SHINE_PX) / SH).astype(np.float32)
-        self._sh1x, self._sh1y = np.empty(self._snbx, np.float32), np.empty(self._snby, np.float32)
-        self._shP = np.empty((self._snby, Wr), np.float32)     # 块表的每一行横向放大到整行宽
-        self._shS = np.empty((Hr, Wr), np.float32)             # 乘数，整行宽（圆斑之外的块是 1）：平面上的整行才连续
-        # 分块位移的暂存区（hover 的 8px 块和乘亮的 6px 块共用）：按两者里较大的块数预分配
-        hr = int(SH * (T_RADIUS + T_DISP_STRENGTH * _SQ2H) * 2.0 / T_DISP_PX) + 8
-        hc = int(SH * (T_RADIUS + T_DISP_STRENGTH * _SQ2H * self.aspect) * 2.0 / T_DISP_PX) + 8
-        nb = (max(hr, self._snby + 2), max(hc, self._snbx + 2))
-        self._ds = [np.empty(nb[0] * nb[1], np.float32) for _ in range(4)] + [np.empty((nb[0], 256), np.float32)]
-        self._one_t, self._zero_t = np.ones(nb[0] * nb[1], np.float32), np.zeros(nb[0] * nb[1], np.float32)
-
-    # ---------- 基础噪域 ----------
-    def _conv_sep(self, a, k):
-        """可分离对称卷积（边缘补 0）。k 为对称一维核，长 2r+1；左右成对相加省一半乘法。
-        补零缓冲和中间量都是预分配的格分辨率暂存区，结果写进 self._gc 并返回。"""
-        r = len(k) // 2
-        h, w = a.shape
-        p = self._cp0[:h + 2 * r, :w]
-        p[...] = 0.0
-        p[r:r + h] = a
-        o, t = self._ct0, self._ct1
-        np.multiply(p[r:r + h], k[r], out=o)
-        for i in range(r):
-            np.add(p[r - 1 - i:r - 1 - i + h], p[r + 1 + i:r + 1 + i + h], out=t)
-            np.multiply(t, k[r - 1 - i], out=t)
-            np.add(o, t, out=o)
-        p = self._cp1[:h, :w + 2 * r]
-        p[...] = 0.0
-        p[:, r:r + w] = o
-        g = self._gc
-        np.multiply(p[:, r:r + w], k[r], out=g)
-        for i in range(r):
-            np.add(p[:, r - 1 - i:r - 1 - i + w], p[:, r + 1 + i:r + 1 + i + w], out=t)
-            np.multiply(t, k[r - 1 - i], out=t)
-            np.add(g, t, out=g)
-        return g
-
-    def _box(self, a, w, out):
-        """奇数宽度 w 的盒式模糊（边缘补 0），前缀和实现，结果写进 out（格分辨率）并返回。"""
-        r = w // 2
-        h, wd = a.shape
-        p = self._bt0[:h + 2 * r, :wd]
-        p[...] = 0.0
-        p[r:r + h] = a
-        c = self._bc0[:h + 2 * r + 1, :wd]                      # 第 0 行补 0，其后是前缀和
-        c[0] = 0.0
-        np.cumsum(p, axis=0, dtype=np.float32, out=c[1:])
-        m = self._btm
-        np.subtract(c[w:w + h], c[0:h], out=m)
-        p = self._bt1[:h, :wd + 2 * r]
-        p[...] = 0.0
-        p[:, r:r + wd] = m
-        c = self._bc1[:h, :wd + 2 * r + 1]
-        c[:, 0] = 0.0
-        np.cumsum(p, axis=1, dtype=np.float32, out=c[:, 1:])
-        np.subtract(c[:, w:w + wd], c[:, 0:wd], out=out)
-        np.multiply(out, np.float32(1.0 / (w * w)), out=out)
-        return out
-
-    def _box5_int(self, a, out):
-        """5×5 盒式模糊，输入恒为 0/1（形状）。窗口和 ≤ 25 是精确整数，怎么加都不丢位，
-        所以直接切片相加，与 _box(a, 5) 逐位相同而不用做两次 cumsum（numpy 的 float32 cumsum 没向量化，很慢）。"""
-        h, wd = a.shape
-        m, out = self._btm, out[:h, :wd]
-        m[...] = 0.0
-        m[2:] += a[:-2]
-        m[1:] += a[:-1]
-        m += a
-        m[:-1] += a[1:]
-        m[:-2] += a[2:]
-        out[...] = 0.0
-        out[:, 2:] += m[:, :-2]
-        out[:, 1:] += m[:, :-1]
-        out += m
-        out[:, :-1] += m[:, 1:]
-        out[:, :-2] += m[:, 2:]
-        return np.multiply(out, np.float32(1.0 / 25.0), out=out)
-
-    def _shape(self, t):
-        """4px 栅格上的形状（bool）。照 noise_jagged.py 的 area_layer。结果写进 self._comp，其余走格分辨率暂存区。"""
-        tt = t * 0.35
-        xi, yi = _m256(self.U9 + (0.37 + tt) * 256.0), _m256(self.V9 + (0.61 + tt) * 256.0)
-        np.take(self._BK, yi, 0, out=self._s1, mode="wrap")
-        d1 = np.take(self._s1, xi, 1, out=self._s2, mode="wrap")
-        xi, yi = _m256(self.U11 + (-0.29 + tt * 0.8) * 256.0), _m256(self.V11 + (0.44 - tt * 0.6) * 256.0)
-        np.take(self._BK, yi, 0, out=self._s1, mode="wrap")
-        d2 = np.take(self._s1, xi, 1, out=self._s3, mode="wrap")
-        amp = np.abs(d1, out=self._s4)
-        amp *= 0.045
-        amp += 0.020
-        e1, e2 = self._s5, self._s6
-        np.multiply(d1, 0.012, out=e1)
-        np.multiply(d2, 0.012, out=e2)
-        uu = np.multiply(d1, amp, out=self._s7)
-        uu *= 2.4
-        uu += e2
-        uu += self.u_c
-        vv = np.multiply(d2, amp, out=d1)          # d1 已经用完，借来放 vv
-        vv *= 2.4
-        vv += e1
-        vv += self.v_c
-        out, tmp = self._comp, self._compb
-        np.logical_and(uu >= 0, uu <= 1, out=out)
-        np.logical_and(vv >= 0, vv <= 1, out=tmp)
-        np.logical_and(out, tmp, out=out)
-        return out
-
-    def _smooth3(self, a):
-        """原位做 [1,2,1]/4 可分离平滑（边缘钳住），把格分辨率的阶梯抹成坡。
-
-        中间量不除 2（乘除 2 的幂对 float32 是精确的，结果与逐次除 2 的写法逐位相同），
-        所以返回的是原式 16 倍的值——调用方把系数除以 16 即可。
-        按一维扁平算：横向时每行末列的 t 是跨行的垃圾值（但不会被读到），首尾两列的 a 先被写进垃圾值、
-        再按边缘式覆盖；纵向是整行平移，首尾两行不在写入范围内，保持原值直接进边缘式。"""
-        n, af, tf = a.shape[1], a.reshape(-1), self._tmp.reshape(-1)
-        e0, e1 = self._se0, self._se1                     # 原来的 a[:, 0]、a[:, -1]
-        np.copyto(e0, af[0::n])
-        np.copyto(e1, af[n - 1::n])
-        np.add(af[:-1], af[1:], out=tf[:-1])              # t[x] = a[x] + a[x+1]
-        np.add(tf[:-2], tf[1:-1], out=af[1:-1])           # a[x] = t[x-1] + t[x]
-        np.multiply(e0, 2.0, out=e0)
-        np.add(tf[0::n], e0, out=af[0::n])                # 边缘：2a[0] + t[0]
-        np.multiply(e1, 2.0, out=e1)
-        np.add(tf[n - 2::n], e1, out=af[n - 1::n])        # 边缘：2a[-1] + t[-2]
-        np.add(af[:-n], af[n:], out=tf[:-n])              # t[y] = a[y] + a[y+1]
-        np.add(tf[:-2 * n], tf[n:-n], out=af[n:-n])       # a[y] = t[y-1] + t[y]
-        np.multiply(af[:n], 2.0, out=af[:n])
-        np.add(tf[:n], af[:n], out=af[:n])
-        np.multiply(af[-n:], 2.0, out=af[-n:])
-        np.add(tf[-2 * n:-n], af[-n:], out=af[-n:])
-        return a
-
-    def render(self, t, touch, out):
-        cs, k, ch, cw = self.cs, self.k, self.ch, self.cw
-        # 1) 形状 → 满分辨率；命中 mask = 形状 ∪ 描边环（环 = 8 邻域膨胀 − 形状）
-        comp = self._shape(t)
-        comp8 = comp.view(np.uint8)
-        compf = self._compf
-        np.copyto(compf, comp)
-        # 最近邻放大到满分辨率（先竖后横）。格 (y, c) 的值落在满分辨率扁平下标 (y·cw + c)·cs + j，
-        # 所以横向是一维跨步赋值 fullf[j::cs] = fv：单次循环，走 numpy 的快路径；
-        # [:, :, j] = fv 这种二维视图每行都要重新调度，慢好几倍。竖向只有 ch 行，按行切片即可。
-        full, fv = self._full, self._fv
-        fullf = full.reshape(-1)
-        for i in range(cs):
-            fv[i::cs] = comp8
-        for j in range(cs):
-            fullf[j::cs] = fv.reshape(-1)
-        hit, tmp = self._hit, self._t8
-        np.copyto(hit, full)
-        # 8 邻域膨胀。按一维扁平做（单次循环）：横向时每行首列会吃到上一行末像素、末列会吃到下一行首像素，
-        # 紧接着按原式（没有左 / 右邻居）覆盖掉；纵向是整行平移，本来就不跨行。
-        hf, ff, tf, n = hit.reshape(-1), full.reshape(-1), tmp.reshape(-1), self.Wr
-        np.maximum(hf[1:], ff[:-1], out=hf[1:])             # 左邻居
-        np.maximum(hf[:-1], ff[1:], out=hf[:-1])            # 右邻居
-        np.maximum(ff[0::n], ff[1::n], out=hf[0::n])        # 首列 = max(自己, 右)
-        np.maximum(ff[n - 1::n], ff[n - 2::n], out=hf[n - 1::n])   # 末列 = max(自己, 左)
-        np.maximum(hf[:-n], hf[n:], out=tf)                 # tmp = max(hit[y], hit[y+1])：读的是横向膨胀后的 hit，才含斜向邻居
-        np.maximum(hf[:-n], tf, out=hf[:-n])
-        np.maximum(hf[n:], tf, out=hf[n:])
-        if k == 1:
-            np.copyto(self.mask, hit)
-        else:                                              # 最近邻放大回物理分辨率：先横向复制，再整行复制
-            mv = self._mv.reshape(self.Hr, self.Wr, 2)
-            mv[:, :, 0] = hit
-            mv[:, :, 1] = hit
-            self.mask.reshape(self.Hr, 2, 2 * self.Wr)[...] = self._mv[:, None, :]
-        ring = np.subtract(hit, full, out=self._ring)
-
-        # 2) 描边：可分离 3 抽头 [3,9,3]/15，两轴卷完是 225 × edge（定点）。PIL GaussianBlur(0.7) 对
-        #    一条线的剖面是 [.02 .17 .62 .17 .02]，这里取 [.2 .6 .2]；最大 15·15 = 225 不会溢出
-        #    同样按一维扁平算：横向卷积 + 首尾两列修正，纵向整行平移。uint8 定点，最大 225，不会溢出。
-        #    full 此时已经用完，借来放中间量。
-        rf, sf, hf, ef = ring.reshape(-1), full.reshape(-1), self._h4.reshape(-1), self._e16.reshape(-1)
-        np.multiply(rf, 9, out=hf)                        # h15 = 9 × ring
-        np.add(rf[:-2], rf[2:], out=sf[1:-1])             # s[x] = ring[x-1] + ring[x+1]
-        np.multiply(sf[1:-1], 3, out=sf[1:-1])
-        np.add(hf[1:-1], sf[1:-1], out=hf[1:-1])          #      + 3 × s
-        np.multiply(rf[0::n], 9, out=hf[0::n])            # 首尾两列没有左 / 右邻居（上一步吃到的是跨行像素）
-        np.multiply(rf[n - 1::n], 9, out=hf[n - 1::n])
-        np.multiply(hf, 9, out=ef)                        # e15 = 9 × h15
-        np.add(hf[:-2 * n], hf[2 * n:], out=sf[n:-n])     # s[y] = h15[y-1] + h15[y+1]
-        np.multiply(sf[n:-n], 3, out=sf[n:-n])
-        np.add(ef[n:-n], sf[n:-n], out=ef[n:-n])          #      + 3 × s
-        e = self._e
-        np.multiply(ef, np.float32(1.0 / 225.0), out=e.reshape(-1))
-
-        # 3) 光晕：环按格求和 → 格分辨率 σ=5px 高斯 → 放大 + 抹台阶
-        #    （原来的 reshape(...).sum(axis=(1, 3)) 内层循环只有 cs 个元素，走的是慢路径；切片相加是整数求和，结果相同）
-        rf, rc, rh = ring.reshape(-1), self._rc, self._rh
-        rhf = rh.reshape(-1)
-        np.add(rf[0::cs], rf[1::cs], out=rhf)            # 沿 x：同一格的 cs 列在内存里相邻，一维跨步相加（Hr 行只付 1 次调度）
-        for i in range(2, cs):
-            np.add(rhf, rf[i::cs], out=rhf)
-        v = rh.reshape(ch, cs, cw)                       # 沿 y：行主序下这不是等距模式，按行切片相加（只有 ch 行）
-        np.add(v[:, 0], v[:, 1], out=rc)
-        for i in range(2, cs):
-            np.add(rc, v[:, i], out=rc)
-        g_c = self._conv_sep(rc, self._k7)
-        g_c *= self._glow_gain
-        np.minimum(g_c, self._cf255, out=g_c)
-        g = self._g
-        gf, gv = g.reshape(-1), self._gv                         # 最近邻放大，同上
-        for i in range(cs):
-            gv[i::cs] = g_c
-        for j in range(cs):
-            gf[j::cs] = gv.reshape(-1)
-        self._smooth3(g)                                 # g = 16 × 原尺度（下面的系数已经除以 16）
-
-        # 4) 内纹：三层 BlockNoise（8bit 相加）+ 每格透明度（形状对 σ=10px 的响应）
-        L = self._L
-        q = L[0].pull(t * 0.07 * 256.0, -t * 0.05 * 256.0)
-        np.add(q, L[1].pull(-t * 0.16 * 256.0, t * 0.12 * 256.0), out=q)
-        np.add(q, L[2].pull(t * 0.24 * 256.0, -t * 0.20 * 256.0), out=q)
-        tex = np.multiply(q, np.float32(1.0 / 255.0), out=self._tex)
-        tex += np.float32(89.0 / 255.0)
-        wobf = L[3].pull(t * 0.40 * 256.0, t * 0.25 * 256.0)
-        x = self._box(self._box5_int(compf, self._fa_m), 7, self._fa_c)
-        np.subtract(1.0, x, out=x)
-        np.maximum(x, self._c0, out=x)
-        np.minimum(x, self._c1, out=x)
-        x *= 0.14
-        x += 0.82
-        x *= compf
-        np.maximum(x, self._c0, out=x)
-        np.minimum(x, self._c095, out=x)
-        x *= 255.0
-        fa = self._fa
-        faf, fav = fa.reshape(-1), self._fav
-        for i in range(cs):
-            fav[i::cs] = x
-        for j in range(cs):
-            faf[j::cs] = fav.reshape(-1)
-
-        # 5) 线性合成（单位 0..255；tex = (q+89)/255，即 0.35 + 0.52nz + 0.32nz2 + 0.18nz3）
-        ew = np.multiply(e, wobf, out=self._ew)             # edge × (0.55+0.9wob)(wob>0.22)
-        ew3 = np.multiply(ew, ew, out=self._ew3)
-        ew3 *= ew
-        P = np.multiply(tex, fa, out=self._p)               # tex × fill_a（fa 已是 0..255 单位）
-        o, t1 = self._o, self._t1
-        R, G, B, A = o[0], o[1], o[2], o[3]
-        np.multiply(ew, np.float32(318.75), out=R)         # 1.25 × ORANGE（R 分量 1）
-        np.multiply(g, self._g16a, out=t1)                # 0.55 × ORANGE（g 是原尺度的 16 倍，系数除以 16）
-        R += t1
-        np.multiply(R, np.float32(0.24), out=G)            # ORANGE 的 G 分量
-        np.multiply(R, np.float32(0.10), out=B)
-        np.multiply(P, np.float32(0.86), out=t1)          # deep 的 R 分量
-        R += t1
-        np.multiply(P, np.float32(0.13), out=t1)
-        G += t1
-        np.multiply(P, np.float32(0.085), out=t1)
-        B += t1
-        np.multiply(ew3, np.float32(191.25), out=t1)       # 0.75 × ORANGE_HOT
-        R += t1
-        np.multiply(ew3, np.float32(86.0625), out=t1)
-        G += t1
-        np.multiply(ew3, np.float32(42.0375), out=t1)
-        B += t1
-        np.multiply(e, np.float32(229.5), out=A)           # alpha = fill_a + 0.9 edge + 0.6 glow
-        np.multiply(g, self._g16b, out=t1)
-        A += t1
-        A += fa
-
-        if touch is not None:
-            self._touch(t, touch, o)
-
-        # 6) 饱和 + 落盘：每通道 float → uint16 → 钳 255 → 拼成一个小端 BGRA 字（uint32）→ 一次 contiguous 写进
-        #    out 的 uint32 视图。与原来的逐通道转 uint16、钳 255、逐字节交错逐位相同，只是不再逐字节跨步写。
-        o32 = self._out_u32(out)
-        if o32 is not None:
-            c16, g16, r16, a16 = self._u16
-            c255 = self._c255
-            np.copyto(c16, B, casting="unsafe")
-            np.minimum(c16, c255, out=c16)
-            np.copyto(g16, G, casting="unsafe")
-            np.minimum(g16, c255, out=g16)
-            np.copyto(r16, R, casting="unsafe")
-            np.minimum(r16, c255, out=r16)
-            np.copyto(a16, A, casting="unsafe")
-            np.minimum(a16, c255, out=a16)
-            np.left_shift(g16, 8, out=g16)
-            np.bitwise_or(c16, g16, out=c16)                   # 低半字：B | G<<8
-            np.left_shift(a16, 8, out=a16)
-            np.bitwise_or(r16, a16, out=r16)                   # 高半字：R | A<<8
-            u32, w = self._u32, self._w1
-            np.copyto(u32, c16, casting="unsafe")
-            np.copyto(w, r16, casting="unsafe")
-            np.left_shift(w, 16, out=w)
-            np.bitwise_or(u32, w, out=u32)
-            if k == 1:
-                o32[...] = u32
-            else:                                       # 最近邻放大回物理分辨率：先横向复制，再整行复制
-                s32 = self._s32.reshape(self.Hr, self.Wr, 2)
-                s32[:, :, 0] = u32
-                s32[:, :, 1] = u32
-                o32.reshape(self.Hr, 2, 2 * self.Wr)[...] = self._s32[:, None, :]
-            return
-        b8 = self._b8                                   # 拿不到 uint32 视图（非小端 / out 不连续）：原来的路径
-        for c, plane in ((2, R), (1, G), (0, B), (3, A)):
-            u16 = plane.astype(np.uint16)
-            np.minimum(u16, 255, out=u16)
-            np.copyto(b8[:, :, c], u16, casting="unsafe")
-        if k == 1:
-            np.copyto(out, b8)
+def _nf_rgb2hsv(c):
+    r, g, b = c
+    hi, lo = max(c), min(c)
+    d = hi - lo
+    h = 0.0
+    if d > 1e-10:
+        if hi == r:
+            h = ((g - b) / d) % 6.0
+        elif hi == g:
+            h = (b - r) / d + 2.0
         else:
-            out[...] = np.repeat(np.repeat(b8, k, 0), k, 1)
+            h = (r - g) / d + 4.0
+        h = (h / 6.0) % 1.0
+    return h, (0.0 if hi <= 1e-10 else d / hi), hi
 
-    def _out_u32(self, out):
-        """out 的 uint32 视图（小端下一个字 = B | G<<8 | R<<16 | A<<24）；拿不到就返回 None。"""
-        if (sys.byteorder != "little" or out.dtype != np.uint8 or out.shape != (self.H, self.W, 4)
-                or not out.flags.c_contiguous):
-            return None
-        try:
-            return out.view(np.uint32).reshape(self.H, self.W)
-        except ValueError:
-            return None
 
-    # ---------- 触摸 ----------
-    @staticmethod
-    def _region_frac(hs):
-        """让未位移的 hover 刚好 = 0.0001 的位置（占半径的比例），即官方的总开关边界。"""
-        eps = 1e-4 / max(hs, 1e-9)
-        if eps >= 1.0:
-            return 0.0
-        u = math.sqrt(eps / 3.0)
-        for _ in range(30):
-            g = u * u * (3.0 - 2.0 * u) - eps
-            dg = 6.0 * u * (1.0 - u)
-            if dg < 1e-12:
-                break
-            u -= g / dg
-        return max(0.0, min(1.0, 1.0 - u))
+def _nf_variant(s, v):
+    h, sa, va = _nf_rgb2hsv(_NF_OUTLINE)
+    return _nf_hsv2rgb((h, min(1.0, sa * s), min(1.0, va * v)))
 
-    def _disp(self, t, blk, st, speed, gain, bx0, nbx, by0, nby, buf):
-        """nfPixelCenter 式分块位移：blk 像素一块，块内共用同一对 BlockNoise 值。
 
-        只算下标 [bx0, bx0+nbx) × [by0, by0+nby) 这些块（块与屏幕物理像素网格对齐），每块的值与全画面
-        算法完全相同，只是不再 repeat 到像素。buf 是预分配的 (a, b, dx, dy, 行缓冲)，返回 (dx, dy) 的视图。"""
-        uq = ((np.arange(bx0, bx0 + nbx, dtype=np.float64) + 0.5) * blk) / self.SW
-        vq = 1.0 - ((np.arange(by0, by0 + nby, dtype=np.float64) + 0.5) * blk) / self.SH
-        d = _SQ2H * (t / 20.0) * speed * 256.0
-        uq, vq = uq * st[0], vq * st[1]
-        ya, xa = _m256(vq * 256.0 + d), _m256(uq * 256.0 + d)       # + dir·t
-        yb, xb = _m256(vq * 256.0 + d), _m256(uq * 256.0 - d)       # + perp·t
-        a, b, dx, dy, rows = buf                             # 前四个是一维池，取前 nby·nbx 个元素（整块连续）
-        m = nby * nbx
-        a, b, dx, dy = a[:m].reshape(nby, nbx), b[:m].reshape(nby, nbx), dx[:m].reshape(nby, nbx), dy[:m].reshape(nby, nbx)
-        rows = rows[:nby]
-        np.take(self._BK, ya, 0, out=rows, mode="wrap")
-        np.take(rows, xa, 1, out=a, mode="wrap")
-        np.take(self._BK, yb, 0, out=rows, mode="wrap")
-        np.take(rows, xb, 1, out=b, mode="wrap")
-        g = np.float32(_SQ2H * gain)
-        np.subtract(a, b, out=dx)
-        np.multiply(dx, g, out=dx)
-        np.add(a, b, out=dy)
-        np.multiply(dy, g, out=dy)                               # dir·(a-.5) + perp·(b-.5)
-        return dx, dy
+_NF_C_FILL = _nf_variant(1.0, 0.713207483291626)
+_NF_C_EDGE = _nf_variant(1.0, 1.0)
+_NF_C_GLOW = _nf_variant(1.2253520800891937, 1.0)
+_NF_C_SPARK = _nf_variant(1.0676054460523543, 1.0)
+_NF_C_DISABLED_FILL = _nf_variant(1.0794083394988696, 0.497)
+_NF_C_DISABLED_SPARK = _nf_variant(1.1197181312580806, 0.31132078170776367)
+_NF_C_TOUCH = _nf_hsv2rgb((_nf_rgb2hsv(_NF_OUTLINE)[0], 1.0, 1.0))
+_NF_C_SCENE = np.array([0.40, 0.23, 0.23], np.float32)
 
-    def _seeds(self, t):
-        """当前时刻每格圆心 (sx, sy)，(ncy, ncx)，两次定位之间按 w 插值。"""
-        tick = math.floor(t * SDF_MOVE)
-        w = t * SDF_MOVE - tick
-        w = np.float32(w * w * (3.0 - 2.0 * w))
-        tk = np.float32(tick)
-        kx = np.arange(self.CX0, self.CX1 + 1, dtype=np.float32)[None, :] + tk
-        ky = np.arange(self.CY0, self.CY1 + 1, dtype=np.float32)[:, None] + tk
-        s0x, s0y = _hash(kx, ky), _hash(kx + 17.17, ky + 17.17)
-        s1x, s1y = _hash(kx + 1.0, ky + 1.0), _hash(kx + 18.17, ky + 18.17)
-        return s0x + (s1x - s0x) * w, s0y + (s1y - s0y) * w
 
-    def _touch(self, t, tc, o):
-        u, v, hs, pressing = tc
-        cxh, cyh = u * self.aspect, v
+def _nf_hash(x, y):
+    px = (x * np.float32(0.1031)) % np.float32(1.0)
+    py = (y * np.float32(0.1031)) % np.float32(1.0)
+    c33 = np.float32(33.3300018)
+    d = px * (py + c33) + py * (px + c33) + px * (px + c33)
+    qx, qy = px + d, py + d
+    return (qx * (qx + qy)) % np.float32(1.0)
+
+
+def _nf_dirhash(tick, seed):
+    a = np.float32((tick * 0.1031) % 1.0)
+    s = np.float32(seed)
+    c33 = np.float32(33.3300018)
+    d = a * (s + c33) + s * (a + c33) + a * (a + c33)
+    qx, qy = a + d, s + d
+    return float((qx * (qx + qy)) % np.float32(1.0))
+
+
+def _nf_flow(t):
+    tick = math.floor(t * _NF_T_FD_DIR)
+    w = t * _NF_T_FD_DIR - tick
+    w = w * w * (3.0 - 2.0 * w)
+    b0, b1 = _nf_dirhash(tick, 0.381470025), _nf_dirhash(tick, 0.93821007)
+    a0, a1 = _nf_dirhash(tick + 1, 0.381470025), _nf_dirhash(tick + 1, 0.93821007)
+    return (2.0 * b0 - 1.0 + (2.0 * a0 - 2.0 * b0) * w,
+            2.0 * b1 - 1.0 + (2.0 * a1 - 2.0 * b1) * w)
+
+
+def _nf_smooth(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * (3.0 - 2.0 * x)
+
+
+def _nf_build_mask(W, H, rect):
+    mw, mh = max(1, W // 8), max(1, H // 8)
+    yy, xx = np.mgrid[0:mh, 0:mw]
+    px = (xx + 0.5) / mw * W
+    py = (yy + 0.5) / mh * H
+    x0, y0, x1, y1 = rect
+    inside = (px >= x0) & (px < x1) & (py >= y0) & (py < y1)
+    word = np.zeros((mh, mw), np.uint8)
+    word[inside] |= 1 << 0
+    word[inside] |= 1 << 2
+    word[inside] |= 1 << 4
+    return word
+
+
+def _nf_up2(a, axis):
+    """Linear 2x upsample one axis (sample at coarse centers, edges clamped)."""
+    n = a.shape[axis]
+    shp = list(a.shape); shp[axis] = n * 2
+    out = np.empty(shp, np.float32)
+    se = [slice(None)] * a.ndim; se[axis] = slice(0, None, 2)
+    out[tuple(se)] = a
+    sm = [slice(None)] * a.ndim; sm[axis] = slice(1, n * 2 - 1, 2)
+    s0 = [slice(None)] * a.ndim; s0[axis] = slice(0, n - 1)
+    s1 = [slice(None)] * a.ndim; s1[axis] = slice(1, n)
+    out[tuple(sm)] = 0.5 * (a[tuple(s0)] + a[tuple(s1)])
+    sl = [slice(None)] * a.ndim; sl[axis] = n * 2 - 1
+    s_last = [slice(None)] * a.ndim; s_last[axis] = n - 1
+    out[tuple(sl)] = a[tuple(s_last)]
+    return out
+
+
+@_njit(cache=False)
+def _jit_active_comp(word, block, uA, vA, t):
+    """active 遮罩：两路 BlockNoise 位移采样 word，替代逐帧 numpy 索引。"""
+    mh, mw = word.shape
+    MH = vA.shape[0]
+    MW = uA.shape[1]
+    comp = np.empty((MH, MW), np.float32)
+    t1 = (t / 20.0) * 2.59
+    h = 0.7071067811865476
+    for y in range(MH):
+        va = vA[y, 0]
+        for x in range(MW):
+            ua = uA[0, x]
+            u1 = ua * 2.13 + h * t1
+            v1 = va * 1.02 + h * t1
+            ix = abs(int(math.floor(u1 * 256.0))) % 512
+            if ix >= 256:
+                ix = 511 - ix
+            iy = abs(int(math.floor(v1 * 256.0))) % 512
+            if iy >= 256:
+                iy = 511 - iy
+            d1 = block[iy, ix] - 0.5
+            u2 = ua * 2.13 - h * t1
+            v2 = va * 1.02 + h * t1
+            ix = abs(int(math.floor(u2 * 256.0))) % 512
+            if ix >= 256:
+                ix = 511 - ix
+            iy = abs(int(math.floor(v2 * 256.0))) % 512
+            if iy >= 256:
+                iy = 511 - iy
+            d2 = block[iy, ix] - 0.5
+            mu = ua + (h * d1 - h * d2) * 0.1
+            mv = va + (h * d1 + h * d2) * 0.1
+            wx = int(math.floor(mu * mw))
+            if wx < 0:
+                wx = 0
+            elif wx >= mw:
+                wx = mw - 1
+            wy = int(math.floor(mv * mh))
+            if wy < 0:
+                wy = 0
+            elif wy >= mh:
+                wy = mh - 1
+            comp[y, x] = word[wy, wx] & 1
+    return comp
+
+
+@_njit(cache=False)
+def _jit_edge_glow(comp, eix, eiy, ax, ay):
+    """描边 + 5 轮膨胀光晕。膨胀拆成横竖两趟 3 抽头 max，gate 只算一次，省掉逐轮 2D 索引。"""
+    MH, MW = comp.shape
+    EH = eiy.shape[0]
+    EW = eix.shape[0]
+    curR = np.empty((EH, EW), np.float32)
+    edgeC = np.empty((EH, EW), np.float32)
+    gate = np.empty((EH, EW), np.float32)
+    for y in range(EH):
+        cy = eiy[y]
+        for x in range(EW):
+            cx = eix[x]
+            c = comp[cy, cx]
+            y0 = cy - 1 if cy > 0 else 0
+            y1 = cy + 1 if cy + 1 < MH else MH - 1
+            x0 = cx - 1 if cx > 0 else 0
+            x1 = cx + 1 if cx + 1 < MW else MW - 1
+            m = c
+            for yy in range(y0, y1 + 1):
+                for xx in range(x0, x1 + 1):
+                    v = comp[yy, xx]
+                    if v > m:
+                        m = v
+            curR[y, x] = m
+            v = m - c
+            if v < 0.0:
+                v = 0.0
+            elif v > 1.0:
+                v = 1.0
+            edgeC[y, x] = v
+    glowC = np.empty((EH, EW), np.float32)
+    for y in range(EH):
+        cy = ay[y]
+        for x in range(EW):
+            gv = 1.0 - comp[cy, ax[x]]
+            gate[y, x] = gv
+            glowC[y, x] = gv * edgeC[y, x] * 0.458567970132
+    tmp = np.empty_like(curR)
+    hbar = np.empty_like(curR)
+    weights = (0.282861223139, 0.156589227109, 0.07305908496, 0.024947807942)
+    for i in range(4):
+        # 横向 3 抽头 max
+        for y in range(EH):
+            for x in range(EW):
+                x0 = x - 1 if x > 0 else 0
+                x1 = x + 1 if x + 1 < EW else EW - 1
+                m = curR[y, x0]
+                v = curR[y, x]
+                if v > m:
+                    m = v
+                v = curR[y, x1]
+                if v > m:
+                    m = v
+                hbar[y, x] = m
+        # 纵向 3 抽头 max
+        for y in range(EH):
+            y0 = y - 1 if y > 0 else 0
+            y1 = y + 1 if y + 1 < EH else EH - 1
+            for x in range(EW):
+                m = hbar[y0, x]
+                v = hbar[y, x]
+                if v > m:
+                    m = v
+                v = hbar[y1, x]
+                if v > m:
+                    m = v
+                tmp[y, x] = m
+        wt = weights[i]
+        for y in range(EH):
+            for x in range(EW):
+                d = tmp[y, x] - curR[y, x]
+                if d < 0.0:
+                    d = 0.0
+                elif d > 1.0:
+                    d = 1.0
+                glowC[y, x] += gate[y, x] * d * wt
+        curR, tmp = tmp, curR
+    for y in range(EH):
+        for x in range(EW):
+            v = glowC[y, x]
+            if v < 0.0:
+                glowC[y, x] = 0.0
+            elif v > 1.0:
+                glowC[y, x] = 1.0
+    return edgeC, glowC
+
+
+@_njit(cache=False)
+def _jit_disp_spark(block, point, pc_u, pc_v, SW, SH, tt):
+    """位移场 + 火花强度：一次循环按位移采样两张表，替代多份大中间数组。"""
+    Hr = pc_v.shape[0]
+    Wr = pc_u.shape[1]
+    du_d = np.empty((Hr, Wr), np.float32)
+    dv_d = np.empty((Hr, Wr), np.float32)
+    disp = np.empty((Hr, Wr), np.float32)
+    sc = np.empty((Hr, Wr), np.float32)
+    h = 0.7071067811865476
+    NP = point.shape[0]
+    ix1 = np.empty(Wr, np.int32)
+    iy1 = np.empty(Hr, np.int32)
+    ix2 = np.empty(Wr, np.int32)
+    for x in range(Wr):
+        u = pc_u[0, x]
+        q1u = int(math.floor((u * 0.8 + h * tt) * SW / 6.0)) * 6.0 + 3.0
+        q2u = int(math.floor((u * 0.8 - h * tt) * SW / 6.0)) * 6.0 + 3.0
+        ix = abs(int(math.floor(q1u / SW * 256.0))) % 512
+        ix1[x] = 511 - ix if ix >= 256 else ix
+        ix = abs(int(math.floor(q2u / SW * 256.0))) % 512
+        ix2[x] = 511 - ix if ix >= 256 else ix
+    for y in range(Hr):
+        v = pc_v[y, 0]
+        q1v = int(math.floor((v * 0.3 + h * tt) * SH / 6.0)) * 6.0 + 3.0
+        iy = abs(int(math.floor(q1v / SH * 256.0))) % 512
+        iy1[y] = 511 - iy if iy >= 256 else iy
+    for y in range(Hr):
+        vv = pc_v[y, 0]
+        for x in range(Wr):
+            uu = pc_u[0, x]
+            a1 = block[iy1[y], ix1[x]]
+            a2 = block[iy1[y], ix2[x]]
+            du = h * (a1 - a2)
+            dv = h * (a1 + a2 - 1.0)
+            davg = (a1 + a2) * 0.5
+            sx = int(math.floor((uu * 3.0 + du * 2.39) * NP)) % NP
+            if sx < 0:
+                sx += NP
+            sy = int(math.floor((vv * 1.2 + dv * 2.39) * NP)) % NP
+            if sy < 0:
+                sy += NP
+            du_d[y, x] = du
+            dv_d[y, x] = dv
+            disp[y, x] = davg
+            sc[y, x] = point[sy, sx] * davg * 5.69
+    return du_d, dv_d, disp, sc
+
+
+@_njit(cache=False)
+def _jit_scene_sample(scene, pcu6, pcv6, du_d, dv_d, strength):
+    """按官方 sceneUV 做双线性采样，替代 numpy 高阶索引（每次省 5ms 左右）。"""
+    Hr, Wr = du_d.shape
+    sh, sw, _ = scene.shape
+    out = np.empty((Hr, Wr, 3), np.float32)
+    for y in range(Hr):
+        for x in range(Wr):
+            su = pcu6[y, x] + du_d[y, x] * strength
+            sv = pcv6[y, x] + dv_d[y, x] * strength
+            fx = su * sw - 0.5
+            fy = sv * sh - 0.5
+            if fx < 0.0:
+                fx = 0.0
+            elif fx > sw - 1.0:
+                fx = sw - 1.0
+            if fy < 0.0:
+                fy = 0.0
+            elif fy > sh - 1.0:
+                fy = sh - 1.0
+            x0 = int(math.floor(fx))
+            y0 = int(math.floor(fy))
+            x1 = x0 + 1 if x0 + 1 < sw else sw - 1
+            y1 = y0 + 1 if y0 + 1 < sh else sh - 1
+            wx = fx - x0
+            wy = fy - y0
+            for c in range(3):
+                v0 = scene[y0, x0, c] * (1.0 - wx) + scene[y0, x1, c] * wx
+                v1 = scene[y1, x0, c] * (1.0 - wx) + scene[y1, x1, c] * wx
+                out[y, x, c] = v0 * (1.0 - wy) + v1 * wy
+    return out
+
+
+@_njit(cache=False)
+def _jit_disabled(block, point, pcu_b, pcv_b, static_b, dfill, dspark_c, t):
+    """静态禁用区底纹 + 火花：在 bh×bw 小网格上循环算完，替代两层 numpy 纹理索引。"""
+    bh = pcv_b.shape[0]
+    bw = pcu_b.shape[1]
+    disR = np.empty((bh, bw), np.float32)
+    disG = np.empty((bh, bw), np.float32)
+    disB = np.empty((bh, bw), np.float32)
+    tdd = (t / 20.0) * 0.3
+    h = 0.7071067811865476
+    NP = point.shape[0]
+    for y in range(bh):
+        v = pcv_b[y, 0]
+        for x in range(bw):
+            if not static_b[y, x]:
+                disR[y, x] = 0.0
+                disG[y, x] = 0.0
+                disB[y, x] = 0.0
+                continue
+            u = pcu_b[0, x]
+            # dPerp
+            u1 = u * 0.5 - h * tdd
+            v1 = v * 0.2 + h * tdd
+            ix = abs(int(math.floor(u1 * 256.0))) % 512
+            if ix >= 256:
+                ix = 511 - ix
+            iy = abs(int(math.floor(v1 * 256.0))) % 512
+            if iy >= 256:
+                iy = 511 - iy
+            dPerp = block[iy, ix]
+            # dDir
+            u2 = u * 0.5 + h * tdd
+            v2 = v * 0.2 + h * tdd
+            ix = abs(int(math.floor(u2 * 256.0))) % 512
+            if ix >= 256:
+                ix = 511 - ix
+            iy = abs(int(math.floor(v2 * 256.0))) % 512
+            if iy >= 256:
+                iy = 511 - iy
+            dDir = block[iy, ix]
+            davg = (dPerp + dDir) * 0.5
+            du2 = h * (dDir - dPerp)
+            dv2 = h * (dDir + dPerp - 1.0)
+            sx = int(math.floor((u * 3.0 + du2 * 2.29) * NP)) % NP
+            if sx < 0:
+                sx += NP
+            sy = int(math.floor((v * 1.2 + dv2 * 2.29) * NP)) % NP
+            if sy < 0:
+                sy += NP
+            sc_d = point[sy, sx] * davg * 3.5
+            disR[y, x] = (dfill[0] * 0.4 + sc_d * dspark_c[0])
+            disG[y, x] = (dfill[1] * 0.4 + sc_d * dspark_c[1])
+            disB[y, x] = (dfill[2] * 0.4 + sc_d * dspark_c[2])
+    return disR, disG, disB
+
+
+@_njit(cache=False)
+def _jit_pack_expand(fB, fG, fR, al, mask_r, out, mask, DX, H, W, Hr, Wr):
+    """打包并放大到物理像素，同时填命中遮罩；循环里一次写完，省掉两次 4x4 广播放大。"""
+    for y in range(Hr):
+        y0 = y * DX
+        y1 = y0 + DX
+        if y1 > H:
+            y1 = H
+        for x in range(Wr):
+            vb = int(fB[y, x] * 255.0 + 0.5)
+            if vb < 0:
+                vb = 0
+            elif vb > 255:
+                vb = 255
+            vg = int(fG[y, x] * 255.0 + 0.5)
+            if vg < 0:
+                vg = 0
+            elif vg > 255:
+                vg = 255
+            vr = int(fR[y, x] * 255.0 + 0.5)
+            if vr < 0:
+                vr = 0
+            elif vr > 255:
+                vr = 255
+            va = int(al[y, x] * 255.0 + 0.5)
+            if va < 0:
+                va = 0
+            elif va > 255:
+                va = 255
+            mr = mask_r[y, x]
+            x0 = x * DX
+            x1 = x0 + DX
+            if x1 > W:
+                x1 = W
+            for yy in range(y0, y1):
+                for xx in range(x0, x1):
+                    out[yy, xx, 0] = vb
+                    out[yy, xx, 1] = vg
+                    out[yy, xx, 2] = vr
+                    out[yy, xx, 3] = va
+                    mask[yy, xx] = mr
+
+
+@_njit(cache=False)
+def _jit_fpos(x, y):
+    return x % y
+
+
+@_njit(cache=False)
+def _jit_finish_idle(comp, edgeG, glowG, my, mx, eyc, exc,
+                      gx0c, gx1c, gy0c, gy1c, gfx, gfy,
+                      scene_rgb, dispAvg, sc, disR, disG, disB, has_dis,
+                      by0, by1, bx0, bx1, static_map,
+                      fill_c, edge_c, glow_c, spark_c,
+                      out, mask, DX, H, W, Hr, Wr):
+    """空闲态一条龙：取样描边/光晕 + 底图位移填充 + 火花 overlay + 合成 + 打包放大。
+
+    逐像素循环一次写完，避免 numpy 十几轮整幅临时数组和两次 4x4 广播放大。"""
+    for y in range(Hr):
+        yy0 = y * DX
+        yy1 = yy0 + DX
+        if yy1 > H:
+            yy1 = H
+        gy = gy0c[y]
+        gy1 = gy1c[y]
+        fy = gfy[y, 0]
+        for x in range(Wr):
+            cF = comp[my[y], mx[x]]
+            eF = edgeG[eyc[y], exc[x]] * 0.8
+            fx = gfx[0, x]
+            g00 = glowG[gy, gx0c[x]]
+            g01 = glowG[gy, gx1c[x]]
+            g10 = glowG[gy1, gx0c[x]]
+            g11 = glowG[gy1, gx1c[x]]
+            gl = ((g00 * (1.0 - fx) + g01 * fx) * (1.0 - fy)
+                  + (g10 * (1.0 - fx) + g11 * fx) * fy)
+            ab = 1.0 - (eF + cF)
+            if ab < 0.0:
+                ab = 0.0
+            elif ab > 1.0:
+                ab = 1.0
+            gl = gl * ab * 1.25
+            al = cF * 0.667 + eF + gl
+            if al < 0.0:
+                al = 0.0
+            elif al > 1.0:
+                al = 1.0
+            one_a = 1.0 - al
+
+            sr = scene_rgb[y, x, 0]
+            sg = scene_rgb[y, x, 1]
+            sb = scene_rgb[y, x, 2]
+            fb = dispAvg[y, x] * 0.411
+            # 没有火花时 sparkVec=0：官方 overlay(scene, 0) 会把暗部压成 0、亮部抬到 2s-1，
+            # 并不是 scene 本身。之前只在有火花处算 processed，导致桌面暗/中亮底色整片透出来，
+            # 按住乘亮后就成了蓝绿彩噪。
+            oR = 2.0 * sr - 1.0
+            oR = 0.0 if oR < 0.0 else (1.0 if oR > 1.0 else oR)
+            oG = 2.0 * sg - 1.0
+            oG = 0.0 if oG < 0.0 else (1.0 if oG > 1.0 else oG)
+            oB = 2.0 * sb - 1.0
+            oB = 0.0 if oB < 0.0 else (1.0 if oB > 1.0 else oB)
+            fR = (fill_c[0] - fb) * 0.33333334 + 0.6666667 * oR
+            fG = (fill_c[1] - fb) * 0.33333334 + 0.6666667 * oG
+            fB = (fill_c[2] - fb) * 0.33333334 + 0.6666667 * oB
+
+            scv = sc[y, x]
+            if scv > 1e-7 and cF > 0.0001:
+                hi = sr
+                if sg > hi:
+                    hi = sg
+                if sb > hi:
+                    hi = sb
+                lo = sr
+                if sg < lo:
+                    lo = sg
+                if sb < lo:
+                    lo = sb
+                ddv = hi - lo
+                denom = ddv if ddv > 1e-10 else 1.0
+                if hi == sr:
+                    h0 = _jit_fpos((sg - sb) / denom, 6.0)
+                elif hi == sg:
+                    h0 = (sb - sr) / denom + 2.0
+                else:
+                    h0 = (sr - sg) / denom + 4.0
+                if ddv > 1e-10:
+                    h0 = _jit_fpos(h0 / 6.0, 1.0)
+                else:
+                    h0 = 0.0
+                if hi > 1e-10:
+                    s0 = ddv / hi
+                else:
+                    s0 = 0.0
+                svr = scv * spark_c[0]
+                svg = scv * spark_c[1]
+                svb = scv * spark_c[2]
+                hh = _jit_fpos(h0 + 0.2 * svr, 1.0)
+                ss = s0 + 0.2 * svg
+                vv = hi + 0.2 * svb
+                pR = abs(_jit_fpos(hh, 1.0) * 6.0 - 3.0) - 1.0
+                if pR < 0.0:
+                    pR = 0.0
+                elif pR > 1.0:
+                    pR = 1.0
+                pG = abs(_jit_fpos(hh + 0.6666667, 1.0) * 6.0 - 3.0) - 1.0
+                if pG < 0.0:
+                    pG = 0.0
+                elif pG > 1.0:
+                    pG = 1.0
+                pB = abs(_jit_fpos(hh + 0.3333333, 1.0) * 6.0 - 3.0) - 1.0
+                if pB < 0.0:
+                    pB = 0.0
+                elif pB > 1.0:
+                    pB = 1.0
+                shR = vv * (1.0 + ss * (pR - 1.0))
+                shG = vv * (1.0 + ss * (pG - 1.0))
+                shB = vv * (1.0 + ss * (pB - 1.0))
+                # overlay
+                pr = 2.0 * shR * svr if shR < 0.5 else 1.0 - 2.0 * (1.0 - shR) * (1.0 - svr)
+                if pr < 0.0:
+                    pr = 0.0
+                elif pr > 1.0:
+                    pr = 1.0
+                pg = 2.0 * shG * svg if shG < 0.5 else 1.0 - 2.0 * (1.0 - shG) * (1.0 - svg)
+                if pg < 0.0:
+                    pg = 0.0
+                elif pg > 1.0:
+                    pg = 1.0
+                pb = 2.0 * shB * svb if shB < 0.5 else 1.0 - 2.0 * (1.0 - shB) * (1.0 - svb)
+                if pb < 0.0:
+                    pb = 0.0
+                elif pb > 1.0:
+                    pb = 1.0
+                fR += 0.6666667 * (pr - oR)
+                fG += 0.6666667 * (pg - oG)
+                fB += 0.6666667 * (pb - oB)
+
+            fR = fR * cF + eF * edge_c[0] + gl * glow_c[0]
+            fG = fG * cF + eF * edge_c[1] + gl * glow_c[1]
+            fB = fB * cF + eF * edge_c[2] + gl * glow_c[2]
+            if has_dis and y >= by0 and y < by1 and x >= bx0 and x < bx1:
+                iy = y - by0
+                ix = x - bx0
+                fR += disR[iy, ix] * one_a
+                fG += disG[iy, ix] * one_a
+                fB += disB[iy, ix] * one_a
+
+            vb = int(fB * 255.0 + 0.5)
+            if vb < 0:
+                vb = 0
+            elif vb > 255:
+                vb = 255
+            vg = int(fG * 255.0 + 0.5)
+            if vg < 0:
+                vg = 0
+            elif vg > 255:
+                vg = 255
+            vr = int(fR * 255.0 + 0.5)
+            if vr < 0:
+                vr = 0
+            elif vr > 255:
+                vr = 255
+            va = int(al * 255.0 + 0.5)
+            if va < 0:
+                va = 0
+            elif va > 255:
+                va = 255
+            mr = 1 if (cF > 0.5 or eF > 0.5 or static_map[y, x]) else 0
+            xx0 = x * DX
+            xx1 = xx0 + DX
+            if xx1 > W:
+                xx1 = W
+            for yy in range(yy0, yy1):
+                for xx in range(xx0, xx1):
+                    out[yy, xx, 0] = vb
+                    out[yy, xx, 1] = vg
+                    out[yy, xx, 2] = vr
+                    out[yy, xx, 3] = va
+                    mask[yy, xx] = mr
+
+
+class Field:
+    """Faithful NoiseField renderer.  render(t, touch, out) writes premultiplied BGRA."""
+
+    def __init__(self, W, H, sx, sy, SW, SH, body=None, S=None, DX=4):
+        if body is None:
+            body = (0, 0, W, H)
+        BLOCK, FR, FG, POINT = _textures()
+        self.k = 1
+        self.W, self.H, self.SW, self.SH = W, H, SW, SH
+        self.aspect = SW / float(SH)
+        self.body = tuple(body)
+        self.DX = int(DX)
+        self.MW, self.MH = SW // 8, SH // 8
+        self.EW, self.EH = SW // 4, SH // 4
+        self.BLOCK = BLOCK.astype(np.float32) / 255.0
+        self.POINT = POINT.astype(np.float32) / 255.0
+        self.FR = FR.astype(np.float32) / 255.0
+        self.FG = FG.astype(np.float32) / 255.0
+        bx, by, bw, bh = body
+        self.word = _nf_build_mask(SW, SH, (sx + bx, sy + by, sx + bx + bw, sy + by + bh))
+        self.Wr = (W + self.DX - 1) // self.DX
+        self.Hr = (H + self.DX - 1) // self.DX
+        Wr, Hr = self.Wr, self.Hr
+        xs = sx + np.arange(Wr, dtype=np.float32) * self.DX
+        ys = sy + np.arange(Hr, dtype=np.float32) * self.DX
+        pc_u = (xs + 0.5) / SW
+        pc_v = (ys + 0.5) / SH
+        self.pc_u = pc_u[None, :].astype(np.float32)
+        self.pc_v = pc_v[:, None].astype(np.float32)
+        self.mx = np.clip(np.floor(pc_u * self.MW).astype(np.int32), 0, self.MW - 1)
+        self.my = np.clip(np.floor(pc_v * self.MH).astype(np.int32), 0, self.MH - 1)
+        self.ex = np.clip(np.floor(pc_u * self.EW).astype(np.int32), 0, self.EW - 1)
+        self.ey = np.clip(np.floor(pc_v * self.EH).astype(np.int32), 0, self.EH - 1)
+        self.ex0 = max(0, int(self.ex.min()) - 7)
+        self.ex1 = min(self.EW, int(self.ex.max()) + 8)
+        self.ey0 = max(0, int(self.ey.min()) - 7)
+        self.ey1 = min(self.EH, int(self.ey.max()) + 8)
+        self.CW, self.CH = self.ex1 - self.ex0, self.ey1 - self.ey0
+        self.uA = ((np.arange(self.MW) + 0.5) / self.MW)[None, :].astype(np.float32)
+        self.vA = ((np.arange(self.MH) + 0.5) / self.MH)[:, None].astype(np.float32)
+        self.uE = ((np.arange(self.ex0, self.ex1) + 0.5) / self.EW)[None, :].astype(np.float32)
+        self.vE = ((np.arange(self.ey0, self.ey1) + 0.5) / self.EH)[:, None].astype(np.float32)
+        mh, mw = self.word.shape
+        ix = np.clip(np.floor(self.uA * mw).astype(np.int32), 0, mw - 1)
+        iy = np.clip(np.floor(self.vA * mh).astype(np.int32), 0, mh - 1)
+        self.cd_r = ((self.word[iy, ix] >> 2) & 1).astype(np.float32)
+        self.static = (self.cd_r[self.my[:, None], self.mx[None, :]] > 0.5)
+        self.eyc = self.ey - self.ey0
+        self.exc = self.ex - self.ex0
+        # glow linear sampling (config.json effects.filter = linear)
+        gx = pc_u * self.EW - 0.5
+        gy = pc_v * self.EH - 0.5
+        gx0 = np.floor(gx).astype(np.int32)
+        gy0 = np.floor(gy).astype(np.int32)
+        self.gfx = (gx - gx0).astype(np.float32)[None, :]
+        self.gfy = (gy - gy0).astype(np.float32)[:, None]
+        gx0l, gy0l = gx0 - self.ex0, gy0 - self.ey0
+        self.gx0c = np.clip(gx0l, 0, self.CW - 1)
+        self.gx1c = np.clip(gx0l + 1, 0, self.CW - 1)
+        self.gy0c = np.clip(gy0l, 0, self.CH - 1)
+        self.gy1c = np.clip(gy0l + 1, 0, self.CH - 1)
+        syi = np.where(self.static.any(1))[0]
+        sxi = np.where(self.static.any(0))[0]
+        if len(syi):
+            self.by0, self.by1 = int(syi[0]), int(syi[-1]) + 1
+            self.bx0, self.bx1 = int(sxi[0]), int(sxi[-1]) + 1
+        else:
+            self.by0 = self.by1 = self.bx0 = self.bx1 = 0
+        self.static_b = self.static[self.by0:self.by1, self.bx0:self.bx1]
+        self.pcu_b = self.pc_u[:, self.bx0:self.bx1]
+        self.pcv_b = self.pc_v[self.by0:self.by1, :]
+        # work buffers
+        Hr, Wr = Hr, Wr
+        self.edgeC = np.empty((self.CH, self.CW), np.float32)
+        self.glowC = np.empty((self.CH, self.CW), np.float32)
+        self.tmpE = np.empty((self.CH, self.CW), np.float32)
+        self.curG = np.empty((self.CH, self.CW), np.float32)
+        self.maxE = np.empty((self.CH, self.CW), np.float32)
+        self.hbuf = np.empty((self.CH, self.CW), np.float32)
+        self.pbuf = np.empty((Hr, Wr), np.float32)
+        self.compF = np.empty((Hr, Wr), np.float32)
+        self.edgeF = np.empty((Hr, Wr), np.float32)
+        self.glowF = np.empty((Hr, Wr), np.float32)
+        self.alpha = np.empty((Hr, Wr), np.float32)
+        self.mask_r = np.empty((Hr, Wr), np.uint8)
+        self.fR = np.empty((Hr, Wr), np.float32)
+        self.fG = np.empty((Hr, Wr), np.float32)
+        self.fB = np.empty((Hr, Wr), np.float32)
+        self.abuf = np.empty((Hr, Wr), np.float32)
+        self.sbuf = np.empty((Hr, Wr), np.float32)
+        self.rowM = np.empty((Hr, self.MW), np.float32)
+        self.rowE = np.empty((Hr, self.CW), np.float32)
+        self.rowG = np.empty((Hr, self.CW), np.float32)
+        self.small = np.empty((Hr, Wr, 4), np.uint8)
+        self.mask = np.empty((H, W), np.uint8)
+        # numba 快路径用的索引/坐标表（只跟几何有关，初始化时算一次）
+        self.eix = np.clip(np.floor(self.uE[0] * self.MW).astype(np.int32),
+                           0, self.MW - 1)
+        self.eiy = np.clip(np.floor(self.vE[:, 0] * self.MH).astype(np.int32),
+                           0, self.MH - 1)
+        self.eax = np.clip(np.arange(self.ex0, self.ex1) // 2, 0, self.MW - 1).astype(np.int32)
+        self.eay = np.clip(np.arange(self.ey0, self.ey1) // 2, 0, self.MH - 1).astype(np.int32)
+        pcu6 = np.floor(self.pc_u * (SW / 6.0)) * 6.0 + 3.0
+        pcv6 = np.floor(self.pc_v * (SH / 6.0)) * 6.0 + 3.0
+        self.pcu6 = np.broadcast_to(pcu6 / SW, (Hr, Wr)).astype(np.float32).copy()
+        self.pcv6 = np.broadcast_to(pcv6 / SH, (Hr, Wr)).astype(np.float32).copy()
+        self.c_fill = np.array(_NF_C_FILL, np.float32)
+        self.c_edge = np.array(_NF_C_EDGE, np.float32)
+        self.c_glow = np.array(_NF_C_GLOW, np.float32)
+        self.c_spark = np.array(_NF_C_SPARK, np.float32)
+        self.dfill_c = np.array(_NF_C_DISABLED_FILL, np.float32)
+        self.dspark_c = np.array(_NF_C_DISABLED_SPARK, np.float32)
+        self.scene_dummy = np.empty((Hr, Wr, 3), np.float32)
+        self.scene_dummy[:] = _NF_C_SCENE
+        self.dis_dummy = np.zeros((1, 1), np.float32)
+
+    def _nf_axis(self, vals):
+        ix = np.abs(np.floor(vals * 256.0).astype(np.int32)) % 512
+        return np.where(ix >= 256, 511 - ix, ix)
+
+    def _tex_mirror(self, tex, uu, vv):
+        n = tex.shape[0]
+        ix = np.abs(np.floor(uu * n).astype(np.int32)) % (2 * n)
+        ix = np.where(ix >= n, 2 * n - 1 - ix, ix)
+        iy = np.abs(np.floor(vv * n).astype(np.int32)) % (2 * n)
+        iy = np.where(iy >= n, 2 * n - 1 - iy, iy)
+        return tex[iy, ix]
+
+    def _nf_texture_block(self, uu, vv):
+        # BlockNoise 256x256, mirror, nearest
+        return self._tex_mirror(self.BLOCK, uu, vv)
+
+    def _nf_hover_at(self, uu, vv, tu, tv, hs):
+        dx = (uu - tu) * self.aspect
+        dy = vv - tv
+        d = np.sqrt(dx * dx + dy * dy)
+        r = max(_NF_T_RADIUS * hs, 0.0001)
+        x = np.clip(d / r, 0.0, 1.0)
+        fade = 1.0 - (x * x * (3.0 - 2.0 * x))
+        return fade * hs
+
+    def _touch_effects(self, t, touch):
+        """Add nfTouchShine (while pressed) / nfTouchEffect overlay to fR/G/B.
+        Touch fields are low-frequency overlays; they are evaluated on a 4px
+        physical grid and nearest-expanded back to the 2px render grid (official
+        shader evaluates per pixel; visually identical at this softness)."""
+        tu, tv_gl, hs, pressing = touch
+        if hs <= 0.0001:
+            return
+        Wr, Hr = self.Wr, self.Hr
+        DX = self.DX
+        # touch fields live on an 8px physical grid (soft overlays; keeps press cost low)
+        ts = max(1, 8 // DX)
+        if not hasattr(self, '_tu_1d') or getattr(self, '_tstep', None) != ts:
+            self._tstep = ts
+            self._tu_1d = self.pc_u[:, ::ts].copy()
+            self._tv_1d = (1.0 - self.pc_v[::ts, :]).copy()
+            self._tx_0 = float(self.pc_u[0, 0]) * self.SW - 0.5
+            self._ty_0 = float(self.pc_v[0, 0]) * self.SH - 0.5
+        pu = self._tu_1d
+        pv = self._tv_1d
+        Ws, Hs = pu.shape[1], pv.shape[0]
         if pressing:
-            self._shine(t, cxh, cyh, o)       # 乘亮：全窗口，块状近似。先乘亮再加 Overlay，与原式同序
-        self._hover(t, cxh, cyh, hs, o)       # hover 膜 / 细胞 SDF / Overlay：只算局部矩形，精确
+            du = self._last_du_sub
+            dv = self._last_dv_sub
+            px = (pu + du * 0.15) * self.aspect
+            py_td = (1.0 - pv) + dv * 0.15
+            cx = tu * self.aspect
+            cy_td = 1.0 - tv_gl
+            e = np.sqrt((px - cx) ** 2 + (py_td - cy_td) ** 2)
+            k = np.maximum(_NF_T_POS_SDF_SM - np.abs(1.0 - e), 0.0) / _NF_T_POS_SDF_SM
+            k = k * k * _NF_T_POS_SDF_SM
+            d = np.minimum(1.0, e) - 0.25 * k
+            x = np.clip((d - _NF_T_POS_R) / (-_NF_T_POS_R), 0.0, 1.0)
+            x = x * x * (3.0 - 2.0 * x)
+            x = np.power(np.maximum(x, 1e-6), _NF_T_POS_FALLOFF)
+            strength = (_NF_T_LOW + (1.0 - _NF_T_LOW) * (0.5 + 0.5 * math.sin(t * _NF_T_POS_SPEED))) * _NF_T_BRIGHT
+            shine_s = x * strength
+            shine = np.repeat(np.repeat(shine_s, ts, axis=0), ts, axis=1)[:Hr, :Wr]
+            self.fR *= (1.0 + shine)
+            self.fG *= (1.0 + shine)
+            self.fB *= (1.0 + shine)
+        margin = _NF_T_RADIUS * hs * self.SH + 6.0
+        x_td = tu * self.SW
+        y_td = (1.0 - tv_gl) * self.SH
+        tstep_px = DX * ts
+        j0 = max(0, int(math.floor((x_td - margin - self._tx_0) / tstep_px)))
+        j1 = min(Ws, int(math.ceil((x_td + margin - self._tx_0) / tstep_px)) + 1)
+        i0 = max(0, int(math.floor((y_td - margin - self._ty_0) / tstep_px)))
+        i1 = min(Hs, int(math.ceil((y_td + margin - self._ty_0) / tstep_px)) + 1)
+        if j1 <= j0 or i1 <= i0:
+            return
+        cu = pu[:, j0:j1]
+        cv = pv[i0:i1, :]
+        tt = (t / 20.0) * _NF_T_DISP_SPEED
+        tuv_u = cu * 0.55
+        tuv_v = cv * 0.30
+        dx = _NF_SQ2; dy = _NF_SQ2
+        def pc8(uu, vv):
+            qu = (np.floor(uu * self.SW / 8.0) * 8.0 + 4.0) / self.SW
+            qv = (np.floor(vv * self.SH / 8.0) * 8.0 + 4.0) / self.SH
+            return qu, qv
+        qu, qv = pc8(tuv_u + dx * tt, tuv_v + dy * tt)
+        a = self._nf_texture_block(qu, qv)
+        qu, qv = pc8(tuv_u - dy * tt, tuv_v + dx * tt)
+        b = self._nf_texture_block(qu, qv)
+        disp_u = dx * (a - 0.5) - dy * (b - 0.5)
+        disp_v = dy * (a - 0.5) + dx * (b - 0.5)
+        hv = self._nf_hover_at(cu + disp_u * _NF_T_DISP_STRENGTH, cv + disp_v * _NF_T_DISP_STRENGTH, tu, tv_gl, hs)
+        gate = _nf_smooth((hv - (0.48 - 1.0)) / 2.0)
+        core = _nf_smooth(hv)
+        fx, fy = _nf_flow(t)
+        mu = cu * _NF_T_FD_ST[0] + fx * _NF_T_FD_EVO
+        mv = cv * _NF_T_FD_ST[1] + fy * _NF_T_FD_EVO
+        ix = self._nf_axis(mu)
+        iy = self._nf_axis(mv)
+        fd_u = self.FR[iy, ix] * 2.0 - 1.0
+        fd_v = self.FG[iy, ix] * 2.0 - 1.0
+        cell_px = max(self.SH * _NF_T_CELL, 1e-5)
+        cell_u = cu * self.SW / cell_px + fd_u
+        cell_v = cv * self.SH / cell_px + fd_v
+        cell_x = np.floor(cell_u)
+        cell_y = np.floor(cell_v)
+        f_x = cell_u - cell_x
+        f_y = cell_v - cell_y
+        anim = t * _NF_T_MOVE
+        tick = math.floor(anim)
+        aw = anim - tick
+        aw = aw * aw * (3.0 - 2.0 * aw)
+        kx = cell_x + tick
+        ky = cell_y + tick
+        s0x = _nf_hash(kx, ky)
+        s0y = _nf_hash(kx + 17.1700001, ky + 17.1700001)
+        s1x = _nf_hash(kx + 1.0, ky + 1.0)
+        s1y = _nf_hash(kx + 18.1700001, ky + 18.1700001)
+        mx_ = s0x + (s1x - s0x) * aw
+        my_ = s0y + (s1y - s0y) * aw
+        dd = np.sqrt((f_x - mx_) ** 2 + (f_y - my_) ** 2)
+        sdf = _nf_smooth((dd - _NF_T_OFF) / _NF_T_SM)
+        nt = _NF_C_TOUCH[None, None, :]
+        cc = np.clip(sdf[:, :, None] * (1.0 + nt), 0.0, 1.0)
+        nvec = gate[:, :, None] * cc
+        gvec = core[:, :, None] * nt
+        low = 2.0 * nvec * gvec
+        high = 1.0 - 2.0 * (1.0 - nvec) * (1.0 - gvec)
+        ov = np.clip(np.where(nvec >= 0.5, high, low), 0.0, 1.0)
+        eff = (ov + 0.5 * gvec) * _NF_T_HOVER
+        base_hv = self._nf_hover_at(cu, cv, tu, tv_gl, hs)
+        eff = eff * (base_hv > 0.0001)[:, :, None]
+        si0, si1 = i0 * ts, min(Hr, i1 * ts)
+        sj0, sj1 = j0 * ts, min(Wr, j1 * ts)
+        sl = (slice(si0, si1), slice(sj0, sj1))
+        eh, ew = si1 - si0, sj1 - sj0
+        if ts == 1:
+            eff_up = eff
+        elif eh == eff.shape[0] * ts and ew == eff.shape[1] * ts and (ts & (ts - 1)) == 0:
+            eff_up = eff
+            for _ in range(ts.bit_length() - 1):
+                eff_up = _nf_up2(eff_up, 1)
+                eff_up = _nf_up2(eff_up, 0)
+        else:
+            eff_up = np.repeat(np.repeat(eff, ts, axis=0), ts, axis=1)
+        self.fR[sl] += eff_up[:eh, :ew, 0]
+        self.fG[sl] += eff_up[:eh, :ew, 1]
+        self.fB[sl] += eff_up[:eh, :ew, 2]
 
-    def _rect(self, cxh, cyh, hx, hy):
-        """以触点为中心、±(hx, hy)（屏高单位）的矩形覆盖到的半分辨率像素下标 (i0, i1, j0, j1)。
-        各多留 1 个像素的余量，并裁到画面内。XH 随列递增，YH 随行递减。"""
-        d, x0, y0 = self._dX, float(self.XH[0]), float(self.YH[0])
-        i0 = int(math.floor((cxh - hx - x0) / d)) - 1
-        i1 = int(math.ceil((cxh + hx - x0) / d)) + 2
-        j0 = int(math.floor((y0 - cyh - hy) / d)) - 1
-        j1 = int(math.ceil((y0 - cyh + hy) / d)) + 2
-        return max(0, i0), min(self.Wp, i1), max(0, j0), min(self.Hp, j1)
+    def render(self, t, touch, out, scene=None):
+        W, H, SW, SH, MW, MH, DX = self.W, self.H, self.SW, self.SH, self.MW, self.MH, self.DX
+        Wr, Hr = self.Wr, self.Hr
+        # ---- active comp (MW, MH) ----
+        comp = _jit_active_comp(self.word, self.BLOCK, self.uA, self.vA, t)
+        # ---- edge + glow on window effect crop ----
+        edgeC, glowC = _jit_edge_glow(comp, self.eix, self.eiy, self.eax, self.eay)
+        if touch is not None:
+            self.edgeC[:] = edgeC
+            self.glowC[:] = glowC
+        # ---- gather to render grid（只有按住触摸时走通用 numpy 合成路径；空闲走 JIT 一条龙） ----
+        if touch is not None:
+            compF, edgeF, glowF = self.compF, self.edgeF, self.glowF
+            np.take(comp, self.my, axis=0, out=self.rowM)
+            np.take(self.rowM, self.mx, axis=1, out=compF)
+            np.take(self.edgeC, self.eyc, axis=0, out=self.rowE)
+            np.take(self.rowE, self.exc, axis=1, out=edgeF)
+            gC = self.glowC
+            fxw, fyw = self.gfx, self.gfy
+            g00 = gC[self.gy0c[:, None], self.gx0c[None, :]]
+            g01 = gC[self.gy0c[:, None], self.gx1c[None, :]]
+            g10 = gC[self.gy1c[:, None], self.gx0c[None, :]]
+            g11 = gC[self.gy1c[:, None], self.gx1c[None, :]]
+            glowF[:] = (g00 * (1.0 - fxw) + g01 * fxw) * (1.0 - fyw) + (g10 * (1.0 - fxw) + g11 * fxw) * fyw
+        # ---- disabled layer on static bbox ----
+        has_dis = self.by1 > self.by0
+        if has_dis:
+            disR, disG, disB = _jit_disabled(
+                self.BLOCK, self.POINT, self.pcu_b, self.pcv_b, self.static_b,
+                self.dfill_c, self.dspark_c, t)
+        else:
+            disR = disG = disB = self.dis_dummy
+        ready_main = 0.0  # 关闭 6Hz ready 脉冲，避免整块闪烁
+        # ---- main fill: 官方 sceneColorRT 采样 + 位移 + HSV 火花 + overlay ----
+        tt = (t / 20.0) * SCENE_DISP_SPEED
+        du_d, dv_d, dispAvg, sc = _jit_disp_spark(
+            self.BLOCK, self.POINT, self.pc_u, self.pc_v, SW, SH, tt)
+        ts = max(1, 8 // DX)
+        self._last_du_sub = du_d[::ts, ::ts].copy()
+        self._last_dv_sub = dv_d[::ts, ::ts].copy()
+        if touch is None:
+            if scene is None:
+                scene_rgb = self.scene_dummy
+            else:
+                scene_rgb = _jit_scene_sample(scene, self.pcu6, self.pcv6,
+                                              du_d, dv_d, SCENE_DISP_STRENGTH)
+            _jit_finish_idle(comp, edgeC, glowC, self.my, self.mx,
+                             self.eyc, self.exc,
+                             self.gx0c, self.gx1c, self.gy0c, self.gy1c,
+                             self.gfx, self.gfy, scene_rgb, dispAvg, sc,
+                             disR, disG, disB, has_dis,
+                             self.by0, self.by1, self.bx0, self.bx1, self.static,
+                             self.c_fill, self.c_edge, self.c_glow, self.c_spark,
+                             out, self.mask, DX, H, W, Hr, Wr)
+            return out
+        fR, fG, fB = self.fR, self.fG, self.fB
+        fb = dispAvg * 0.411
+        np.subtract(_NF_C_FILL[0], fb, out=fR); fR *= 0.33333334
+        np.subtract(_NF_C_FILL[1], fb, out=fG); fG *= 0.33333334
+        np.subtract(_NF_C_FILL[2], fb, out=fB); fB *= 0.33333334
 
-    def _hover(self, t, cxh, cyh, hs, o):
-        """hover 膜 + 细胞网格 SDF + 逐通道 Overlay，只在触点周围的局部矩形里算，结果写回 o。
+        # 官方 main.glsl：sceneUV = pixelCenter(uv, 6) + disp * activeDisplaceStrength
+        if scene is None:
+            scene_rgb = np.broadcast_to(_NF_C_SCENE, (Hr, Wr, 3))
+        else:
+            scene_rgb = _jit_scene_sample(scene, self.pcu6, self.pcv6,
+                                          du_d, dv_d, SCENE_DISP_STRENGTH)
 
-        矩形外这三项恒为 0：位移后的膜最远到 r + |位移|，SDF 层另被未位移的膜裁住。所以只算矩形与
-        全画面的算法逐位相同。坐标偏移、位移块下标都是一维算好再广播；全程用预分配的工作区。"""
-        r = max(T_RADIUS * hs, 1e-4)
-        jit = T_DISP_STRENGTH * _SQ2H                      # 位移上限（屏高单位，v 方向；u 方向再乘宽高比）
-        i0, i1, j0, j1 = self._rect(cxh, cyh, r + jit * self.aspect, r + jit)
-        if i0 >= i1 or j0 >= j1:
-            return                                         # 矩形整个在窗口外
-        nw, nh = i1 - i0, j1 - j0
-        W, ne = self._w, nh * nw                             # 工作区：一维池的前 n 个元素，(nh, nw) 整块连续
-        DX, DY, T1, G, C, QX, QY, NR, TG, LO, HI = (a[:ne].reshape(nh, nw) for a in W[:11])
-        one, zero = self._one_h[:ne].reshape(nh, nw), self._zero_h[:ne].reshape(nh, nw)   # 钳位用的等值数组
+        # 基底填充 = 0.333 * fillBase + 0.667 * overlay(scene, 0)；
+        # 没火花时 sparkVec=0，overlay(scene,0) 把 <0.5 的通道压 0、>=0.5 抬成 2s-1，不是 scene 本身。
+        oR = np.maximum(2.0 * scene_rgb[..., 0] - 1.0, 0.0)
+        oG = np.maximum(2.0 * scene_rgb[..., 1] - 1.0, 0.0)
+        oB = np.maximum(2.0 * scene_rgb[..., 2] - 1.0, 0.0)
+        fR += 0.6666667 * oR
+        fG += 0.6666667 * oG
+        fB += 0.6666667 * oB
 
-        # a) 位移后的 hover 膜：8px 块的 BlockNoise 位移，按块展开到矩形
-        cb, rb = self._b8x[i0:i1], self._b8y[j0:j1]
-        bx0, by0 = int(cb[0]), int(rb[0])
-        dx, dy = self._disp(t, T_DISP_PX, T_DISP_ST, T_DISP_SPEED, T_DISP_STRENGTH,
-                            bx0, int(cb[-1]) - bx0 + 1, by0, int(rb[-1]) - by0 + 1, self._ds)
-        nby = dy.shape[0]
-        cx, ry = self._cx[:nw], self._ry[:nh]
-        np.subtract(cb, bx0, out=cx)                      # 每列 / 每行所在的块（相对下标）
-        np.subtract(rb, by0, out=ry)
-        ta, tb = W[11][:nby * nw].reshape(nby, nw), W[12][:nby * nw].reshape(nby, nw)
-        np.take(dx, cx, axis=1, out=ta, mode="wrap")
-        np.take(dy, cx, axis=1, out=tb, mode="wrap")
-        np.take(ta, ry, axis=0, out=DX, mode="wrap")
-        np.take(tb, ry, axis=0, out=DY, mode="wrap")
-        ax, ay = self._ax[0, :nw], self._ay[0, :nh]        # 触点偏移（屏高单位）
-        np.subtract(self.XH[i0:i1], cxh, out=ax)
-        np.subtract(self.YH[j0:j1], cyh, out=ay)
-        np.multiply(DX, np.float32(self.aspect), out=DX)
-        np.add(DX, ax, out=DX)                            # ex = dx·aspect + ax
-        np.add(DY, ay[:, None], out=DY)                   # ey = dy + ay
-        np.multiply(DX, DX, out=DX)
-        np.multiply(DY, DY, out=DY)
-        np.add(DX, DY, out=DX)
-        np.sqrt(DX, out=DX)
-        np.divide(DX, np.float32(r), out=DX)
-        np.subtract(1.0, DX, out=DX)
-        np.maximum(DX, zero, out=DX)
-        np.minimum(DX, one, out=DX)                       # x = 1 − dist / r，钳到 [0, 1]
-        np.multiply(DX, DX, out=DY)
-        np.multiply(DX, 2.0, out=T1)
-        np.subtract(3.0, T1, out=T1)
-        np.multiply(DY, T1, out=DY)
-        np.multiply(DY, np.float32(hs), out=DY)           # h1 = smoothstep(x) × hover
-        np.add(DY, 0.52, out=G)
-        np.multiply(G, 0.5, out=G)
-        np.multiply(G, 2.0, out=T1)
-        np.subtract(3.0, T1, out=T1)
-        np.multiply(G, G, out=G)
-        np.multiply(G, T1, out=G)                         # gate = smoothstep((h1 + 0.52) / 2)
-        np.multiply(DY, DY, out=C)
-        np.multiply(DY, 2.0, out=T1)
-        np.subtract(3.0, T1, out=T1)
-        np.multiply(C, T1, out=C)                         # core = smoothstep(h1)
-        lim = self._region_frac(hs) * r
-        REG, REG2 = self._mb1[:ne].reshape(nh, nw), self._mb2[:ne].reshape(nh, nw)
-        E = QX
-        np.add(np.multiply(ax, ax, out=self._ax[1, :nw]),
-               np.multiply(ay, ay, out=self._ay[1, :nh])[:, None], out=E)
-        np.less(E, lim * lim, out=REG)                    # 未位移的 hover > 0.0001 的范围
-
-        # b) 细胞网格 SDF（格坐标被 FD_Noise 位移；下标对行列可分离，只算矩形里的）
-        fl = _flow(t)
-        fxi = _m256(self.FX[i0:i1] + fl[0] * FD_EVO * 256.0)
-        fyi = _m256(self.FY[j0:j1] + fl[1] * FD_EVO * 256.0)
-        IDX = self._idx[:ne].reshape(nh, nw)
-        np.multiply(fyi[:, None], 256, out=IDX[:, :1])
-        np.add(IDX[:, :1], fxi, out=IDX)
-        A, B = DX, DY                                     # x / h1 用完了，借来放格坐标 cx / cy
-        np.take(self._FDr, IDX, out=A, mode="wrap")
-        np.add(A, self.BXc[0, i0:i1], out=A)
-        np.take(self._FDg, IDX, out=B, mode="wrap")
-        np.add(B, self.BYc[j0:j1], out=B)                 # (nh, 1)，按行广播
-        IX, IY = self._ix[:ne].reshape(nh, nw), self._iy[:ne].reshape(nh, nw)
-        np.copyto(IX, A, casting="unsafe")                # astype(np.int32)
-        np.copyto(IY, B, casting="unsafe")
-        np.subtract(A, IX, out=A)                         # fx, fy
-        np.subtract(B, IY, out=B)
-        sd_x, sd_y = self._seeds(t)
-        SI = self._si[:ne].reshape(nh, nw)
-        np.multiply(IY, self.NCX, out=SI)
-        np.add(SI, IX, out=SI)
-        np.add(SI, self._offs, out=SI)
-        np.maximum(SI, self._si_zero[:ne].reshape(nh, nw), out=SI)
-        np.minimum(SI, self._si_max[:ne].reshape(nh, nw), out=SI)
-        np.take(sd_x.reshape(-1), SI, out=QX, mode="clip")
-        np.subtract(A, QX, out=QX)                        # qx = fx − 圆心
-        np.take(sd_y.reshape(-1), SI, out=QY, mode="clip")
-        np.subtract(B, QY, out=QY)
-        np.multiply(QX, QX, out=QX)
-        np.multiply(QY, QY, out=QY)
-        np.add(QX, QY, out=QX)
-        np.sqrt(QX, out=QX)
-        np.subtract(QX, SDF_OFF, out=QX)
-        np.divide(QX, SDF_SM, out=QX)
-        np.maximum(QX, zero, out=QX)
-        np.minimum(QX, one, out=QX)
-        sdf = np.multiply(QX, QX, out=A)
-        np.multiply(QX, 2.0, out=QY)
-        np.subtract(3.0, QY, out=QY)
-        np.multiply(sdf, QY, out=sdf)
-
-        # c) 逐通道 Overlay（Unlit_ActiveBlock）：n = gate·(2s, s, s)，g = core·(1,0,0)
-        n = np.multiply(sdf, G, out=G)                    # sdf × gate
-        np.multiply(n, REG, out=n)                        # 裁在未位移的 hover 膜内
-        np.multiply(n, 2.0, out=NR)
-        np.minimum(NR, one, out=NR)
-        np.greater_equal(n, 0.5, out=REG)
-        np.multiply(n, REG, out=TG)                       # overlay 的 G/B 分量：n × (n ≥ 0.5)
-        np.multiply(NR, C, out=LO)
-        np.multiply(LO, 2.0, out=LO)                      # n < 0.5：2ng
-        np.subtract(1.0, NR, out=HI)
-        np.subtract(1.0, C, out=A)
-        np.multiply(HI, A, out=HI)
-        np.multiply(HI, -2.0, out=HI)
-        np.add(HI, 1.0, out=HI)                           # n ≥ 0.5：1 − 2(1−n)(1−g)
-        # tr = n ≥ 0.5 ? hi : lo：用 0/1 掩码相乘再相加来选。非负数乘 {0, 1} 再相加是精确的，
-        # 与 np.where 逐位相同，而且不像 np.where 那样每帧分配一块矩形大小的数组
-        np.greater_equal(NR, 0.5, out=REG)
-        np.less(NR, 0.5, out=REG2)
-        np.multiply(HI, REG, out=HI)
-        np.multiply(LO, REG2, out=LO)
-        np.add(HI, LO, out=LO)                            # tr
-        np.multiply(C, 0.5, out=A)
-        np.add(LO, A, out=LO)                             # tr += core × 0.5
-        c = np.float32(T_HOVER / 255.0)
-        np.multiply(LO, c, out=LO)                        # st[0]
-        np.multiply(TG, c, out=TG)                        # st[1]
-
-        # d) 写回：半分辨率 → 渲染分辨率（横向、竖向各 ×2 最近邻），只碰矩形对应的那块像素
-        y0, y1, x0, x1 = 2 * j0, 2 * j1, 2 * i0, 2 * i1
-        ar = self._ar[:4 * ne].reshape(2 * nh, 2 * nw)
-        np.multiply(o[3][y0:y1, x0:x1], np.float32(1.0 / 255.0), out=ar)
-        h2, tmp = self._h2[:2 * ne], self._t3[:4 * ne].reshape(nh, 2, 2 * nw)
-        for st, planes in ((LO, o[0:1]), (TG, o[1:3])):
-            h2[0::2] = st.ravel()                         # st 的横向 ×2 最近邻放大（一维跨步写）
-            h2[1::2] = st.ravel()
-            np.multiply(h2.reshape(nh, 1, 2 * nw), ar.reshape(nh, 2, 2 * nw), out=tmp)   # up × a
-            for plane in planes:
-                tgt = plane[y0:y1, x0:x1].reshape(nh, 2, 2 * nw)
-                np.add(tgt, tmp, out=tgt)                 # G、B 加的是同一项（up[1] × a）
-
-    def _shine(self, t, cxh, cyh, o):
-        """按住时的乘亮：rgb *= 1 + smoothstep(径向)^0.41 × 脉动，半径 0.5 屏高。只在按住时存在。
-
-        低成本近似——不在全画面逐像素求 sqrt / pow：每个 6px 抖动块在块心求一次（抖动值与逐像素算法
-        用的是同一套块下标和 hash，完全相同；径向衰减在块内取常量），再按块放大（最近邻）。
-        块表只算乘亮圆斑外接框覆盖到的那些块行（圆斑不碰窗口就整段跳过），横向把每行放大到整行宽：
-        圆斑之外的块乘数是 1，这样乘到平面上是整行连续的乘法（numpy 只对连续内存走向量化快路径）。"""
-        q, blk = self._q, SHINE_PX
-        Rpx, J = T_POS_R * self.SH, SHINE_STRENGTH * _SQ2H
-        cxp, cyp = cxh * self.SH, (1.0 - cyh) * self.SH       # 触点的物理像素坐标
-        by0 = max(0, int(math.floor((cyp - Rpx - J * self.SH) / blk)) - self._sby0 - 1)
-        by1 = min(self._snby, int(math.ceil((cyp + Rpx + J * self.SH) / blk)) - self._sby0 + 2)
-        yoff, xoff, Wr, nbx = self._syoff, self._sxoff, self.Wr, self._snbx
-        y0, y1 = max(0, by0 * q - yoff), min(self.Hr, by1 * q - yoff)     # 块网格第 c 行 ↔ 窗口第 c − yoff 行
-        bx0 = int(math.floor((cxp - Rpx - J * self.SW) / blk)) - self._sbx0 - 1
-        bx1 = int(math.ceil((cxp + Rpx + J * self.SW) / blk)) - self._sbx0 + 2
-        if by0 >= by1 or y0 >= y1 or bx1 <= 0 or bx0 >= nbx:
-            return                                         # 圆斑的外接框（按块算，两头各多留 1 块）不碰窗口
-        nby = by1 - by0
-        jx, jy = self._disp(t, blk, SHINE_ST, SHINE_SPEED, SHINE_STRENGTH,
-                            self._sbx0, nbx, self._sby0 + by0, nby, self._ds)
-        m = nby * nbx
-        ex, ey = self._ds[0][:m].reshape(nby, nbx), self._ds[1][:m].reshape(nby, nbx)   # a / b 已经用完
-        ax, ay = self._sh1x, self._sh1y[:nby]                 # 块心相对触点的偏移（屏高单位）
-        np.subtract(self._shx, cxh, out=ax)
-        np.subtract(self._shy[by0:by1], cyh, out=ay)
-        np.multiply(jx, np.float32(self.aspect), out=jx)
-        np.add(jx, ax, out=jx)                              # ex = jx·aspect + ax
-        np.add(jy, ay[:, None], out=jy)                     # ey = jy + ay
-        np.multiply(jx, jx, out=ex)
-        np.multiply(jy, jy, out=ey)
-        np.add(ex, ey, out=ex)
-        np.sqrt(ex, out=ex)
-        np.divide(ex, T_POS_R, out=ex)
-        np.subtract(1.0, ex, out=ex)
-        np.maximum(ex, self._zero_t[:m].reshape(nby, nbx), out=ex)
-        np.minimum(ex, self._one_t[:m].reshape(nby, nbx), out=ex)
-        np.multiply(ex, ex, out=ey)
-        np.multiply(ex, 2.0, out=jy)
-        np.subtract(3.0, jy, out=jy)
-        np.multiply(ey, jy, out=ey)                         # smoothstep(径向)
-        np.power(ey, np.float32(T_POS_FALLOFF), out=ey)     # ^ 0.41
-        strength = (T_LOW + (1.0 - T_LOW) * (0.5 + 0.5 * math.sin(t * T_POS_SPEED))) * T_BRIGHT
-        np.multiply(ey, np.float32(strength), out=ey)
-        np.add(ey, 1.0, out=ey)                             # 每个块的乘数
-        # 按块放大：横向把块表 T 的每一行放大到整行宽 → P（窗口第 x 列属于第 (x + xoff) // q 块），
-        # 竖向按行相位散开 → S（窗口第 y 行属于第 (y + yoff) // q 块行）。都是切片赋值，零分配。
-        T, P = ey, self._shP[:nby]
-        for j in range(q):
-            c = (j - xoff) % q                              # 相位 j 的窗口列：x ≡ c (mod q)
-            cnt = (Wr - c + q - 1) // q
-            P[:, c::q] = T[:, 0 if j >= xoff else 1:][:, :cnt]
-        S = self._shS[:y1 - y0]
-        for i in range(q):
-            ya = y0 + (i - y0 - yoff) % q                   # 这一相位的头一行
-            cnt = (y1 - ya + q - 1) // q
-            b = (ya + yoff - i) // q - by0                  # 它所在的块行（相对 by0）
-            if cnt > 0:
-                S[ya - y0::q] = P[b:b + cnt]
-        for plane in o[:3]:
-            np.multiply(plane[y0:y1], S, out=plane[y0:y1])
+        # 只有 PointNoise 非零的火花像素（约 13%）才需要 rgb2hsv/偏移/hsv2rgb/overlay
+        mm = (sc > 1e-7) & (compF > 0.0001)
+        if np.any(mm):
+            sr = scene_rgb[..., 0][mm]
+            sg = scene_rgb[..., 1][mm]
+            sb = scene_rgb[..., 2][mm]
+            hi = np.maximum(np.maximum(sr, sg), sb)
+            lo = np.minimum(np.minimum(sr, sg), sb)
+            ddv = hi - lo
+            denom = np.where(ddv > 1e-10, ddv, 1.0).astype(np.float32)
+            h_r = ((sg - sb) / denom) % 6.0
+            h_g = (sb - sr) / denom + 2.0
+            h_b = (sr - sg) / denom + 4.0
+            h0 = np.where(hi == sr, h_r, np.where(hi == sg, h_g, h_b))
+            h0 = np.where(ddv > 1e-10, (h0 / 6.0) % 1.0, 0.0).astype(np.float32)
+            s0 = np.where(hi > 1e-10, ddv / np.where(hi > 1e-10, hi, 1.0), 0.0).astype(np.float32)
+            v0 = hi.astype(np.float32)
+            sm = sc[mm]
+            svr = sm * _NF_C_SPARK[0]
+            svg = sm * _NF_C_SPARK[1]
+            svb = sm * _NF_C_SPARK[2]
+            hh = (h0 + 0.2 * svr) % 1.0
+            ss = s0 + 0.2 * svg
+            vv = v0 + 0.2 * svb
+            pR = np.clip(np.abs((hh % 1.0) * 6.0 - 3.0) - 1.0, 0, 1)
+            pG = np.clip(np.abs(((hh + 0.6666667) % 1.0) * 6.0 - 3.0) - 1.0, 0, 1)
+            pB = np.clip(np.abs(((hh + 0.3333333) % 1.0) * 6.0 - 3.0) - 1.0, 0, 1)
+            shR = vv * (1.0 + ss * (pR - 1.0))
+            shG = vv * (1.0 + ss * (pG - 1.0))
+            shB = vv * (1.0 + ss * (pB - 1.0))
+            low = 2.0 * shR * svr
+            high = 1.0 - 2.0 * (1.0 - shR) * (1.0 - svr)
+            pr = np.clip(np.where(shR >= 0.5, high, low), 0, 1)
+            low = 2.0 * shG * svg
+            high = 1.0 - 2.0 * (1.0 - shG) * (1.0 - svg)
+            pg = np.clip(np.where(shG >= 0.5, high, low), 0, 1)
+            low = 2.0 * shB * svb
+            high = 1.0 - 2.0 * (1.0 - shB) * (1.0 - svb)
+            pb = np.clip(np.where(shB >= 0.5, high, low), 0, 1)
+            fR[mm] += 0.6666667 * (pr - oR[mm])
+            fG[mm] += 0.6666667 * (pg - oG[mm])
+            fB[mm] += 0.6666667 * (pb - oB[mm])
+        # ---- combine active layers ----
+        edgeF *= 0.8
+        np.add(edgeF, compF, out=self.abuf)
+        np.subtract(1.0, self.abuf, out=self.abuf)
+        np.clip(self.abuf, 0, 1, out=self.abuf)
+        glowF *= self.abuf
+        glowF *= 1.25
+        al = self.alpha
+        np.multiply(compF, 0.667, out=al)
+        al += edgeF; al += glowF
+        np.clip(al, 0, 1, out=al)
+        one_a = np.subtract(1.0, al, out=self.sbuf)
+        fR *= compF; fG *= compF; fB *= compF
+        fR += edgeF * _NF_C_EDGE[0]; fG += edgeF * _NF_C_EDGE[1]; fB += edgeF * _NF_C_EDGE[2]
+        fR += glowF * _NF_C_GLOW[0]; fG += glowF * _NF_C_GLOW[1]; fB += glowF * _NF_C_GLOW[2]
+        # touch shine (only while pressed) + additive touch overlay
+        if touch is not None:
+            self._touch_effects(t, touch)
+        # ready pulse + disabled additive (and their behind contribution)
+        if self.by1 > self.by0:
+            st = self.static_b
+            sl = (slice(self.by0, self.by1), slice(self.bx0, self.bx1))
+            rm = ready_main * st
+            fR[sl] += rm + (disR + rm) * one_a[sl]
+            fG[sl] += rm + (disG + rm) * one_a[sl]
+            fB[sl] += rm + (disB + rm) * one_a[sl]
+        # ---- pack output (premult BGRA) + 放大到物理像素 + 命中遮罩 ----
+        np.logical_or(compF > 0.5, edgeF > 0.5, out=self.mask_r)
+        self.mask_r |= self.static
+        _jit_pack_expand(fB, fG, fR, al, self.mask_r, out, self.mask,
+                         DX, H, W, Hr, Wr)
+        return out
 
 
 # ============================== Win32 ==============================
@@ -974,6 +1296,7 @@ _EAT = (WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_XBUTTONDO
 LRESULT = ctypes.c_ssize_t
 WNDCALL = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)   # 非 Windows 上只为能 import / 编译检查
 WNDPROC = WNDCALL(LRESULT, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p)
+WNDENUMPROC = WNDCALL(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
 
 
 class BITMAPINFOHEADER(ctypes.Structure):
@@ -1159,12 +1482,33 @@ def _system_dpi():
 
 
 def _resolve_rect(spec, SW, SH, dpi=96):
-    """把 AREAS 里的一项转成屏幕矩形（相对当前显示器左上角，物理像素）。"""
+    """把 AREAS 里的一项转成窗口矩形 + 主体矩形（相对当前显示器左上角，物理像素）。
+
+    官方 NoiseField 的 8px 方块会被位移/描边/辉光推到静态矩形外，窗口必须留出
+    四周的“呼吸边”，否则锯齿边和光晕会被窗口裁掉。返回 8 元组：
+    (窗口 x, y, w, h, 主体 x, y, w, h)，主体坐标相对窗口左上角。
+    """
     if _is_win_icon_spec(spec):
         side = min(SH, _win_icon_side(dpi))
-        return 0, SH - side, side, side          # 屏幕左下角，贴着底边和左边
-    area = spec if isinstance(spec, (list, tuple)) else _parse_area(spec)
-    return _area_px(area, SW, SH)
+        x0, y0, bw, bh = 0, SH - side, side, side
+        pad_l, pad_r, pad_t, pad_b = 0, 44, 28, 0
+    else:
+        area = spec if isinstance(spec, (list, tuple)) else _parse_area(spec)
+        x0, y0, bw, bh = _area_px(area, SW, SH)
+        pad_l, pad_r, pad_t, pad_b = 48, 44, 28, 96
+    # 对齐到 8 的倍数（与 8px 块掩码、4px 效果网格同相），让 2px 内部采样的块边不歪
+    wx0 = max(0, ((x0 - pad_l) // 8) * 8)
+    wy0 = max(0, ((y0 - pad_t) // 8) * 8)
+    wx1 = min(SW, ((x0 + bw + pad_r + 7) // 8) * 8)
+    wy1 = min(SH, ((y0 + bh + pad_b + 7) // 8) * 8)
+    ww = max(8, ((wx1 - wx0) // 8) * 8)
+    wh = max(8, ((wy1 - wy0) // 8) * 8)
+    # 靠屏幕右边/底边被裁时，保持窗口不越界
+    if wx0 + ww > SW:
+        ww = max(8, ((SW - wx0) // 8) * 8)
+    if wy0 + wh > SH:
+        wh = max(8, ((SH - wy0) // 8) * 8)
+    return wx0, wy0, ww, wh, x0 - wx0, y0 - wy0, bw, bh
 
 
 def _setup_win32_protos():
@@ -1210,8 +1554,264 @@ def _setup_win32_protos():
                                        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
     gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     gdi32.DeleteObject.argtypes = gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+    gdi32.BitBlt.restype = ctypes.c_int
+    gdi32.BitBlt.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                             ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
     kernel32.GetModuleHandleW.restype = ctypes.c_void_p
     kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+    user32.EnumWindows.argtypes = [WNDENUMPROC, ctypes.c_void_p]
+    user32.EnumWindows.restype = ctypes.c_int
+    user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+    user32.IsWindowVisible.restype = ctypes.c_int
+    user32.IsIconic.argtypes = [ctypes.c_void_p]
+    user32.IsIconic.restype = ctypes.c_int
+    user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(RECT)]
+    user32.GetWindowRect.restype = ctypes.c_int
+    user32.PrintWindow.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+    user32.PrintWindow.restype = ctypes.c_int
+    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.FindWindowW.restype = ctypes.c_void_p
+    dwmapi = ctypes.windll.dwmapi
+    dwmapi.DwmGetWindowAttribute.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+    dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+
+
+class ScreenScene:
+    """抓桌面底图，生成官方 sceneColorRT 那样的 1/6 低分辨率底图。
+
+    为什么不用 BitBlt 截屏再反解噪域：
+    - 分层窗口会一起被 BitBlt 拍进去；亮底上“噪域 + 桌面”会截到 255，反解时红通道丢失，白底就被算成青色；
+    - 噪域一直在动，截图瞬间和上一帧对不上，按住乘亮时差得更多，残差会逐帧累积成红蓝绿噪块。
+    现在改成后台线程用 PrintWindow 分别抓「壁纸/图标 + 噪域下面的每个可见窗口」，按 Z 序拼成 1/6 底图。
+    PrintWindow 抓的是窗口自己的内容，不会把噪域层拍进去；主线程只取现成快照，不做抓屏也不做反解。
+    """
+
+    def __init__(self, mx, my, sw, sh):
+        self.mx, self.my, self.sw, self.sh = mx, my, sw, sh
+        self.dw = max(1, sw // SCENE_SCALE)
+        self.dh = max(1, sh // SCENE_SCALE)
+        self.cx = (np.arange(self.dw) * SCENE_SCALE + SCENE_SCALE // 2).astype(np.int32)
+        self.cy = (np.arange(self.dh) * SCENE_SCALE + SCENE_SCALE // 2).astype(np.int32)
+        self.gxs = self.mx + self.cx
+        self.gys = self.my + self.cy
+        self.scene = np.zeros((self.dh, self.dw, 3), np.float32)
+        self._last = -1e9
+        self._wall = None
+        self._wall_t = -1e9
+        self._dc = ctypes.windll.user32.GetDC(None)
+        self._bufs = {}
+        self._layers = []
+        self._async = False
+        self._thread = None
+        self._stop = False
+        self._pending_scene = None
+        self._pending_lock = threading.Lock()
+
+    # ---- PrintWindow 抓单个窗口（复用同尺寸 DIB） ----
+    def _print_window(self, hwnd, w, h):
+        gdi32 = ctypes.windll.gdi32
+        user32 = ctypes.windll.user32
+        key = (int(w), int(h))
+        item = self._bufs.get(key)
+        if item is None:
+            if len(self._bufs) >= 8:
+                old = self._bufs.pop(next(iter(self._bufs)))
+                try:
+                    gdi32.DeleteObject(old[1])
+                    gdi32.DeleteDC(old[0])
+                except Exception:
+                    pass
+            bmi = _bmi(w, h)
+            ptr = ctypes.c_void_p()
+            bmp = gdi32.CreateDIBSection(self._dc, ctypes.byref(bmi), 0,
+                                         ctypes.byref(ptr), None, 0)
+            mem = gdi32.CreateCompatibleDC(self._dc) if bmp else None
+            if not bmp or not mem or not ptr.value:
+                raise RuntimeError("PrintWindow 位图建不出来")
+            gdi32.SelectObject(mem, bmp)
+            keep = (ctypes.c_ubyte * (w * h * 4)).from_address(ptr.value)
+            arr = np.frombuffer(keep, np.uint8).reshape(h, w, 4)
+            item = (mem, bmp, keep, arr)
+            self._bufs[key] = item
+        ok = user32.PrintWindow(hwnd, item[0], 2)   # PW_RENDERFULLCONTENT
+        return bool(ok), item[3]
+
+    def _paint(self, out, arr, wx, wy, ww, wh):
+        j0 = int(np.searchsorted(self.gxs, wx, side="left"))
+        j1 = int(np.searchsorted(self.gxs, wx + ww, side="left"))
+        i0 = int(np.searchsorted(self.gys, wy, side="left"))
+        i1 = int(np.searchsorted(self.gys, wy + wh, side="left"))
+        j0, j1 = max(0, j0), min(self.dw, j1)
+        i0, i1 = max(0, i0), min(self.dh, i1)
+        if j1 <= j0 or i1 <= i0:
+            return
+        xs = self.gxs[j0:j1] - wx
+        ys = self.gys[i0:i1] - wy
+        sub = arr[ys[:, None], xs[None, :], :3]
+        out[i0:i1, j0:j1, :] = sub[..., ::-1]
+
+    def _capture_wall(self):
+        user32 = ctypes.windll.user32
+        prog = user32.FindWindowW("Progman", None)
+        if not prog:
+            return None
+        r = RECT()
+        if not user32.GetWindowRect(prog, ctypes.byref(r)):
+            return None
+        ww, wh = int(r.right - r.left), int(r.bottom - r.top)
+        if ww <= 0 or wh <= 0:
+            return None
+        ok, arr = self._print_window(prog, ww, wh)
+        if not ok:
+            return None
+        wall = np.zeros((self.dh, self.dw, 3), np.uint8)
+        self._paint(wall, arr, int(r.left), int(r.top), ww, wh)
+        return wall
+
+    def _need_rect(self):
+        if not self._layers:
+            return None
+        mxp = int(math.ceil(self.sw * _NF_SQ2 * SCENE_DISP_STRENGTH)) + 2 * SCENE_SCALE
+        myp = int(math.ceil(self.sh * _NF_SQ2 * SCENE_DISP_STRENGTH)) + 2 * SCENE_SCALE
+        x0, y0, x1, y1 = self.sw * 2, self.sh * 2, -self.sw, -self.sh
+        for layer in self._layers:
+            if not getattr(layer, "_hwnd", None):
+                continue
+            ax, ay = layer._abs_xy
+            w, h = layer.rect[2], layer.rect[3]
+            x0 = min(x0, ax - mxp); y0 = min(y0, ay - myp)
+            x1 = max(x1, ax + w + mxp); y1 = max(y1, ay + h + myp)
+        if x1 <= x0 or y1 <= y0:
+            return None
+        return x0, y0, x1, y1
+
+    def _build_scene(self):
+        """拼一张当前底图（uint8 RGB → float32 0..1）。"""
+        user32 = ctypes.windll.user32
+        dwmapi = ctypes.windll.dwmapi
+        now = time.perf_counter()
+        if self._wall is None or now - self._wall_t >= 8.0:
+            wall = None
+            try:
+                wall = self._capture_wall()
+            except Exception:
+                wall = None
+            if wall is not None:
+                self._wall = wall
+                self._wall_t = now
+            elif self._wall is None:
+                self._wall = np.zeros((self.dh, self.dw, 3), np.uint8)
+        out = self._wall.copy()
+
+        own = set()
+        for layer in self._layers:
+            h = getattr(layer, "_hwnd", None)
+            if h:
+                own.add(int(h))
+        seq = []
+        @WNDENUMPROC
+        def _cb(h, lp):
+            seq.append(int(h) if h else 0)
+            return True
+        user32.EnumWindows(_cb, 0)
+        last_own = -1
+        for i, h in enumerate(seq):
+            if h in own:
+                last_own = i
+        below = seq[last_own + 1:] if last_own >= 0 else seq
+        need = self._need_rect()
+        prog = user32.FindWindowW("Progman", None)
+        for hwnd in reversed(below):
+            if hwnd == prog:
+                continue
+            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                continue
+            cloaked = ctypes.c_uint(0)
+            hr = dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), 4)
+            if hr == 0 and cloaked.value:
+                continue
+            r = RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+                continue
+            wx, wy = int(r.left), int(r.top)
+            ww, wh = int(r.right - r.left), int(r.bottom - r.top)
+            if ww <= 0 or wh <= 0:
+                continue
+            if need is not None and (wx + ww <= need[0] or wx >= need[2]
+                                     or wy + wh <= need[1] or wy >= need[3]):
+                continue
+            try:
+                ok, arr = self._print_window(hwnd, ww, wh)
+            except Exception:
+                continue
+            if ok:
+                self._paint(out, arr, wx, wy, ww, wh)
+        out = out.astype(np.float32)
+        out *= (1.0 / 255.0)
+        return out
+
+    def start_async(self, layers):
+        if self._async or self._thread is not None:
+            return
+        self._layers = list(layers)
+        self._async = True
+        t = threading.Thread(target=self._worker, daemon=True, name="noise-scene-grab")
+        self._thread = t
+        t.start()
+
+    def _worker(self):
+        while not self._stop:
+            t0 = time.perf_counter()
+            try:
+                sc = self._build_scene()
+                with self._pending_lock:
+                    self._pending_scene = sc
+            except Exception:
+                pass
+            rest = SCENE_REFRESH - (time.perf_counter() - t0)
+            while rest > 0.0 and not self._stop:
+                time.sleep(min(0.02, rest))
+                rest -= 0.02
+
+    def capture(self, now, layers=()):
+        if self._async:
+            with self._pending_lock:
+                sc = self._pending_scene
+                self._pending_scene = None
+            if sc is not None:
+                self.scene = sc
+                self._last = now
+            return self.scene
+        # 首次（窗还没建）同步拼一张干净底图
+        try:
+            self.scene = self._build_scene()
+            self._last = now
+        except Exception:
+            pass
+        return self.scene
+
+    def cleanup(self):
+        self._stop = True
+        t, self._thread = self._thread, None
+        if t is not None:
+            try:
+                t.join(timeout=0.5)
+            except Exception:
+                pass
+        gdi32 = ctypes.windll.gdi32
+        for mem, bmp, keep, arr in list(self._bufs.values()):
+            try:
+                gdi32.DeleteObject(bmp)
+                gdi32.DeleteDC(mem)
+            except Exception:
+                pass
+        self._bufs.clear()
+        dc, self._dc = self._dc, None
+        if dc:
+            try:
+                ctypes.windll.user32.ReleaseDC(None, dc)
+            except Exception:
+                pass
 
 
 class NoiseTouchLayer:
@@ -1219,7 +1819,10 @@ class NoiseTouchLayer:
     PRESS, RELEASE = 1, 2
 
     def __init__(self, mon, rect, scale=1.0, fps=FPS, say=None, app=None):
-        self.mon, self.rect, self.scale, self.fps = mon, rect, scale, max(1, fps)
+        self.mon = mon
+        self.rect = tuple(rect[:4])
+        self.body = tuple(rect[4:8]) if len(rect) >= 8 else (0, 0, self.rect[2], self.rect[3])
+        self.scale, self.fps = 1.0, max(1, fps)
         self.say = say or (lambda m: print(m, flush=True))
         self.app = app
         self.index = 0
@@ -1231,6 +1834,7 @@ class NoiseTouchLayer:
         self.slow = 0
         self._field = None
         self._buf = None
+        self._prev_frame = None
         self._keep = None
         self._mem_dc = None
         self._bmp = None
@@ -1357,7 +1961,7 @@ class NoiseTouchLayer:
         return u.DefWindowProcW(hwnd, msg, wp, lp)
 
     # ---- 建窗 / 显示 / 清理 ----
-    def build(self):
+    def build(self, scene=None):
         """建这一块的置顶透明窗、DIB、Field，先画好第 0 帧但不显示。"""
         user32 = ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
@@ -1407,13 +2011,14 @@ class NoiseTouchLayer:
             self._keep = keep
             self._buf = buf
 
-            field = Field(w, h, x_abs, y_abs, SW, SH, self.scale)
+            field = Field(w, h, x_abs, y_abs, SW, SH, self.body)
             self._field = field
             self.mask = field.mask
             self._pt_dst, self._pt_src, self._pt_size = POINT(x_abs, y_abs), POINT(0, 0), POINT(w, h)
             self._blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
-            field.render(0.0, None, buf)        # 先画一帧再显示，免得出现一帧空白
+            field.render(0.0, None, buf, scene)        # 先画一帧再显示，免得出现一帧空白
             self._present()
+            self._prev_frame = buf.copy()
         except Exception:
             self.cleanup()
             raise
@@ -1430,24 +2035,29 @@ class NoiseTouchLayer:
             self._mem_dc, ctypes.byref(self._pt_src), 0, ctypes.byref(self._blend), ULW_ALPHA)
 
     def set_scale(self, S):
-        """只换渲染分辨率，窗口和位图原样不动；下一次循环会刷新 mask。"""
-        if not self._hwnd or self._buf is None:
-            return
-        w, h = self.rect[2], self.rect[3]
-        SW, SH = self.mon[2], self.mon[3]
-        x_abs, y_abs = self._abs_xy
-        self._field = Field(w, h, x_abs, y_abs, SW, SH, S)
-        self.scale = S
-        self.mask = self._field.mask
+        """新版官方管线固定按物理像素渲染；保留接口兼容旧调用。"""
+        self.scale = 1.0
 
-    def render_frame(self, t):
+    def degrade_resolution(self, dx=8):
+        """帧耗时压不下来时，把 4px 渲染网格换成 8px（少 4 倍计算量）。"""
+        if not self._hwnd or self._field is None or self._field.DX >= dx:
+            return False
+        ax, ay = self._abs_xy
+        _, _, SW, SH = self.mon
+        self._field = Field(self.rect[2], self.rect[3], ax, ay, SW, SH, self.body, DX=dx)
+        self.mask = self._field.mask
+        return True
+
+    def render_frame(self, t, scene=None):
         """刷新触点兜底、渲染一帧并提交；返回 (是否成功, 本帧耗时秒)。"""
         if not self._hwnd or self._field is None or self._buf is None:
             return False, 0.0
         self._poll(t)
         c0 = time.perf_counter()
-        self._field.render(t, self._state(t), self._buf)
+        self._field.render(t, self._state(t), self._buf, scene)
         ok = bool(self._present())
+        if ok and self._prev_frame is not None:
+            self._prev_frame[:] = self._buf
         return ok, time.perf_counter() - c0
 
     def cleanup(self):
@@ -1502,6 +2112,7 @@ class NoiseTouchApp:
         self._quit = False
         self._t0 = 0.0
         self._lowered_30 = False
+        self._lowered_res = False
 
     def request_quit(self):
         self._quit = True
@@ -1515,20 +2126,30 @@ class NoiseTouchApp:
         self._t0 = time.perf_counter()
         for b in self.blocks:
             b._t0 = self._t0
+        scene_grab = None
         try:
+            # 先抓一张还没盖噪域的干净桌面，给第 0 帧做 sceneColorRT 底图
+            if self.blocks:
+                mx, my, sw, sh = self.blocks[0].mon
+                try:
+                    scene_grab = ScreenScene(mx, my, sw, sh)
+                except Exception as e:
+                    self.say("抓屏底图没起来：%r（文字位移先用纯色底）" % (e,))
+            scene0 = scene_grab.capture(0.0, ()) if scene_grab is not None else None
             # 先把所有窗建好（隐藏），再一起显示
             for i, b in enumerate(self.blocks):
                 b.index = i + 1
-                b.build()
+                b.build(scene0)
             for b in self.blocks:
                 b.show()
                 ax, ay = b._abs_xy
-                self.say("噪域层开了：第 %d/%d 块，窗口 %d,%d %d×%d（物理像素，1/%d 渲染分辨率）。"
+                self.say("噪域层开了：第 %d/%d 块，窗口 %d,%d %d×%d（物理像素，官方 NoiseField 管线 + 场景位移）。"
                          "形状内吞点击，形状外 / 矩形外穿透。ESC 全部退出。"
-                         % (b.index, len(self.blocks), ax, ay, b.rect[2], b.rect[3],
-                            int(round(1.0 / b.scale))))
+                         % (b.index, len(self.blocks), ax, ay, b.rect[2], b.rect[3]))
             if len(self.blocks) > 1:
                 self.say("共 %d 块同进程管理，重叠区由最上层那块接点击并出触摸反馈。" % len(self.blocks))
+            if scene_grab is not None:
+                scene_grab.start_async([b for b in self.blocks if b._hwnd])
 
             interval = 1.0 / self.fps
             user32 = ctypes.windll.user32
@@ -1550,28 +2171,41 @@ class NoiseTouchApp:
                     break
                 now = time.perf_counter()
                 t = now - self._t0
+                scene = scene_grab.capture(t, active) if scene_grab is not None else None
                 for b in active:
-                    ok, cost = b.render_frame(t)
+                    ok, cost = b.render_frame(t, scene)
                     if not ok:
                         self._quit = True
                         break
                     if AUTO_DEGRADE:
-                        b.slow = b.slow + 1 if cost > interval * 0.5 else max(0, b.slow - 2)
-                        if b.slow >= 90:
+                        if b._touch is not None:
                             b.slow = 0
-                            if b._field is not None and b._field.k == 1:
-                                b.set_scale(0.5)
-                                self.say("第 %d 块单帧 %.1fms 超预算，降到半分辨率渲染。" % (b.index, cost * 1000.0))
-                            elif not self._lowered_30 and interval < 1.0 / 29.0:
-                                interval = 1.0 / 30.0
-                                self._lowered_30 = True
-                                self.say("还是超预算，整组降到 30fps。")
+                        else:
+                            b.slow = b.slow + 1 if cost > interval * 0.98 else max(0, b.slow - 2)
+                            if b.slow >= 30 and not self._lowered_res:
+                                if any(bb.degrade_resolution(8) for bb in active):
+                                    self._lowered_res = True
+                                    b.slow = 0
+                                    self.say("单帧约 %.1fms 超出 %.0ffps 预算，渲染网格降到 8px（外观基本不变）。"
+                                             % (cost * 1000.0, self.fps))
+                            if b.slow >= 180:
+                                b.slow = 0
+                                if not self._lowered_30 and interval < 1.0 / 29.0:
+                                    interval = 1.0 / 30.0
+                                    self._lowered_30 = True
+                                    self.say("连续单帧约 %.1fms 超预算，整组降到 30fps（外观不降级）。"
+                                             % (cost * 1000.0))
                 rest = interval - (time.perf_counter() - now)
                 if rest > 0.0015:
                     time.sleep(rest - 0.001)
         finally:
             # 不管怎么出来的都收摊，否则会留下关不掉的置顶窗
             self._quit = True
+            if scene_grab is not None:
+                try:
+                    scene_grab.cleanup()
+                except Exception:
+                    pass
             for b in self.blocks:
                 try:
                     b.cleanup()
@@ -1587,8 +2221,10 @@ class NoiseTouchApp:
 def _bench(frames, rects, S, say):
     """不开窗，在 1080p 虚拟屏上跑渲染器测耗时（任何系统都能跑）。"""
     blocks = []
-    for (x, y, w, h) in rects:
-        field = Field(w, h, 0, 0, 1920, 1080, S)
+    for r in rects:
+        x, y, w, h = r[:4]
+        body = tuple(r[4:8]) if len(r) >= 8 else (0, 0, w, h)
+        field = Field(w, h, x, y, 1920, 1080, body)
         out = np.empty((h, w, 4), np.uint8)
         blocks.append((field, out, w, h))
 
@@ -1605,8 +2241,8 @@ def _bench(frames, rects, S, say):
     run(False)                                  # 预热
     a, b = run(False), run(True)
     desc = " + ".join("%dx%d" % (w, h) for _, _, w, h in blocks)
-    say("共 %d 块（%s）渲染分辨率 1/%d：%d 帧平均  空闲 %.2f ms/帧  按住 %.2f ms/帧（不含 UpdateLayeredWindow）"
-        % (len(blocks), desc, int(round(1.0 / S)), frames, a, b))
+    say("共 %d 块（%s）官方 NoiseField 物理像素管线：%d 帧平均  空闲 %.2f ms/帧  按住 %.2f ms/帧（不含 UpdateLayeredWindow）"
+        % (len(blocks), desc, frames, a, b))
 
 
 def main(argv=None):
@@ -1616,7 +2252,7 @@ def main(argv=None):
                          "每写一个多一块；不写就用脚本顶部 AREAS 清单")
     ap.add_argument("--monitor", type=int, default=1, help="放第几块屏（1 起，默认主屏）")
     ap.add_argument("--scale", type=float, default=None,
-                    help="每块渲染分辨率：1 或 0.5；默认 0.5（省内存），超预算自动降")
+                    help="旧参数，保留兼容；官方 NoiseField 管线固定按物理像素渲染，传 0.5 会被忽略")
     ap.add_argument("--fps", type=int, default=FPS)
     ap.add_argument("--bench", type=int, default=0, metavar="N", help="不开窗，跑 N 帧测耗时")
     a = ap.parse_args(argv)
@@ -1636,6 +2272,9 @@ def main(argv=None):
     scale = a.scale if a.scale is not None else DEFAULT_SCALE
     if abs(scale - 1.0) > 1e-6 and abs(scale - 0.5) > 1e-6:
         ap.error("--scale 只能是 1 或 0.5")
+    if abs(scale - 1.0) > 1e-6:
+        print("提示：新版噪域按官方 NoiseField 管线固定物理像素渲染，--scale 参数已忽略。", flush=True)
+        scale = 1.0
 
     if a.bench:
         SW, SH = 1920, 1080
@@ -1656,8 +2295,8 @@ def main(argv=None):
     dpi = _system_dpi()
     rects = [_resolve_rect(ar, SW, SH, dpi=dpi) for ar in specs]
     state = _dpi_state()
-    print("DPI aware：%s（系统 %d DPI）  屏幕 %d：%d×%d  块数 %d  每块渲染分辨率 1/%d"
-          % (state, dpi, i + 1, SW, SH, len(rects), int(round(1.0 / scale))), flush=True)
+    print("DPI aware：%s（系统 %d DPI）  屏幕 %d：%d×%d  块数 %d  官方 NoiseField 物理像素管线"
+          % (state, dpi, i + 1, SW, SH, len(rects)), flush=True)
     if state == "unaware":
         print("注意：进程没能设成 DPI aware，全按逻辑像素跑，系统会再拉伸一次（画面发虚，但命中与画面仍一致）。")
     try:
@@ -1672,6 +2311,69 @@ def main(argv=None):
 # ============================== 内嵌贴图数据 ==============================
 # 官方 NoiseField/tex 的 BlockNoise1.png（R）与 FD_Noise.png（R、G），各 256×256。
 # 逐行差分（Up 预测，模 256）后 zlib，再 base64；_textures() 解回三张 uint8。
+# 官方 PointNoise.png 的 R 通道（128×128），同样逐行差分 + zlib + base64。
+_POINT_B64 = (
+    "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"
+    "dPt/Uc60MQ=="
+)
+
 _TEX_B64 = (
     "eNokvGuvbUt+3lVVo6rG/TLvc621L+ecbrcvDW/4CrxGQsJCAgGJUHCwMLFid8d220677caxE9v4ErDaISiOiVBCbjKIN0h8AIQiBLKJ+/Q5++zL"
     "Wmvex/0+qopnHHaru/dea645x6j6/5/n99SoWt/5r3/z1//uH/3hH/zOb/7qT//kX/rL/9E3vvtrf+t3fuf3fu4/++lv/c1f+cXv/ta3v/WtX/9v"
