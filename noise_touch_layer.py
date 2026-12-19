@@ -106,7 +106,7 @@ PRESS_GROW = 0.10             # 按下后 hover 0→1（秒）
 RELEASE_FADE = 0.10           # 松手后 hover 1→0（秒）
 AUTO_DEGRADE = True           # 超预算自动降级：先降渲染分辨率到 1/2，再降到 30fps
 SCENE_SCALE = 6               # 官方 sceneColorRT：整屏缩到 1/6 再采样
-SCENE_REFRESH = 0.5           # 底图刷新间隔（秒）：PrintWindow 拼一次约 50~100ms，放后台线程按 2Hz 刷，文字移动跟得上也不抢主线程
+SCENE_REFRESH = 0.25          # 底图刷新间隔（秒）：BitBlt 抓一块约 20~40ms，放后台线程 4Hz 刷，文字滚动跟得上也不抢主线程
 SCENE_DISP_STRENGTH = 0.15    # 官方 activeDisplaceStrength：噪域里底层文字/图像被推歪的幅度
 SCENE_DISP_SPEED = 1.5        # 官方 activeDisplaceSpeed
 
@@ -1284,6 +1284,8 @@ class Field:
 
 # ============================== Win32 ==============================
 WS_EX_TOPMOST, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x8, 0x80000, 0x80, 0x8000000
+GWL_EXSTYLE = -20
+WDA_EXCLUDEFROMCAPTURE = 0x11   # 抓屏排除：屏幕抓图看不到本窗，只拍得到下面的真实桌面
 WS_POPUP, SW_SHOWNA, ULW_ALPHA, AC_SRC_OVER, AC_SRC_ALPHA = 0x80000000, 8, 2, 0, 1
 HTCLIENT, HTTRANSPARENT, IDC_ARROW, VK_ESCAPE, VK_LBUTTON = 1, -1, 32512, 0x1B, 0x01
 PM_REMOVE = 1
@@ -1567,205 +1569,122 @@ def _setup_win32_protos():
     user32.IsIconic.restype = ctypes.c_int
     user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(RECT)]
     user32.GetWindowRect.restype = ctypes.c_int
-    user32.PrintWindow.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
-    user32.PrintWindow.restype = ctypes.c_int
-    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-    user32.FindWindowW.restype = ctypes.c_void_p
-    dwmapi = ctypes.windll.dwmapi
-    dwmapi.DwmGetWindowAttribute.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
-    dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+    user32.SetWindowDisplayAffinity.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    user32.SetWindowDisplayAffinity.restype = ctypes.c_int
+    user32.GetWindowDisplayAffinity.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint)]
+    user32.GetWindowDisplayAffinity.restype = ctypes.c_int
+    user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+    user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
 
 
 class ScreenScene:
-    """抓桌面底图，生成官方 sceneColorRT 那样的 1/6 低分辨率底图。
+    """用 BitBlt 抓真实桌面底图，生成官方 sceneColorRT 那样的 1/6 低分辨率底图。
 
-    为什么不用 BitBlt 截屏再反解噪域：
-    - 分层窗口会一起被 BitBlt 拍进去；亮底上“噪域 + 桌面”会截到 255，反解时红通道丢失，白底就被算成青色；
-    - 噪域一直在动，截图瞬间和上一帧对不上，按住乘亮时差得更多，残差会逐帧累积成红蓝绿噪块。
-    现在改成后台线程用 PrintWindow 分别抓「壁纸/图标 + 噪域下面的每个可见窗口」，按 Z 序拼成 1/6 底图。
-    PrintWindow 抓的是窗口自己的内容，不会把噪域层拍进去；主线程只取现成快照，不做抓屏也不做反解。
+    噪域窗口建窗时会先申请 WDA_EXCLUDEFROMCAPTURE（抓屏排除），再切成分层透明窗，
+    于是 BitBlt 只会拍到底下真正的桌面，噪域自己不会进底图，也就不需要那套容易在亮底
+    饱和/错帧时翻车的“反解叠加层”算法了。
+    BitBlt 只读屏幕，不给任何窗口发消息，不会像 PrintWindow 那样把别的窗口戳得闪一下。
     """
 
     def __init__(self, mx, my, sw, sh):
         self.mx, self.my, self.sw, self.sh = mx, my, sw, sh
         self.dw = max(1, sw // SCENE_SCALE)
         self.dh = max(1, sh // SCENE_SCALE)
+        # 1/6 采样格中心，坐标相对显示器左上角（0, 6, 12... + 3）
         self.cx = (np.arange(self.dw) * SCENE_SCALE + SCENE_SCALE // 2).astype(np.int32)
         self.cy = (np.arange(self.dh) * SCENE_SCALE + SCENE_SCALE // 2).astype(np.int32)
-        self.gxs = self.mx + self.cx
-        self.gys = self.my + self.cy
         self.scene = np.zeros((self.dh, self.dw, 3), np.float32)
         self._last = -1e9
-        self._wall = None
-        self._wall_t = -1e9
-        self._dc = ctypes.windll.user32.GetDC(None)
-        self._bufs = {}
         self._layers = []
         self._async = False
         self._thread = None
         self._stop = False
-        self._pending_scene = None
+        self._pending = None
         self._pending_lock = threading.Lock()
 
-    # ---- PrintWindow 抓单个窗口（复用同尺寸 DIB） ----
-    def _print_window(self, hwnd, w, h):
+        user32 = ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
-        user32 = ctypes.windll.user32
-        key = (int(w), int(h))
-        item = self._bufs.get(key)
-        if item is None:
-            if len(self._bufs) >= 8:
-                old = self._bufs.pop(next(iter(self._bufs)))
-                try:
-                    gdi32.DeleteObject(old[1])
-                    gdi32.DeleteDC(old[0])
-                except Exception:
-                    pass
-            bmi = _bmi(w, h)
-            ptr = ctypes.c_void_p()
-            bmp = gdi32.CreateDIBSection(self._dc, ctypes.byref(bmi), 0,
-                                         ctypes.byref(ptr), None, 0)
-            mem = gdi32.CreateCompatibleDC(self._dc) if bmp else None
-            if not bmp or not mem or not ptr.value:
-                raise RuntimeError("PrintWindow 位图建不出来")
-            gdi32.SelectObject(mem, bmp)
-            keep = (ctypes.c_ubyte * (w * h * 4)).from_address(ptr.value)
-            arr = np.frombuffer(keep, np.uint8).reshape(h, w, 4)
-            item = (mem, bmp, keep, arr)
-            self._bufs[key] = item
-        ok = user32.PrintWindow(hwnd, item[0], 2)   # PW_RENDERFULLCONTENT
-        return bool(ok), item[3]
-
-    def _paint(self, out, arr, wx, wy, ww, wh):
-        j0 = int(np.searchsorted(self.gxs, wx, side="left"))
-        j1 = int(np.searchsorted(self.gxs, wx + ww, side="left"))
-        i0 = int(np.searchsorted(self.gys, wy, side="left"))
-        i1 = int(np.searchsorted(self.gys, wy + wh, side="left"))
-        j0, j1 = max(0, j0), min(self.dw, j1)
-        i0, i1 = max(0, i0), min(self.dh, i1)
-        if j1 <= j0 or i1 <= i0:
-            return
-        xs = self.gxs[j0:j1] - wx
-        ys = self.gys[i0:i1] - wy
-        sub = arr[ys[:, None], xs[None, :], :3]
-        out[i0:i1, j0:j1, :] = sub[..., ::-1]
-
-    def _capture_wall(self):
-        user32 = ctypes.windll.user32
-        prog = user32.FindWindowW("Progman", None)
-        if not prog:
-            return None
-        r = RECT()
-        if not user32.GetWindowRect(prog, ctypes.byref(r)):
-            return None
-        ww, wh = int(r.right - r.left), int(r.bottom - r.top)
-        if ww <= 0 or wh <= 0:
-            return None
-        ok, arr = self._print_window(prog, ww, wh)
-        if not ok:
-            return None
-        wall = np.zeros((self.dh, self.dw, 3), np.uint8)
-        self._paint(wall, arr, int(r.left), int(r.top), ww, wh)
-        return wall
-
-    def _need_rect(self):
-        if not self._layers:
-            return None
-        mxp = int(math.ceil(self.sw * _NF_SQ2 * SCENE_DISP_STRENGTH)) + 2 * SCENE_SCALE
-        myp = int(math.ceil(self.sh * _NF_SQ2 * SCENE_DISP_STRENGTH)) + 2 * SCENE_SCALE
-        x0, y0, x1, y1 = self.sw * 2, self.sh * 2, -self.sw, -self.sh
-        for layer in self._layers:
-            if not getattr(layer, "_hwnd", None):
-                continue
-            ax, ay = layer._abs_xy
-            w, h = layer.rect[2], layer.rect[3]
-            x0 = min(x0, ax - mxp); y0 = min(y0, ay - myp)
-            x1 = max(x1, ax + w + mxp); y1 = max(y1, ay + h + myp)
-        if x1 <= x0 or y1 <= y0:
-            return None
-        return x0, y0, x1, y1
-
-    def _build_scene(self):
-        """拼一张当前底图（uint8 RGB → float32 0..1）。"""
-        user32 = ctypes.windll.user32
-        dwmapi = ctypes.windll.dwmapi
-        now = time.perf_counter()
-        if self._wall is None or now - self._wall_t >= 8.0:
-            wall = None
-            try:
-                wall = self._capture_wall()
-            except Exception:
-                wall = None
-            if wall is not None:
-                self._wall = wall
-                self._wall_t = now
-            elif self._wall is None:
-                self._wall = np.zeros((self.dh, self.dw, 3), np.uint8)
-        out = self._wall.copy()
-
-        own = set()
-        for layer in self._layers:
-            h = getattr(layer, "_hwnd", None)
-            if h:
-                own.add(int(h))
-        seq = []
-        @WNDENUMPROC
-        def _cb(h, lp):
-            seq.append(int(h) if h else 0)
-            return True
-        user32.EnumWindows(_cb, 0)
-        last_own = -1
-        for i, h in enumerate(seq):
-            if h in own:
-                last_own = i
-        below = seq[last_own + 1:] if last_own >= 0 else seq
-        need = self._need_rect()
-        prog = user32.FindWindowW("Progman", None)
-        for hwnd in reversed(below):
-            if hwnd == prog:
-                continue
-            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
-                continue
-            cloaked = ctypes.c_uint(0)
-            hr = dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), 4)
-            if hr == 0 and cloaked.value:
-                continue
-            r = RECT()
-            if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
-                continue
-            wx, wy = int(r.left), int(r.top)
-            ww, wh = int(r.right - r.left), int(r.bottom - r.top)
-            if ww <= 0 or wh <= 0:
-                continue
-            if need is not None and (wx + ww <= need[0] or wx >= need[2]
-                                     or wy + wh <= need[1] or wy >= need[3]):
-                continue
-            try:
-                ok, arr = self._print_window(hwnd, ww, wh)
-            except Exception:
-                continue
-            if ok:
-                self._paint(out, arr, wx, wy, ww, wh)
-        out = out.astype(np.float32)
-        out *= (1.0 / 255.0)
-        return out
+        self._screen_dc = user32.GetDC(None)
+        bmi = _bmi(sw, sh)
+        ptr = ctypes.c_void_p()
+        bmp = gdi32.CreateDIBSection(self._screen_dc, ctypes.byref(bmi), 0,
+                                     ctypes.byref(ptr), None, 0)
+        mem = gdi32.CreateCompatibleDC(self._screen_dc) if bmp else None
+        self._bmp, self._mem_dc = bmp, mem
+        if not bmp or not mem or not ptr.value:
+            raise RuntimeError("抓屏位图建不出来")
+        gdi32.SelectObject(mem, bmp)
+        self._keep = (ctypes.c_ubyte * (sw * sh * 4)).from_address(ptr.value)
+        self.buf = np.frombuffer(self._keep, np.uint8).reshape(sh, sw, 4)
 
     def start_async(self, layers):
+        """把 BitBlt 抓屏丢到后台线程；主线程每帧只把最新快照贴进底图数组。"""
         if self._async or self._thread is not None:
             return
-        self._layers = list(layers)
+        self._layers = [b for b in layers if getattr(b, "_hwnd", None)]
         self._async = True
         t = threading.Thread(target=self._worker, daemon=True, name="noise-scene-grab")
         self._thread = t
         t.start()
 
+    def _region(self, layers):
+        """需要抓的矩形（相对显示器左上角）：噪域主体 + 最大场景位移余量，对齐到 6px 格。"""
+        gw, gh = self.dw * SCENE_SCALE, self.dh * SCENE_SCALE
+        if not layers:
+            return 0, 0, gw, gh
+        mxp = int(math.ceil(self.sw * _NF_SQ2 * SCENE_DISP_STRENGTH)) + SCENE_SCALE
+        myp = int(math.ceil(self.sh * _NF_SQ2 * SCENE_DISP_STRENGTH)) + SCENE_SCALE
+        x0, y0, x1, y1 = gw, gh, 0, 0
+        for layer in layers:
+            if not getattr(layer, "_hwnd", None):
+                continue
+            ax, ay = layer._abs_xy
+            bx, by, bw, bh = layer.body
+            lx, ly = ax - self.mx, ay - self.my
+            x0 = min(x0, lx + bx - mxp)
+            y0 = min(y0, ly + by - myp)
+            x1 = max(x1, lx + bx + bw + mxp)
+            y1 = max(y1, ly + by + bh + myp)
+        if x1 <= x0 or y1 <= y0:
+            return 0, 0, gw, gh
+        rx0 = max(0, int(math.floor(x0 / SCENE_SCALE)) * SCENE_SCALE)
+        ry0 = max(0, int(math.floor(y0 / SCENE_SCALE)) * SCENE_SCALE)
+        rx1 = min(gw, int(math.ceil(x1 / SCENE_SCALE)) * SCENE_SCALE)
+        ry1 = min(gh, int(math.ceil(y1 / SCENE_SCALE)) * SCENE_SCALE)
+        return rx0, ry0, max(0, rx1 - rx0), max(0, ry1 - ry0)
+
+    def _grab(self, geo):
+        """BitBlt 抓一块并抽成 1/6 小图；返回 (small_rgb, gx0, gy0)。"""
+        rx0, ry0, rw, rh = geo
+        if rw < SCENE_SCALE or rh < SCENE_SCALE:
+            return None
+        gdi32 = ctypes.windll.gdi32
+        ok = gdi32.BitBlt(self._mem_dc, 0, 0, rw, rh,
+                          self._screen_dc, self.mx + rx0, self.my + ry0, 0x00CC0020)
+        if not ok:
+            return None
+        small = self.buf[3:rh:SCENE_SCALE, 3:rw:SCENE_SCALE, :3].copy()
+        return small, rx0 // SCENE_SCALE, ry0 // SCENE_SCALE
+
+    def _apply(self, item):
+        small, gx0, gy0 = item
+        nh, nw = small.shape[0], small.shape[1]
+        j0, i0 = max(0, gx0), max(0, gy0)
+        j1, i1 = min(self.dw, gx0 + nw), min(self.dh, gy0 + nh)
+        if j1 <= j0 or i1 <= i0:
+            return
+        rgb = small[i0 - gy0:i1 - gy0, j0 - gx0:j1 - gx0, ::-1].astype(np.float32)
+        rgb *= (1.0 / 255.0)
+        self.scene[i0:i1, j0:j1, :] = rgb
+
     def _worker(self):
         while not self._stop:
             t0 = time.perf_counter()
             try:
-                sc = self._build_scene()
-                with self._pending_lock:
-                    self._pending_scene = sc
+                item = self._grab(self._region(self._layers))
+                if item is not None:
+                    with self._pending_lock:
+                        self._pending = item
             except Exception:
                 pass
             rest = SCENE_REFRESH - (time.perf_counter() - t0)
@@ -1776,16 +1695,20 @@ class ScreenScene:
     def capture(self, now, layers=()):
         if self._async:
             with self._pending_lock:
-                sc = self._pending_scene
-                self._pending_scene = None
-            if sc is not None:
-                self.scene = sc
+                item = self._pending
+                self._pending = None
+            if item is not None:
+                self._apply(item)
                 self._last = now
             return self.scene
-        # 首次（窗还没建）同步拼一张干净底图
+        # 第 0 帧（窗还没建）同步抓一张整屏干净底图；后续同步回退也走同一路
+        if now - self._last < SCENE_REFRESH:
+            return self.scene
         try:
-            self.scene = self._build_scene()
-            self._last = now
+            item = self._grab(self._region(layers))
+            if item is not None:
+                self._apply(item)
+                self._last = now
         except Exception:
             pass
         return self.scene
@@ -1798,18 +1721,26 @@ class ScreenScene:
                 t.join(timeout=0.5)
             except Exception:
                 pass
-        gdi32 = ctypes.windll.gdi32
-        for mem, bmp, keep, arr in list(self._bufs.values()):
+        u = ctypes.windll.user32
+        g = ctypes.windll.gdi32
+        self.buf = None
+        self._keep = None
+        mem, self._mem_dc = self._mem_dc, None
+        bmp, self._bmp = self._bmp, None
+        sdc, self._screen_dc = self._screen_dc, None
+        if mem:
             try:
-                gdi32.DeleteObject(bmp)
-                gdi32.DeleteDC(mem)
+                g.DeleteDC(mem)
             except Exception:
                 pass
-        self._bufs.clear()
-        dc, self._dc = self._dc, None
-        if dc:
+        if bmp:
             try:
-                ctypes.windll.user32.ReleaseDC(None, dc)
+                g.DeleteObject(bmp)
+            except Exception:
+                pass
+        if sdc:
+            try:
+                u.ReleaseDC(None, sdc)
             except Exception:
                 pass
 
@@ -1834,7 +1765,6 @@ class NoiseTouchLayer:
         self.slow = 0
         self._field = None
         self._buf = None
-        self._prev_frame = None
         self._keep = None
         self._mem_dc = None
         self._bmp = None
@@ -1986,12 +1916,15 @@ class NoiseTouchLayer:
             if not user32.RegisterClassW(ctypes.byref(wc)):
                 raise OSError(ctypes.GetLastError(), "RegisterClassW 失败")
 
-            # 没有 WS_EX_TRANSPARENT：穿透与否由 WM_NCHITTEST 逐像素决定
-            ex = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-            hwnd = user32.CreateWindowExW(ex, cls, "noise", WS_POPUP, x_abs, y_abs, w, h,
+            # 先不建 WS_EX_LAYERED：Windows 不允许直接给分层窗口设 WDA_EXCLUDEFROMCAPTURE
+            # （返回 0/err 8），所以先以普通置顶窗露出来、设好抓屏排除，再切成分层窗。
+            # 实测先设排除再加 WS_EX_LAYERED，排除标记会保留；此后 BitBlt 只拍到底下真实桌面。
+            # 没有 WS_EX_TRANSPARENT：穿透与否仍由 WM_NCHITTEST 逐像素决定。
+            ex_base = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            hwnd = user32.CreateWindowExW(ex_base, cls, "noise", WS_POPUP, x_abs, y_abs, w, h,
                                           None, None, wc.hInstance, None)
             if not hwnd:
-                raise OSError(ctypes.GetLastError(), "CreateWindowExW 失败")
+                raise OSError(ctypes.windll.kernel32.GetLastError(), "CreateWindowExW 失败")
             self._hwnd = hwnd
 
             screen_dc = user32.GetDC(None)
@@ -2017,8 +1950,14 @@ class NoiseTouchLayer:
             self._pt_dst, self._pt_src, self._pt_size = POINT(x_abs, y_abs), POINT(0, 0), POINT(w, h)
             self._blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
             field.render(0.0, None, buf, scene)        # 先画一帧再显示，免得出现一帧空白
-            self._present()
-            self._prev_frame = buf.copy()
+            # 显示出来才能设抓屏排除；紧接着切成分层窗并提交第一帧，中间不抽消息，不会闪白。
+            user32.ShowWindow(hwnd, SW_SHOWNA)
+            ctypes.set_last_error(0)
+            if not user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE):
+                self.say("抓屏排除没设上（err=%d），底图可能把噪域自己抓进去" % kernel32.GetLastError())
+            user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_base | WS_EX_LAYERED)
+            if not self._present():
+                raise OSError(kernel32.GetLastError(), "UpdateLayeredWindow 失败")
         except Exception:
             self.cleanup()
             raise
@@ -2056,8 +1995,6 @@ class NoiseTouchLayer:
         c0 = time.perf_counter()
         self._field.render(t, self._state(t), self._buf, scene)
         ok = bool(self._present())
-        if ok and self._prev_frame is not None:
-            self._prev_frame[:] = self._buf
         return ok, time.perf_counter() - c0
 
     def cleanup(self):
