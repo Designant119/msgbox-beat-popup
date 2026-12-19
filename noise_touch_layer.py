@@ -2084,7 +2084,12 @@ class NoiseTouchLayer:
             self.mask = field.mask
             self._pt_dst, self._pt_src, self._pt_size = POINT(x_abs, y_abs), POINT(0, 0), POINT(w, h)
             self._blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+            if self.index == 1:
+                self.say("正在预编译渲染和触摸效果，首次要十几秒，请稍等...")
             field.render(0.0, None, buf, scene)        # 先画一帧再显示，免得出现一帧空白
+            # 预先跑一次按住态：Numba 首次进触摸分支要现场编译十几秒，等用户点下去再编会让窗口无响应
+            field.render(0.0, (0.5, 0.5, 1.0, True), buf, scene)
+            field.render(0.0, None, buf, scene)        # 预热完恢复成空闲态第一帧
             # 显示出来才能设抓屏排除；紧接着切成分层窗并提交第一帧，中间不抽消息，不会闪白。
             user32.ShowWindow(hwnd, SW_SHOWNA)
             ctypes.set_last_error(0)
