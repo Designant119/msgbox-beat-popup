@@ -307,6 +307,14 @@ _NF_C_GLOW = np.zeros(3, np.float32)                     # 官方 ActiveBlock sh
 _NF_C_DISABLED_FILL = np.array([0.497, 0.137669, 0.137669], np.float32)
 _NF_C_DISABLED_SPARK = np.array([0.311321, 0.07783, 0.07783], np.float32)
 _NF_C_SCENE = np.array([0.40, 0.23, 0.23], np.float32)
+# 桌面适配（官方 shader 本身不改，只在喂 scene 时收一下）：
+# 游戏里噪域底下的 sceneColorRT 是深色曲绘/背景，官方 overlay 几乎不改变填充色，所以默认红是深红；
+# 桌面层采真实桌面，白色网页/白字亮度超过 0.5 会被官方 overlay 抬成粉白。
+# 把送进着色公式的底图亮度上限收到 0.45（亮部归零，暗部原样），颜色观感回到游戏里的默认深红。
+_NF_SCENE_CLAMP = 0.45
+# 亮底上官方 _FillOpacity=0.667 仍会透出 33% 白底，整块发灰粉；底图越亮就把填充 alpha 往不透明抬一点
+#（k=0.8 时纯白底 alpha≈0.933，深色底 alpha 保持官方 0.667 不变），保证亮/暗桌面上都是游戏那种深红。
+_NF_SCENE_ALPHA_BOOST = 0.8
 
 
 def _nf_hash(x, y):
@@ -678,6 +686,20 @@ def _jit_main_touch(comp, edgeG, my, mx, eyc, exc,
             sr = scene_rgb[y, x, 0]
             sg = scene_rgb[y, x, 1]
             sb = scene_rgb[y, x, 2]
+            raw_m = sr if sr > sg else sg
+            if sb > raw_m:
+                raw_m = sb
+            if raw_m > 0.5:
+                t = (raw_m - 0.5) * 2.0
+                if t > 1.0:
+                    t = 1.0
+                av = 1.0 - (1.0 - av) * (1.0 - _NF_SCENE_ALPHA_BOOST * t)
+            if sr > _NF_SCENE_CLAMP:
+                sr = _NF_SCENE_CLAMP
+            if sg > _NF_SCENE_CLAMP:
+                sg = _NF_SCENE_CLAMP
+            if sb > _NF_SCENE_CLAMP:
+                sb = _NF_SCENE_CLAMP
             fb = dispAvg[y, x] * 0.411
             oR = 2.0 * sr - 1.0
             oR = 0.0 if oR < 0.0 else (1.0 if oR > 1.0 else oR)
@@ -778,6 +800,20 @@ def _jit_finish_idle(comp, edgeG, my, mx, eyc, exc,
             sr = scene_rgb[y, x, 0]
             sg = scene_rgb[y, x, 1]
             sb = scene_rgb[y, x, 2]
+            raw_m = sr if sr > sg else sg
+            if sb > raw_m:
+                raw_m = sb
+            if raw_m > 0.5:
+                t = (raw_m - 0.5) * 2.0
+                if t > 1.0:
+                    t = 1.0
+                al = 1.0 - (1.0 - al) * (1.0 - _NF_SCENE_ALPHA_BOOST * t)
+            if sr > _NF_SCENE_CLAMP:
+                sr = _NF_SCENE_CLAMP
+            if sg > _NF_SCENE_CLAMP:
+                sg = _NF_SCENE_CLAMP
+            if sb > _NF_SCENE_CLAMP:
+                sb = _NF_SCENE_CLAMP
             fb = dispAvg[y, x] * 0.411
             # 没有火花时 sparkVec=0：官方 overlay(scene, 0) 把 <0.5 的通道压成 0、>=0.5 抬到 2s-1。
             oR = 2.0 * sr - 1.0
