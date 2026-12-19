@@ -83,12 +83,13 @@ import zlib
 import numpy as np
 
 try:
-    from numba import njit as _njit
+    from numba import njit as _njit, prange as _prange
 except Exception:  # 没装 numba 也能跑，只是用回 numpy 慢速路径
     def _njit(*a, **k):
         if a and callable(a[0]):
             return a[0]
         return lambda f: f
+    _prange = range
 
 
 
@@ -472,7 +473,7 @@ def _jit_edge_mask(comp, eix, eiy, eixm, eixp, eiym, eiyp):
     return edgeC
 
 
-@_njit(cache=False)
+@_njit(cache=False, parallel=True)
 def _jit_disp_spark(block, point, pc_u, pc_v, SW, SH, tt):
     """位移场 + 火花强度：一次循环按位移采样两张表，替代多份大中间数组。"""
     Hr = pc_v.shape[0]
@@ -499,7 +500,7 @@ def _jit_disp_spark(block, point, pc_u, pc_v, SW, SH, tt):
         q1v = int(math.floor((v * 0.3 + h * tt) * SH / 6.0)) * 6.0 + 3.0
         iy = int(math.floor(q1v / SH * 256.0)) % 512
         iy1[y] = 511 - iy if iy >= 256 else iy
-    for y in range(Hr):
+    for y in _prange(Hr):
         vv = pc_v[y, 0]
         for x in range(Wr):
             uu = pc_u[0, x]
@@ -521,7 +522,7 @@ def _jit_disp_spark(block, point, pc_u, pc_v, SW, SH, tt):
     return du_d, dv_d, disp, sc
 
 
-@_njit(cache=False)
+@_njit(cache=False, parallel=True)
 def _jit_scene_sample(scene, pcu6, pcv6, du_d, dv_d, strength):
     """按官方 ActiveBlock 的 sceneColorRT 采样：1/6 屏低分辨率底图 + 最近邻（Point）取样。
 
@@ -532,7 +533,7 @@ def _jit_scene_sample(scene, pcu6, pcv6, du_d, dv_d, strength):
     Hr, Wr = du_d.shape
     sh, sw, _ = scene.shape
     out = np.empty((Hr, Wr, 3), np.float32)
-    for y in range(Hr):
+    for y in _prange(Hr):
         for x in range(Wr):
             su = pcu6[y, x] + du_d[y, x] * strength
             sv = pcv6[y, x] + dv_d[y, x] * strength
@@ -656,7 +657,95 @@ def _jit_fpos(x, y):
     return x % y
 
 
-@_njit(cache=False)
+@_njit(cache=False, parallel=True)
+def _jit_main_touch(comp, edgeG, my, mx, eyc, exc,
+                     scene_rgb, dispAvg, sc, static_map,
+                     fill_c, edge_c, spark_c,
+                     fR, fG, fB, al, mask_r, DX, H, W, Hr, Wr):
+    """按住态的主体填充+描边+alpha（不打包），结果写进 fR/fG/fB/al，交给 _touch_effects 叠触摸层。"""
+    for y in _prange(Hr):
+        for x in range(Wr):
+            cF = comp[my[y], mx[x]]
+            eF = edgeG[eyc[y], exc[x]] * 0.8
+            av = cF * 0.667 + eF
+            if av < 0.0:
+                av = 0.0
+            elif av > 1.0:
+                av = 1.0
+            sr = scene_rgb[y, x, 0]
+            sg = scene_rgb[y, x, 1]
+            sb = scene_rgb[y, x, 2]
+            fb = dispAvg[y, x] * 0.411
+            oR = 2.0 * sr - 1.0
+            oR = 0.0 if oR < 0.0 else (1.0 if oR > 1.0 else oR)
+            oG = 2.0 * sg - 1.0
+            oG = 0.0 if oG < 0.0 else (1.0 if oG > 1.0 else oG)
+            oB = 2.0 * sb - 1.0
+            oB = 0.0 if oB < 0.0 else (1.0 if oB > 1.0 else oB)
+            r = (fill_c[0] - fb) * 0.33333334 + 0.6666667 * oR
+            g = (fill_c[1] - fb) * 0.33333334 + 0.6666667 * oG
+            b = (fill_c[2] - fb) * 0.33333334 + 0.6666667 * oB
+            scv = sc[y, x]
+            if scv > 1e-7 and cF > 0.0001:
+                # rgb2hsv（与官方 HLSLCC 等价的逐像素公式）
+                hi = sr if sr > sg else sg
+                if sb > hi:
+                    hi = sb
+                lo = sr if sr < sg else sg
+                if sb < lo:
+                    lo = sb
+                ddv = hi - lo
+                denom = ddv if ddv > 1e-10 else 1.0
+                if hi == sr:
+                    h0 = ((sg - sb) / denom) % 6.0
+                elif hi == sg:
+                    h0 = (sb - sr) / denom + 2.0
+                else:
+                    h0 = (sr - sg) / denom + 4.0
+                h0 = (h0 / 6.0) % 1.0 if ddv > 1e-10 else 0.0
+                s0 = (ddv / hi) if hi > 1e-10 else 0.0
+                v0 = hi
+                svr = scv * spark_c[0]
+                svg = scv * spark_c[1]
+                svb = scv * spark_c[2]
+                hh = (h0 + 0.2 * svr) % 1.0
+                ss = s0 + 0.2 * svg
+                vv = v0 + 0.2 * svb
+                pR = abs((hh % 1.0) * 6.0 - 3.0) - 1.0
+                pR = 0.0 if pR < 0.0 else (1.0 if pR > 1.0 else pR)
+                pG = abs(((hh + 0.6666667) % 1.0) * 6.0 - 3.0) - 1.0
+                pG = 0.0 if pG < 0.0 else (1.0 if pG > 1.0 else pG)
+                pB = abs(((hh + 0.3333333) % 1.0) * 6.0 - 3.0) - 1.0
+                pB = 0.0 if pB < 0.0 else (1.0 if pB > 1.0 else pB)
+                shR = vv * (1.0 + ss * (pR - 1.0))
+                shG = vv * (1.0 + ss * (pG - 1.0))
+                shB = vv * (1.0 + ss * (pB - 1.0))
+                if shR >= 0.5:
+                    pr = 1.0 - 2.0 * (1.0 - shR) * (1.0 - svr)
+                else:
+                    pr = 2.0 * shR * svr
+                pr = 0.0 if pr < 0.0 else (1.0 if pr > 1.0 else pr)
+                if shG >= 0.5:
+                    pg = 1.0 - 2.0 * (1.0 - shG) * (1.0 - svg)
+                else:
+                    pg = 2.0 * shG * svg
+                pg = 0.0 if pg < 0.0 else (1.0 if pg > 1.0 else pg)
+                if shB >= 0.5:
+                    pb = 1.0 - 2.0 * (1.0 - shB) * (1.0 - svb)
+                else:
+                    pb = 2.0 * shB * svb
+                pb = 0.0 if pb < 0.0 else (1.0 if pb > 1.0 else pb)
+                r += 0.6666667 * (pr - oR)
+                g += 0.6666667 * (pg - oG)
+                b += 0.6666667 * (pb - oB)
+            fR[y, x] = r * cF + eF * edge_c[0]
+            fG[y, x] = g * cF + eF * edge_c[1]
+            fB[y, x] = b * cF + eF * edge_c[2]
+            al[y, x] = av
+            mask_r[y, x] = 1 if (cF > 0.5 or eF > 0.5 or static_map[y, x]) else 0
+
+
+@_njit(cache=False, parallel=True)
 def _jit_finish_idle(comp, edgeG, my, mx, eyc, exc,
                       scene_rgb, dispAvg, sc, static_map,
                       fill_c, edge_c, spark_c,
@@ -670,7 +759,7 @@ def _jit_finish_idle(comp, edgeG, my, mx, eyc, exc,
       alpha= comp * _FillOpacity(0.667) + edge   （写进 RT 后 clamp 到 1）
     没有 RPE 的 5 轮 glow，也不再有 disabled 底纹（官方 BlockRender 不画 disabled 材质）。
     """
-    for y in range(Hr):
+    for y in _prange(Hr):
         yy0 = y * DX
         yy1 = yy0 + DX
         if yy1 > H:
@@ -1122,86 +1211,19 @@ class Field:
                              self.c_fill, self.c_edge, self.c_spark,
                              out, self.mask, DX, H, W, Hr, Wr)
             return out
-        fR, fG, fB = self.fR, self.fG, self.fB
-        fb = dispAvg * 0.411
-        np.subtract(_NF_C_FILL[0], fb, out=fR); fR *= 0.33333334
-        np.subtract(_NF_C_FILL[1], fb, out=fG); fG *= 0.33333334
-        np.subtract(_NF_C_FILL[2], fb, out=fB); fB *= 0.33333334
-
-        # 官方 ActiveBlock：sceneUV = pixelCenter(uv, 6) + disp * _DisplaceStrength(0.15)，Point 采样
+        # 按住态：主填充/描边/alpha 走同一套 JIT 公式写到平面缓冲，再叠触摸层、统一打包
         if scene is None:
-            scene_rgb = np.broadcast_to(_NF_C_SCENE, (Hr, Wr, 3))
+            scene_rgb = self.scene_dummy
         else:
             scene_rgb = _jit_scene_sample(scene, self.pcu6, self.pcv6,
                                           du_d, dv_d, SCENE_DISP_STRENGTH)
-
-        # 基底填充 = 0.333 * fillBase + 0.667 * overlay(scene, 0)；
-        # 没火花时 sparkVec=0，overlay(scene,0) 把 <0.5 的通道压 0、>=0.5 抬成 2s-1，不是 scene 本身。
-        oR = np.maximum(2.0 * scene_rgb[..., 0] - 1.0, 0.0)
-        oG = np.maximum(2.0 * scene_rgb[..., 1] - 1.0, 0.0)
-        oB = np.maximum(2.0 * scene_rgb[..., 2] - 1.0, 0.0)
-        fR += 0.6666667 * oR
-        fG += 0.6666667 * oG
-        fB += 0.6666667 * oB
-
-        # 只有 PointNoise 非零的火花像素（约 13%）才需要 rgb2hsv/偏移/hsv2rgb/overlay
-        mm = (sc > 1e-7) & (compF > 0.0001)
-        if np.any(mm):
-            sr = scene_rgb[..., 0][mm]
-            sg = scene_rgb[..., 1][mm]
-            sb = scene_rgb[..., 2][mm]
-            hi = np.maximum(np.maximum(sr, sg), sb)
-            lo = np.minimum(np.minimum(sr, sg), sb)
-            ddv = hi - lo
-            denom = np.where(ddv > 1e-10, ddv, 1.0).astype(np.float32)
-            h_r = ((sg - sb) / denom) % 6.0
-            h_g = (sb - sr) / denom + 2.0
-            h_b = (sr - sg) / denom + 4.0
-            h0 = np.where(hi == sr, h_r, np.where(hi == sg, h_g, h_b))
-            h0 = np.where(ddv > 1e-10, (h0 / 6.0) % 1.0, 0.0).astype(np.float32)
-            s0 = np.where(hi > 1e-10, ddv / np.where(hi > 1e-10, hi, 1.0), 0.0).astype(np.float32)
-            v0 = hi.astype(np.float32)
-            sm = sc[mm]
-            svr = sm * _NF_C_SPARK[0]
-            svg = sm * _NF_C_SPARK[1]
-            svb = sm * _NF_C_SPARK[2]
-            hh = (h0 + 0.2 * svr) % 1.0
-            ss = s0 + 0.2 * svg
-            vv = v0 + 0.2 * svb
-            pR = np.clip(np.abs((hh % 1.0) * 6.0 - 3.0) - 1.0, 0, 1)
-            pG = np.clip(np.abs(((hh + 0.6666667) % 1.0) * 6.0 - 3.0) - 1.0, 0, 1)
-            pB = np.clip(np.abs(((hh + 0.3333333) % 1.0) * 6.0 - 3.0) - 1.0, 0, 1)
-            shR = vv * (1.0 + ss * (pR - 1.0))
-            shG = vv * (1.0 + ss * (pG - 1.0))
-            shB = vv * (1.0 + ss * (pB - 1.0))
-            low = 2.0 * shR * svr
-            high = 1.0 - 2.0 * (1.0 - shR) * (1.0 - svr)
-            pr = np.clip(np.where(shR >= 0.5, high, low), 0, 1)
-            low = 2.0 * shG * svg
-            high = 1.0 - 2.0 * (1.0 - shG) * (1.0 - svg)
-            pg = np.clip(np.where(shG >= 0.5, high, low), 0, 1)
-            low = 2.0 * shB * svb
-            high = 1.0 - 2.0 * (1.0 - shB) * (1.0 - svb)
-            pb = np.clip(np.where(shB >= 0.5, high, low), 0, 1)
-            fR[mm] += 0.6666667 * (pr - oR[mm])
-            fG[mm] += 0.6666667 * (pg - oG[mm])
-            fB[mm] += 0.6666667 * (pb - oB[mm])
-        # ---- combine active layers（官方 One/OneMinusSrcAlpha 的源色与 alpha）----
-        edgeF *= 0.8
-        al = self.alpha
-        np.multiply(compF, 0.667, out=al)
-        al += edgeF
-        np.clip(al, 0, 1, out=al)
-        fR *= compF; fG *= compF; fB *= compF
-        fR += edgeF * _NF_C_EDGE[0]; fG += edgeF * _NF_C_EDGE[1]; fB += edgeF * _NF_C_EDGE[2]
-        # touch shine (only while pressed) + additive touch overlay
-        if touch is not None:
-            self._touch_effects(t, touch)
-        # ---- pack output + 放大到物理像素 + 命中遮罩 ----
-        np.logical_or(compF > 0.5, edgeF > 0.5, out=self.mask_r)
-        self.mask_r |= self.static
-        _jit_pack_expand(fB, fG, fR, al, self.mask_r, out, self.mask,
-                         DX, H, W, Hr, Wr)
+        fR, fG, fB, al = self.fR, self.fG, self.fB, self.alpha
+        _jit_main_touch(comp, edgeC, self.my, self.mx, self.eyc, self.exc,
+                        scene_rgb, dispAvg, sc, self.static,
+                        self.c_fill, self.c_edge, self.c_spark,
+                        fR, fG, fB, al, self.mask_r, DX, H, W, Hr, Wr)
+        self._touch_effects(t, touch)
+        _jit_pack_expand(fB, fG, fR, al, self.mask_r, out, self.mask, DX, H, W, Hr, Wr)
         return out
 
 # ============================== Win32 ==============================
