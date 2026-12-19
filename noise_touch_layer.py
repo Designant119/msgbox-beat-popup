@@ -609,10 +609,10 @@ def _jit_disabled(block, point, pcu_b, pcv_b, static_b, dfill, dspark_c, t):
     return disR, disG, disB
 
 
-@_njit(cache=False)
+@_njit(cache=False, parallel=True)
 def _jit_pack_expand(fB, fG, fR, al, mask_r, out, mask, DX, H, W, Hr, Wr):
     """打包并放大到物理像素，同时填命中遮罩；循环里一次写完，省掉两次 4x4 广播放大。"""
-    for y in range(Hr):
+    for y in _prange(Hr):
         y0 = y * DX
         y1 = y0 + DX
         if y1 > H:
@@ -971,7 +971,7 @@ def _jit_apply_touch_shine(fR, fG, fB, shine_s, ts, Hr, Wr):
             fB[y, x] *= m
 
 
-@_njit(cache=False)
+@_njit(cache=False, parallel=True)
 def _jit_touch_effect_grid(block, FR, FG, pu, pv, j0, j1, i0, i1, t, tu, tv_gl, hs,
                            SW, SH, aspect, fx, fy, touch_c):
     """触点细胞光斑 + overlay 覆盖层（8px 网格块），输出 (i1-i0, j1-j0, 3)。"""
@@ -991,7 +991,7 @@ def _jit_touch_effect_grid(block, FR, FG, pu, pv, j0, j1, i0, i1, t, tu, tv_gl, 
     hr = 0.25 * hs
     if hr < 0.0001:
         hr = 0.0001
-    for iy in range(rh):
+    for iy in _prange(rh):
         cv = pv[i0 + iy, 0]
         for ix in range(rw):
             cu = pu[0, j0 + ix]
@@ -1112,6 +1112,48 @@ def _jit_touch_effect_grid(block, FR, FG, pu, pv, j0, j1, i0, i1, t, tu, tv_gl, 
                     ev = 0.0
                 eff[iy, ix, ch] = ev
     return eff
+
+
+@_njit(cache=False, parallel=True)
+def _jit_touch_add_effect(eff, fR, fG, fB, ts, si0, si1, sj0, sj1):
+    """把 8px 小网格的触摸光斑按官方 2x 线性上采样规则叠到渲染网格（直接写，不再分配大数组）。"""
+    rh = eff.shape[0]
+    rw = eff.shape[1]
+    eh = si1 - si0
+    ew = sj1 - sj0
+    inv = 1.0 / ts
+    for yy in _prange(eh):
+        iy = yy // ts
+        ky = yy % ts
+        wy = ky * inv
+        jy = iy + 1
+        if jy >= rh:
+            jy = rh - 1
+            wy = 0.0
+        py = si0 + yy
+        for xx in range(ew):
+            ix = xx // ts
+            kx = xx % ts
+            wx = kx * inv
+            jx = ix + 1
+            if jx >= rw:
+                jx = rw - 1
+                wx = 0.0
+            px = sj0 + xx
+            for ch in range(3):
+                v00 = eff[iy, ix, ch]
+                v10 = eff[jy, ix, ch]
+                v01 = eff[iy, jx, ch]
+                v11 = eff[jy, jx, ch]
+                top = v00 + (v01 - v00) * wx
+                bot = v10 + (v11 - v10) * wx
+                v = top + (bot - top) * wy
+                if ch == 0:
+                    fR[py, px] += v
+                elif ch == 1:
+                    fG[py, px] += v
+                else:
+                    fB[py, px] += v
 
 
 class Field:
@@ -1311,20 +1353,7 @@ class Field:
                                      fx, fy, np.asarray(_NF_C_TOUCH, np.float32))
         si0, si1 = i0 * ts, min(Hr, i1 * ts)
         sj0, sj1 = j0 * ts, min(Wr, j1 * ts)
-        sl = (slice(si0, si1), slice(sj0, sj1))
-        eh, ew = si1 - si0, sj1 - sj0
-        if ts == 1:
-            eff_up = eff
-        elif eh == eff.shape[0] * ts and ew == eff.shape[1] * ts and (ts & (ts - 1)) == 0:
-            eff_up = eff
-            for _ in range(ts.bit_length() - 1):
-                eff_up = _nf_up2(eff_up, 1)
-                eff_up = _nf_up2(eff_up, 0)
-        else:
-            eff_up = np.repeat(np.repeat(eff, ts, axis=0), ts, axis=1)
-        self.fR[sl] += eff_up[:eh, :ew, 0]
-        self.fG[sl] += eff_up[:eh, :ew, 1]
-        self.fB[sl] += eff_up[:eh, :ew, 2]
+        _jit_touch_add_effect(eff, self.fR, self.fG, self.fB, ts, si0, si1, sj0, sj1)
 
     def render(self, t, touch, out, scene=None):
         W, H, SW, SH, MW, MH, DX = self.W, self.H, self.SW, self.SH, self.MW, self.MH, self.DX
