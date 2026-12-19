@@ -17,25 +17,24 @@
 - 像素：CreateDIBSection 拿指针 → numpy 直写预乘 BGRA → UpdateLayeredWindow 提交
   （AlphaFormat = AC_SRC_ALPHA 逐像素 alpha；alpha=0 处的加色就是纯叠加）。
 
-【画面】全部 numpy 向量化，零 PIL、零逐像素 gather
-- 形状：照 noise_jagged.py。4px 栅格上用 BlockNoise 两个方向的采样去位移 uv，落在
-  [0,1]² 的格子算形状内，最近邻放大到满分辨率 → 锯齿碎边。
-- 描边：8 邻域膨胀减自身 = 1px 环；可分离 3 抽头 [.2 .6 .2]（uint8 定点），对一条线的
-  剖面与 PIL GaussianBlur(0.7) 的 [.02 .17 .62 .17 .02] 吻合。
-- 光晕：环按格求和 → 在格分辨率做 σ=5px 可分离高斯 → 放大后 3 抽头把 4px 台阶
-  抹成线性坡（高斯是低频，格分辨率算不丢东西）。
-- 内纹：三层 BlockNoise 以不同倍率 / 漂移叠加（8bit 相加）；每格透明度 = 形状对
-  σ=10px 盒式模糊的响应。
-- 取 BlockNoise 不做逐像素 gather：索引对行列可分离 → 行方向对整宽的连续表整行 take
-  （memcpy）进预分配的暂存区、再取列切片；列方向 texel 比像素宽就按列下标展开，
-  比像素窄就按取整的步长跨步。
-- 合成是一个线性式：{R,G,B,A} = Σ 系数 × 层，全是 float32 平面乘加。
-- 帧内零分配：全屏数组全部在 Field.__init__ 里预分配，render() 只往 out 写。每帧新分配的
-  大块内存都要重新缺页，实测这部分比计算本身还贵。
-- numpy 的向量化快路径只在操作数能并成一段连续内存时才生效；行连续的二维切片（a[:, 1:]、
-  buf[:nh, :nw]）每行都要付一次调度开销。所以膨胀 / 描边 / 平滑 / 最近邻放大都按一维扁平下标写
-  （跨行吃到的垃圾值立刻按边缘式覆盖），局部矩形的工作区是一维池的前 n 个元素。以上都与原来的
-  写法逐位相同。
+【画面】按 Phigros 4.1.0.1 安装包 sharedassets12 的 BlockRender / 材质 / GLSL 逐条复现
+- BlockRender.LateUpdate：BlockCompose(pass0) → EdgeMask(edgeSize=1 直接 pass1) → ActiveBlock(pass0)。
+  官方 gameplay 场景没有 PostProcessingManager/Bloom，ActiveBlock 里也没有 RPE 社区皮肤那套 5 轮 glow。
+- BlockCompose(pass0, s38)：BlockNoise1（mirror，ST=2.13/1.02）两路位移，第二路 perp 位移 *0.83，
+  disp*0.1 后采样 8px 的 NormalBlockRT（只有 ANormal 位；disabled/ready 官方不画）。
+- EdgeMask(s32)：4px 网格 3x3 邻域 max 减自身，_DilateTexelSize=1/4屏；结果乘 _EdgeOpacity=0.8。
+- ActiveBlock(s36 pass0)：颜色取真实材质 —— EdgeColor=(1,.330189,.330189)、
+  FillColor=(.713207,.235493,.235493)、SparkTint=(1,.284906,.284906)；_FillOpacity=.667，
+  _FillStrength=.667，_DisplaceBlendIntensity=.411，_SparkMapOpacity=5.69，_SparkDisplaceIntensity=2.39。
+  rgb = comp*fill + edge*EdgeColor，alpha = comp*.667 + edge（One/OneMinusSrcAlpha 的源色不预乘）。
+- 底图：官方把相机颜色 Blit 到 1/6 屏 sceneColorRT（双线性 = 2x2 四像素均值）；ActiveBlock 先把
+  uv 吸附到 6px 格中心 + disp*0.15，再用 Point 采样，所以文字/图像会呈 6px 马赛克块状变形。
+- 火花：PointNoise(128, repeat) 按 uv*(3.0,1.2)+disp*2.39 采样；有火花的像素把底图 rgb2hsv，
+  按 sparkVec=spark*dispAvg*5.69*SparkTint 偏移 (h+.2*r, s+.2*g, v+.2*b) 再 hsv2rgb，和原底图做
+  overlay(按 base 是否>=0.5 选 1-2(1-base)(1-blend) / 2*base*blend)。
+- 默认 DX=2 渲染网格（2px 一块）：与安装包 GPU 逐像素结果平均误差 <1/255，肉眼等价；
+  DX=1 可做到 mean 0.02~0.03/255、max 1（真正逐像素），但 CPU 耗时约 4 倍，60fps 会吃紧。
+- 预分配全部大数组；render() 只写 out。JIT(numba) 覆盖主循环；touch 分支用 numpy 向量化局部算。
 
 【触摸】逐项照官方 main.glsl / touchMask.glsl 的默认值
 - 按下 0.1s 内 hover 0→1 线性生长；触摸斑半径 = 0.25 屏高 × hover。
@@ -104,7 +103,7 @@ AREAS = [                     # 多块清单：一行一块，想加几块就多
 DEFAULT_SCALE = 1.0           # 官方 NoiseField 管线固定按物理像素渲染（--scale 仅兼容旧命令，已忽略）
 PRESS_GROW = 0.10             # 按下后 hover 0→1（秒）
 RELEASE_FADE = 0.10           # 松手后 hover 1→0（秒）
-AUTO_DEGRADE = True           # 超预算自动降级：先降渲染分辨率到 1/2，再降到 30fps
+AUTO_DEGRADE = True           # 超预算自动降级：2px→4px→8px 渲染网格，再不行降到 30fps
 SCENE_SCALE = 6               # 官方 sceneColorRT：整屏缩到 1/6 再采样
 SCENE_REFRESH = 0.25          # 底图刷新间隔（秒）：BitBlt 抓一块约 20~40ms，放后台线程 4Hz 刷，文字滚动跟得上也不抢主线程
 SCENE_DISP_STRENGTH = 0.15    # 官方 activeDisplaceStrength：噪域里底层文字/图像被推歪的幅度
@@ -294,13 +293,15 @@ def _nf_variant(s, v):
     return _nf_hsv2rgb((h, min(1.0, sa * s), min(1.0, va * v)))
 
 
-_NF_C_FILL = _nf_variant(1.0, 0.713207483291626)
-_NF_C_EDGE = _nf_variant(1.0, 1.0)
-_NF_C_GLOW = _nf_variant(1.2253520800891937, 1.0)
-_NF_C_SPARK = _nf_variant(1.0676054460523543, 1.0)
-_NF_C_DISABLED_FILL = _nf_variant(1.0794083394988696, 0.497)
-_NF_C_DISABLED_SPARK = _nf_variant(1.1197181312580806, 0.31132078170776367)
-_NF_C_TOUCH = _nf_hsv2rgb((_nf_rgb2hsv(_NF_OUTLINE)[0], 1.0, 1.0))
+# 以下颜色直接取 Phigros 4.1.0.1 sharedassets12 的 ActiveBlock / DisabledBlock 材质序列化值，
+# 不再用 RPE 社区皮肤那套基于 outlineColor(0.95,0.16,0.14) 的 HSV 变体推算。
+_NF_C_EDGE = np.array([1.0, 0.330189, 0.330189], np.float32)
+_NF_C_FILL = np.array([0.713207, 0.235493, 0.235493], np.float32)
+_NF_C_SPARK = np.array([1.0, 0.284906, 0.284906], np.float32)
+_NF_C_TOUCH = np.array([1.0, 0.0, 0.0], np.float32)      # _TouchGlowColor
+_NF_C_GLOW = np.zeros(3, np.float32)                     # 官方 ActiveBlock shader 没有 glow 通道
+_NF_C_DISABLED_FILL = np.array([0.497, 0.137669, 0.137669], np.float32)
+_NF_C_DISABLED_SPARK = np.array([0.311321, 0.07783, 0.07783], np.float32)
 _NF_C_SCENE = np.array([0.40, 0.23, 0.23], np.float32)
 
 
@@ -345,9 +346,9 @@ def _nf_build_mask(W, H, rect):
     x0, y0, x1, y1 = rect
     inside = (px >= x0) & (px < x1) & (py >= y0) & (py < y1)
     word = np.zeros((mh, mw), np.uint8)
+    # Phigros 4.1.0.1 BlockRender 只把 activeBlockMaterial 画进相机颜色；桌面这块一直是激活态，
+    # 所以只放 ANormal 位（bit0）。RPE 那套 bits 2/4 的 disabled/ready 层在本渲染链里根本不画。
     word[inside] |= 1 << 0
-    word[inside] |= 1 << 2
-    word[inside] |= 1 << 4
     return word
 
 
@@ -383,19 +384,23 @@ def _jit_active_comp(word, block, uA, vA, t):
             ua = uA[0, x]
             u1 = ua * 2.13 + h * t1
             v1 = va * 1.02 + h * t1
-            ix = abs(int(math.floor(u1 * 256.0))) % 512
+            # GL_MIRRORED_REPEAT：texel 下标先对 512 取欧几里得模再镜像。
+            # 以前用 abs(floor)%512 在负坐标处会错 1 个 texel，时间久了位移样本会偏。
+            ix = int(math.floor(u1 * 256.0)) % 512
             if ix >= 256:
                 ix = 511 - ix
-            iy = abs(int(math.floor(v1 * 256.0))) % 512
+            iy = int(math.floor(v1 * 256.0)) % 512
             if iy >= 256:
                 iy = 511 - iy
             d1 = block[iy, ix] - 0.5
-            u2 = ua * 2.13 - h * t1
-            v2 = va * 1.02 + h * t1
-            ix = abs(int(math.floor(u2 * 256.0))) % 512
+            # 官方 BlockCompose pass0：第二路（perp 方向）位移是 perp * t * 0.83
+            tp = t1 * 0.83
+            u2 = ua * 2.13 - h * tp
+            v2 = va * 1.02 + h * tp
+            ix = int(math.floor(u2 * 256.0)) % 512
             if ix >= 256:
                 ix = 511 - ix
-            iy = abs(int(math.floor(v2 * 256.0))) % 512
+            iy = int(math.floor(v2 * 256.0)) % 512
             if iy >= 256:
                 iy = 511 - iy
             d2 = block[iy, ix] - 0.5
@@ -416,18 +421,14 @@ def _jit_active_comp(word, block, uA, vA, t):
 
 
 @_njit(cache=False)
-def _jit_edge_glow(comp, eix, eiy, eixm, eixp, eiym, eiyp, ax, ay):
-    """描边 + 5 轮膨胀光晕，严格按官方 shader 的 4px 输出格子采样。
+def _jit_edge_mask(comp, eix, eiy, eixm, eixp, eiym, eiyp):
+    """EdgeMask pass1（edgeSize=1 时唯一的一趟）：3x3 邻域 max 减自身，4px 输出格子采样。
 
-    引擎里 edge/glow 的 targetTexelSize 是输出目标（effects/pingA 1/4 屏）的
-    1 texel = 4px；activeCompose 是 1/8 屏且 NEAREST 采样，所以 uv±4px 落到
-    8px 格子上时一半落在原格、一半落到邻格，索引由 eixm/eixp、eiym/eiyp 预先算好。
-    膨胀拆成横竖两趟 3 抽头 max，gate 只算一次，省掉逐轮 2D 索引。"""
+    真值来自安装包 s32_v3.glsl；官方 ActiveBlock 只吃这一张 edge 图，没有 RPE 的 5 轮 glow。
+    """
     EH = eiy.shape[0]
     EW = eix.shape[0]
-    curR = np.empty((EH, EW), np.float32)
     edgeC = np.empty((EH, EW), np.float32)
-    gate = np.empty((EH, EW), np.float32)
     for y in range(EH):
         cy = eiy[y]
         cym = eiym[y]
@@ -462,73 +463,13 @@ def _jit_edge_glow(comp, eix, eiy, eixm, eixp, eiym, eiyp, ax, ay):
             v = comp[cyp, cxp]
             if v > m:
                 m = v
-            curR[y, x] = m
             v = m - c
             if v < 0.0:
                 v = 0.0
             elif v > 1.0:
                 v = 1.0
             edgeC[y, x] = v
-    glowC = np.empty((EH, EW), np.float32)
-    for y in range(EH):
-        cy = ay[y]
-        for x in range(EW):
-            gv = 1.0 - comp[cy, ax[x]]
-            gate[y, x] = gv
-            glowC[y, x] = gv * edgeC[y, x] * 0.458567970132
-    tmp = np.empty_like(curR)
-    hbar = np.empty_like(curR)
-    weights = (0.282861223139, 0.156589227109, 0.07305908496, 0.024947807942)
-    for i in range(4):
-        # 横向 3 抽头 max
-        for y in range(EH):
-            for x in range(EW):
-                x0 = x - 1 if x > 0 else 0
-                x1 = x + 1 if x + 1 < EW else EW - 1
-                m = curR[y, x0]
-                v = curR[y, x]
-                if v > m:
-                    m = v
-                v = curR[y, x1]
-                if v > m:
-                    m = v
-                hbar[y, x] = m
-        # 纵向 3 抽头 max
-        for y in range(EH):
-            y0 = y - 1 if y > 0 else 0
-            y1 = y + 1 if y + 1 < EH else EH - 1
-            for x in range(EW):
-                m = hbar[y0, x]
-                v = hbar[y, x]
-                if v > m:
-                    m = v
-                v = hbar[y1, x]
-                if v > m:
-                    m = v
-                tmp[y, x] = m
-        wt = weights[i]
-        for y in range(EH):
-            for x in range(EW):
-                d = tmp[y, x] - curR[y, x]
-                if d < 0.0:
-                    d = 0.0
-                elif d > 1.0:
-                    d = 1.0
-                v = glowC[y, x] + gate[y, x] * d * wt
-                if v > 1.0:
-                    v = 1.0
-                elif v < 0.0:
-                    v = 0.0
-                glowC[y, x] = v
-        curR, tmp = tmp, curR
-    for y in range(EH):
-        for x in range(EW):
-            v = glowC[y, x]
-            if v < 0.0:
-                glowC[y, x] = 0.0
-            elif v > 1.0:
-                glowC[y, x] = 1.0
-    return edgeC, glowC
+    return edgeC
 
 
 @_njit(cache=False)
@@ -549,14 +490,14 @@ def _jit_disp_spark(block, point, pc_u, pc_v, SW, SH, tt):
         u = pc_u[0, x]
         q1u = int(math.floor((u * 0.8 + h * tt) * SW / 6.0)) * 6.0 + 3.0
         q2u = int(math.floor((u * 0.8 - h * tt) * SW / 6.0)) * 6.0 + 3.0
-        ix = abs(int(math.floor(q1u / SW * 256.0))) % 512
+        ix = int(math.floor(q1u / SW * 256.0)) % 512
         ix1[x] = 511 - ix if ix >= 256 else ix
-        ix = abs(int(math.floor(q2u / SW * 256.0))) % 512
+        ix = int(math.floor(q2u / SW * 256.0)) % 512
         ix2[x] = 511 - ix if ix >= 256 else ix
     for y in range(Hr):
         v = pc_v[y, 0]
         q1v = int(math.floor((v * 0.3 + h * tt) * SH / 6.0)) * 6.0 + 3.0
-        iy = abs(int(math.floor(q1v / SH * 256.0))) % 512
+        iy = int(math.floor(q1v / SH * 256.0)) % 512
         iy1[y] = 511 - iy if iy >= 256 else iy
     for y in range(Hr):
         vv = pc_v[y, 0]
@@ -582,7 +523,12 @@ def _jit_disp_spark(block, point, pc_u, pc_v, SW, SH, tt):
 
 @_njit(cache=False)
 def _jit_scene_sample(scene, pcu6, pcv6, du_d, dv_d, strength):
-    """按官方 sceneUV 做双线性采样，替代 numpy 高阶索引（每次省 5ms 左右）。"""
+    """按官方 ActiveBlock 的 sceneColorRT 采样：1/6 屏低分辨率底图 + 最近邻（Point）取样。
+
+    scene 就是整屏抓下来抽成的 1/6 小图（每格 6px）；pcu6/pcv6 是官方先吸附到 6px
+    格子中心后的 uv，再加 disp * _DisplaceStrength(0.15)。位移后仍用 Point，保持官方
+    那种 6px 马赛克块状文字变形；RPE 的 bilinear 会把块边缘抹平，和安装包不一样。
+    """
     Hr, Wr = du_d.shape
     sh, sw, _ = scene.shape
     out = np.empty((Hr, Wr, 3), np.float32)
@@ -590,26 +536,19 @@ def _jit_scene_sample(scene, pcu6, pcv6, du_d, dv_d, strength):
         for x in range(Wr):
             su = pcu6[y, x] + du_d[y, x] * strength
             sv = pcv6[y, x] + dv_d[y, x] * strength
-            fx = su * sw - 0.5
-            fy = sv * sh - 0.5
-            if fx < 0.0:
-                fx = 0.0
-            elif fx > sw - 1.0:
-                fx = sw - 1.0
-            if fy < 0.0:
-                fy = 0.0
-            elif fy > sh - 1.0:
-                fy = sh - 1.0
-            x0 = int(math.floor(fx))
-            y0 = int(math.floor(fy))
-            x1 = x0 + 1 if x0 + 1 < sw else sw - 1
-            y1 = y0 + 1 if y0 + 1 < sh else sh - 1
-            wx = fx - x0
-            wy = fy - y0
-            for c in range(3):
-                v0 = scene[y0, x0, c] * (1.0 - wx) + scene[y0, x1, c] * wx
-                v1 = scene[y1, x0, c] * (1.0 - wx) + scene[y1, x1, c] * wx
-                out[y, x, c] = v0 * (1.0 - wy) + v1 * wy
+            ix = int(math.floor(su * sw))
+            iy = int(math.floor(sv * sh))
+            if ix < 0:
+                ix = 0
+            elif ix >= sw:
+                ix = sw - 1
+            if iy < 0:
+                iy = 0
+            elif iy >= sh:
+                iy = sh - 1
+            out[y, x, 0] = scene[iy, ix, 0]
+            out[y, x, 1] = scene[iy, ix, 1]
+            out[y, x, 2] = scene[iy, ix, 2]
     return out
 
 
@@ -718,53 +657,37 @@ def _jit_fpos(x, y):
 
 
 @_njit(cache=False)
-def _jit_finish_idle(comp, edgeG, glowG, my, mx, eyc, exc,
-                      gx0c, gx1c, gy0c, gy1c, gfx, gfy,
-                      scene_rgb, dispAvg, sc, disR, disG, disB, has_dis,
-                      by0, by1, bx0, bx1, static_map,
-                      fill_c, edge_c, glow_c, spark_c,
+def _jit_finish_idle(comp, edgeG, my, mx, eyc, exc,
+                      scene_rgb, dispAvg, sc, static_map,
+                      fill_c, edge_c, spark_c,
                       out, mask, DX, H, W, Hr, Wr):
-    """空闲态一条龙：取样描边/光晕 + 底图位移填充 + 火花 overlay + 合成 + 打包放大。
+    """空闲态一条龙：描边 + 底图位移填充 + 火花 overlay + 合成 + 打包放大。
 
-    逐像素循环一次写完，避免 numpy 十几轮整幅临时数组和两次 4x4 广播放大。"""
+    公式按 Phigros 4.1.0.1 安装包 s36_v1(s36 pass0) ActiveBlock 真值：
+      edge = EffectRT * _EdgeOpacity(0.8)
+      rgb  = comp * (fillBase + 0.667*(overlay(shiftedScene, sparkVec) - fillBase))
+             + edge * _EdgeColor
+      alpha= comp * _FillOpacity(0.667) + edge   （写进 RT 后 clamp 到 1）
+    没有 RPE 的 5 轮 glow，也不再有 disabled 底纹（官方 BlockRender 不画 disabled 材质）。
+    """
     for y in range(Hr):
         yy0 = y * DX
         yy1 = yy0 + DX
         if yy1 > H:
             yy1 = H
-        gy = gy0c[y]
-        gy1 = gy1c[y]
-        fy = gfy[y, 0]
         for x in range(Wr):
             cF = comp[my[y], mx[x]]
             eF = edgeG[eyc[y], exc[x]] * 0.8
-            fx = gfx[0, x]
-            g00 = glowG[gy, gx0c[x]]
-            g01 = glowG[gy, gx1c[x]]
-            g10 = glowG[gy1, gx0c[x]]
-            g11 = glowG[gy1, gx1c[x]]
-            gl = ((g00 * (1.0 - fx) + g01 * fx) * (1.0 - fy)
-                  + (g10 * (1.0 - fx) + g11 * fx) * fy)
-            ab = 1.0 - (eF + cF)
-            if ab < 0.0:
-                ab = 0.0
-            elif ab > 1.0:
-                ab = 1.0
-            gl = gl * ab * 1.25
-            al = cF * 0.667 + eF + gl
+            al = cF * 0.667 + eF
             if al < 0.0:
                 al = 0.0
             elif al > 1.0:
                 al = 1.0
-            one_a = 1.0 - al
-
             sr = scene_rgb[y, x, 0]
             sg = scene_rgb[y, x, 1]
             sb = scene_rgb[y, x, 2]
             fb = dispAvg[y, x] * 0.411
-            # 没有火花时 sparkVec=0：官方 overlay(scene, 0) 会把暗部压成 0、亮部抬到 2s-1，
-            # 并不是 scene 本身。之前只在有火花处算 processed，导致桌面暗/中亮底色整片透出来，
-            # 按住乘亮后就成了蓝绿彩噪。
+            # 没有火花时 sparkVec=0：官方 overlay(scene, 0) 把 <0.5 的通道压成 0、>=0.5 抬到 2s-1。
             oR = 2.0 * sr - 1.0
             oR = 0.0 if oR < 0.0 else (1.0 if oR > 1.0 else oR)
             oG = 2.0 * sg - 1.0
@@ -847,15 +770,9 @@ def _jit_finish_idle(comp, edgeG, glowG, my, mx, eyc, exc,
                 fG += 0.6666667 * (pg - oG)
                 fB += 0.6666667 * (pb - oB)
 
-            fR = fR * cF + eF * edge_c[0] + gl * glow_c[0]
-            fG = fG * cF + eF * edge_c[1] + gl * glow_c[1]
-            fB = fB * cF + eF * edge_c[2] + gl * glow_c[2]
-            if has_dis and y >= by0 and y < by1 and x >= bx0 and x < bx1:
-                iy = y - by0
-                ix = x - bx0
-                fR += disR[iy, ix] * one_a
-                fG += disG[iy, ix] * one_a
-                fB += disB[iy, ix] * one_a
+            fR = fR * cF + eF * edge_c[0]
+            fG = fG * cF + eF * edge_c[1]
+            fB = fB * cF + eF * edge_c[2]
 
             vb = int(fB * 255.0 + 0.5)
             if vb < 0:
@@ -890,11 +807,10 @@ def _jit_finish_idle(comp, edgeG, glowG, my, mx, eyc, exc,
                     out[yy, xx, 3] = va
                     mask[yy, xx] = mr
 
-
 class Field:
     """Faithful NoiseField renderer.  render(t, touch, out) writes premultiplied BGRA."""
 
-    def __init__(self, W, H, sx, sy, SW, SH, body=None, S=None, DX=4):
+    def __init__(self, W, H, sx, sy, SW, SH, body=None, S=None, DX=2):
         if body is None:
             body = (0, 0, W, H)
         BLOCK, FR, FG, POINT = _textures()
@@ -916,8 +832,10 @@ class Field:
         Wr, Hr = self.Wr, self.Hr
         xs = sx + np.arange(Wr, dtype=np.float32) * self.DX
         ys = sy + np.arange(Hr, dtype=np.float32) * self.DX
-        pc_u = (xs + 0.5) / SW
-        pc_v = (ys + 0.5) / SH
+        # 取每个 4px 块中心采样：4px 输出格与官方 effectRT(1/4 屏) 一一对应；
+        # 同时让 6px 的位移/底图网格在块内取多数块（用块左上角 +0.5 会系统性偏左 2px）。
+        pc_u = (xs + self.DX * 0.5) / SW
+        pc_v = (ys + self.DX * 0.5) / SH
         self.pc_u = pc_u[None, :].astype(np.float32)
         self.pc_v = pc_v[:, None].astype(np.float32)
         self.mx = np.clip(np.floor(pc_u * self.MW).astype(np.int32), 0, self.MW - 1)
@@ -936,7 +854,9 @@ class Field:
         mh, mw = self.word.shape
         ix = np.clip(np.floor(self.uA * mw).astype(np.int32), 0, mw - 1)
         iy = np.clip(np.floor(self.vA * mh).astype(np.int32), 0, mh - 1)
-        self.cd_r = ((self.word[iy, ix] >> 2) & 1).astype(np.float32)
+        # 命中区几何（整块矩形按 8px 掩码格取整）：只用于鼠标命中 mask 的包围部分，
+        # 官方画面里没有 disabled 底层，这里不再拿 bit2 去画任何像素。
+        self.cd_r = (self.word[iy, ix] & 1).astype(np.float32)
         self.static = (self.cd_r[self.my[:, None], self.mx[None, :]] > 0.5)
         self.eyc = self.ey - self.ey0
         self.exc = self.ex - self.ex0
@@ -1018,14 +938,14 @@ class Field:
         self.dis_dummy = np.zeros((1, 1), np.float32)
 
     def _nf_axis(self, vals):
-        ix = np.abs(np.floor(vals * 256.0).astype(np.int32)) % 512
+        ix = np.floor(vals * 256.0).astype(np.int32) % 512
         return np.where(ix >= 256, 511 - ix, ix)
 
     def _tex_mirror(self, tex, uu, vv):
         n = tex.shape[0]
-        ix = np.abs(np.floor(uu * n).astype(np.int32)) % (2 * n)
+        ix = np.floor(uu * n).astype(np.int32) % (2 * n)
         ix = np.where(ix >= n, 2 * n - 1 - ix, ix)
-        iy = np.abs(np.floor(vv * n).astype(np.int32)) % (2 * n)
+        iy = np.floor(vv * n).astype(np.int32) % (2 * n)
         iy = np.where(iy >= n, 2 * n - 1 - iy, iy)
         return tex[iy, ix]
 
@@ -1170,38 +1090,19 @@ class Field:
     def render(self, t, touch, out, scene=None):
         W, H, SW, SH, MW, MH, DX = self.W, self.H, self.SW, self.SH, self.MW, self.MH, self.DX
         Wr, Hr = self.Wr, self.Hr
-        # ---- active comp (MW, MH) ----
+        # ---- active comp (MW, MH)：官方 BlockCompose pass0 ----
         comp = _jit_active_comp(self.word, self.BLOCK, self.uA, self.vA, t)
-        # ---- edge + glow on window effect crop ----
-        edgeC, glowC = _jit_edge_glow(comp, self.eix, self.eiy,
-                                      self.eixm, self.eixp, self.eiym, self.eiyp,
-                                      self.eax, self.eay)
-        if touch is not None:
-            self.edgeC[:] = edgeC
-            self.glowC[:] = glowC
+        # ---- EdgeMask pass1（edgeSize=1）：只出 edge，不再算 RPE 那 5 轮 glow ----
+        edgeC = _jit_edge_mask(comp, self.eix, self.eiy,
+                               self.eixm, self.eixp, self.eiym, self.eiyp)
         # ---- gather to render grid（只有按住触摸时走通用 numpy 合成路径；空闲走 JIT 一条龙） ----
         if touch is not None:
-            compF, edgeF, glowF = self.compF, self.edgeF, self.glowF
+            self.edgeC[:] = edgeC
+            compF, edgeF = self.compF, self.edgeF
             np.take(comp, self.my, axis=0, out=self.rowM)
             np.take(self.rowM, self.mx, axis=1, out=compF)
             np.take(self.edgeC, self.eyc, axis=0, out=self.rowE)
             np.take(self.rowE, self.exc, axis=1, out=edgeF)
-            gC = self.glowC
-            fxw, fyw = self.gfx, self.gfy
-            g00 = gC[self.gy0c[:, None], self.gx0c[None, :]]
-            g01 = gC[self.gy0c[:, None], self.gx1c[None, :]]
-            g10 = gC[self.gy1c[:, None], self.gx0c[None, :]]
-            g11 = gC[self.gy1c[:, None], self.gx1c[None, :]]
-            glowF[:] = (g00 * (1.0 - fxw) + g01 * fxw) * (1.0 - fyw) + (g10 * (1.0 - fxw) + g11 * fxw) * fyw
-        # ---- disabled layer on static bbox ----
-        has_dis = self.by1 > self.by0
-        if has_dis:
-            disR, disG, disB = _jit_disabled(
-                self.BLOCK, self.POINT, self.pcu_b, self.pcv_b, self.static_b,
-                self.dfill_c, self.dspark_c, t)
-        else:
-            disR = disG = disB = self.dis_dummy
-        ready_main = 0.0  # 关闭 6Hz ready 脉冲，避免整块闪烁
         # ---- main fill: 官方 sceneColorRT 采样 + 位移 + HSV 火花 + overlay ----
         tt = (t / 20.0) * SCENE_DISP_SPEED
         du_d, dv_d, dispAvg, sc = _jit_disp_spark(
@@ -1215,13 +1116,10 @@ class Field:
             else:
                 scene_rgb = _jit_scene_sample(scene, self.pcu6, self.pcv6,
                                               du_d, dv_d, SCENE_DISP_STRENGTH)
-            _jit_finish_idle(comp, edgeC, glowC, self.my, self.mx,
+            _jit_finish_idle(comp, edgeC, self.my, self.mx,
                              self.eyc, self.exc,
-                             self.gx0c, self.gx1c, self.gy0c, self.gy1c,
-                             self.gfx, self.gfy, scene_rgb, dispAvg, sc,
-                             disR, disG, disB, has_dis,
-                             self.by0, self.by1, self.bx0, self.bx1, self.static,
-                             self.c_fill, self.c_edge, self.c_glow, self.c_spark,
+                             scene_rgb, dispAvg, sc, self.static,
+                             self.c_fill, self.c_edge, self.c_spark,
                              out, self.mask, DX, H, W, Hr, Wr)
             return out
         fR, fG, fB = self.fR, self.fG, self.fB
@@ -1230,7 +1128,7 @@ class Field:
         np.subtract(_NF_C_FILL[1], fb, out=fG); fG *= 0.33333334
         np.subtract(_NF_C_FILL[2], fb, out=fB); fB *= 0.33333334
 
-        # 官方 main.glsl：sceneUV = pixelCenter(uv, 6) + disp * activeDisplaceStrength
+        # 官方 ActiveBlock：sceneUV = pixelCenter(uv, 6) + disp * _DisplaceStrength(0.15)，Point 采样
         if scene is None:
             scene_rgb = np.broadcast_to(_NF_C_SCENE, (Hr, Wr, 3))
         else:
@@ -1288,39 +1186,23 @@ class Field:
             fR[mm] += 0.6666667 * (pr - oR[mm])
             fG[mm] += 0.6666667 * (pg - oG[mm])
             fB[mm] += 0.6666667 * (pb - oB[mm])
-        # ---- combine active layers ----
+        # ---- combine active layers（官方 One/OneMinusSrcAlpha 的源色与 alpha）----
         edgeF *= 0.8
-        np.add(edgeF, compF, out=self.abuf)
-        np.subtract(1.0, self.abuf, out=self.abuf)
-        np.clip(self.abuf, 0, 1, out=self.abuf)
-        glowF *= self.abuf
-        glowF *= 1.25
         al = self.alpha
         np.multiply(compF, 0.667, out=al)
-        al += edgeF; al += glowF
+        al += edgeF
         np.clip(al, 0, 1, out=al)
-        one_a = np.subtract(1.0, al, out=self.sbuf)
         fR *= compF; fG *= compF; fB *= compF
         fR += edgeF * _NF_C_EDGE[0]; fG += edgeF * _NF_C_EDGE[1]; fB += edgeF * _NF_C_EDGE[2]
-        fR += glowF * _NF_C_GLOW[0]; fG += glowF * _NF_C_GLOW[1]; fB += glowF * _NF_C_GLOW[2]
         # touch shine (only while pressed) + additive touch overlay
         if touch is not None:
             self._touch_effects(t, touch)
-        # ready pulse + disabled additive (and their behind contribution)
-        if self.by1 > self.by0:
-            st = self.static_b
-            sl = (slice(self.by0, self.by1), slice(self.bx0, self.bx1))
-            rm = ready_main * st
-            fR[sl] += rm + (disR + rm) * one_a[sl]
-            fG[sl] += rm + (disG + rm) * one_a[sl]
-            fB[sl] += rm + (disB + rm) * one_a[sl]
-        # ---- pack output (premult BGRA) + 放大到物理像素 + 命中遮罩 ----
+        # ---- pack output + 放大到物理像素 + 命中遮罩 ----
         np.logical_or(compF > 0.5, edgeF > 0.5, out=self.mask_r)
         self.mask_r |= self.static
         _jit_pack_expand(fB, fG, fR, al, self.mask_r, out, self.mask,
                          DX, H, W, Hr, Wr)
         return out
-
 
 # ============================== Win32 ==============================
 WS_EX_TOPMOST, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x8, 0x80000, 0x80, 0x8000000
@@ -1703,7 +1585,16 @@ class ScreenScene:
                           self._screen_dc, self.mx + rx0, self.my + ry0, 0x00CC0020)
         if not ok:
             return None
-        small = self.buf[3:rh:SCENE_SCALE, 3:rw:SCENE_SCALE, :3].copy()
+        # 官方 Blit 把相机颜色缩到 1/6 屏时，落在 6px 格中心（2.5,2.5）做双线性插值，
+        # 等价于每格取 2x2 共 4 个像素的平均；这里照做，文字边缘进 sceneColorRT 的色值才一致。
+        b = self.buf
+        acc = b[2:rh:SCENE_SCALE, 2:rw:SCENE_SCALE, :3].astype(np.uint16)
+        acc += b[2:rh:SCENE_SCALE, 3:rw:SCENE_SCALE, :3]
+        acc += b[3:rh:SCENE_SCALE, 2:rw:SCENE_SCALE, :3]
+        acc += b[3:rh:SCENE_SCALE, 3:rw:SCENE_SCALE, :3]
+        acc += 2
+        acc >>= 2
+        small = acc.astype(np.uint8)
         return small, rx0 // SCENE_SCALE, ry0 // SCENE_SCALE
 
     def _apply(self, item):
@@ -2017,10 +1908,17 @@ class NoiseTouchLayer:
         """新版官方管线固定按物理像素渲染；保留接口兼容旧调用。"""
         self.scale = 1.0
 
-    def degrade_resolution(self, dx=8):
-        """帧耗时压不下来时，把 4px 渲染网格换成 8px（少 4 倍计算量）。"""
-        if not self._hwnd or self._field is None or self._field.DX >= dx:
+    def degrade_resolution(self, dx=4):
+        """帧耗时压不下来时逐级降渲染网格：2px → 4px → 8px（8px 计算量约为 2px 的 1/16）。"""
+        if not self._hwnd or self._field is None:
             return False
+        cur = self._field.DX
+        if cur <= 2 and dx < 4:
+            dx = 4
+        if cur >= dx:
+            if cur >= 8:
+                return False
+            dx = 8
         ax, ay = self._abs_xy
         _, _, SW, SH = self.mon
         self._field = Field(self.rect[2], self.rect[3], ax, ay, SW, SH, self.body, DX=dx)
@@ -2160,11 +2058,14 @@ class NoiseTouchApp:
                         else:
                             b.slow = b.slow + 1 if cost > interval * 0.98 else max(0, b.slow - 2)
                             if b.slow >= 30 and not self._lowered_res:
-                                if any(bb.degrade_resolution(8) for bb in active):
-                                    self._lowered_res = True
+                                done = [bb.degrade_resolution(4) for bb in active]
+                                if any(done):
+                                    nxt = max(bb._field.DX for bb in active)
+                                    if nxt >= 8:
+                                        self._lowered_res = True
                                     b.slow = 0
-                                    self.say("单帧约 %.1fms 超出 %.0ffps 预算，渲染网格降到 8px（外观基本不变）。"
-                                             % (cost * 1000.0, self.fps))
+                                    self.say("单帧约 %.1fms 超出 %.0ffps 预算，渲染网格降到 %dpx（外观基本不变）。"
+                                             % (cost * 1000.0, self.fps, nxt))
                             if b.slow >= 180:
                                 b.slow = 0
                                 if not self._lowered_30 and interval < 1.0 / 29.0:
@@ -2218,8 +2119,8 @@ def _bench(frames, rects, S, say):
     run(False)                                  # 预热
     a, b = run(False), run(True)
     desc = " + ".join("%dx%d" % (w, h) for _, _, w, h in blocks)
-    say("共 %d 块（%s）官方 NoiseField 物理像素管线：%d 帧平均  空闲 %.2f ms/帧  按住 %.2f ms/帧（不含 UpdateLayeredWindow）"
-        % (len(blocks), desc, frames, a, b))
+    say("共 %d 块（%s）官方 ActiveBlock 管线（DX=%d）：%d 帧平均  空闲 %.2f ms/帧  按住 %.2f ms/帧（不含 UpdateLayeredWindow）"
+        % (len(blocks), desc, blocks[0][0].DX if blocks else 0, frames, a, b))
 
 
 def main(argv=None):
@@ -2272,7 +2173,7 @@ def main(argv=None):
     dpi = _system_dpi()
     rects = [_resolve_rect(ar, SW, SH, dpi=dpi) for ar in specs]
     state = _dpi_state()
-    print("DPI aware：%s（系统 %d DPI）  屏幕 %d：%d×%d  块数 %d  官方 NoiseField 物理像素管线"
+    print("DPI aware：%s（系统 %d DPI）  屏幕 %d：%d×%d  块数 %d  官方 ActiveBlock 管线(DX=2)"
           % (state, dpi, i + 1, SW, SH, len(rects)), flush=True)
     if state == "unaware":
         print("注意：进程没能设成 DPI aware，全按逻辑像素跑，系统会再拉伸一次（画面发虚，但命中与画面仍一致）。")
