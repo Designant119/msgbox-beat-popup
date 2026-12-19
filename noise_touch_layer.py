@@ -84,6 +84,9 @@ import numpy as np
 
 try:
     from numba import njit as _njit, prange as _prange
+    import numba as _numba
+    # 并行只开 4 线程：再往上对 60fps 没帮助，反而把整机 CPU 吃满
+    _numba.set_num_threads(min(4, _numba.config.NUMBA_NUM_THREADS))
 except Exception:  # 没装 numba 也能跑，只是用回 numpy 慢速路径
     def _njit(*a, **k):
         if a and callable(a[0]):
