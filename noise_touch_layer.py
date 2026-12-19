@@ -896,6 +896,224 @@ def _jit_finish_idle(comp, edgeG, my, mx, eyc, exc,
                     out[yy, xx, 3] = va
                     mask[yy, xx] = mr
 
+@_njit(cache=False)
+def _jit_hash21(x, y):
+    """nfHashScaled 的标量版（float32 运算顺序照抄 _nf_hash）。"""
+    c31 = np.float32(0.1031)
+    one = np.float32(1.0)
+    c33 = np.float32(33.3300018)
+    px = np.float32(x) * c31
+    px = px % one
+    py = np.float32(y) * c31
+    py = py % one
+    d = px * (py + c33) + py * (px + c33) + px * (px + c33)
+    qx = px + d
+    qy = py + d
+    return (qx * (qx + qy)) % one
+
+
+@_njit(cache=False, parallel=True)
+def _jit_touch_shine_small(pu, pv, du, dv, tu, tv_gl, hs, aspect, t):
+    """按住时触点周围的高光乘数，在 8px 小网格上算（与原 numpy 公式逐项一致）。"""
+    Hs = pv.shape[0]
+    Ws = pu.shape[1]
+    out = np.empty((Hs, Ws), np.float32)
+    cx = tu * aspect
+    cy_td = 1.0 - tv_gl
+    r = 0.25 * hs
+    if r < 0.0001:
+        r = 0.0001
+    sdf_sm = 0.47
+    strength = (0.63 + (1.0 - 0.63) * (0.5 + 0.5 * math.sin(t * 43.0))) * 2.0
+    for y in _prange(Hs):
+        v = pv[y, 0]
+        for x in range(Ws):
+            u = pu[0, x]
+            px = (u + du[y, x] * 0.15) * aspect
+            py = (1.0 - v) + dv[y, x] * 0.15
+            dx = px - cx
+            dy = py - cy_td
+            e = math.sqrt(dx * dx + dy * dy)
+            k = sdf_sm - abs(1.0 - e)
+            if k < 0.0:
+                k = 0.0
+            k = (k / sdf_sm) * (k / sdf_sm) * sdf_sm
+            d = (e if e < 1.0 else 1.0) - 0.25 * k
+            xx = (d - 0.5) / (-0.5)
+            if xx < 0.0:
+                xx = 0.0
+            elif xx > 1.0:
+                xx = 1.0
+            xx = xx * xx * (3.0 - 2.0 * xx)
+            if xx < 1e-6:
+                xx = 1e-6
+            xx = xx ** 0.41
+            out[y, x] = xx * strength
+    return out
+
+
+@_njit(cache=False, parallel=True)
+def _jit_apply_touch_shine(fR, fG, fB, shine_s, ts, Hr, Wr):
+    """把 8px 网格的 shine 最近邻放大乘到 2px 渲染网格的主色上。"""
+    Hs = shine_s.shape[0]
+    Ws = shine_s.shape[1]
+    for y in _prange(Hr):
+        ys = y // ts
+        if ys >= Hs:
+            ys = Hs - 1
+        for x in range(Wr):
+            xs = x // ts
+            if xs >= Ws:
+                xs = Ws - 1
+            m = 1.0 + shine_s[ys, xs]
+            fR[y, x] *= m
+            fG[y, x] *= m
+            fB[y, x] *= m
+
+
+@_njit(cache=False)
+def _jit_touch_effect_grid(block, FR, FG, pu, pv, j0, j1, i0, i1, t, tu, tv_gl, hs,
+                           SW, SH, aspect, fx, fy, touch_c):
+    """触点细胞光斑 + overlay 覆盖层（8px 网格块），输出 (i1-i0, j1-j0, 3)。"""
+    rh = i1 - i0
+    rw = j1 - j0
+    eff = np.empty((rh, rw, 3), np.float32)
+    tt = (t / 20.0) * 2.9
+    dx = 0.7071067811865476
+    dy = 0.7071067811865476
+    cell_px = SH * 0.11
+    if cell_px < 1e-5:
+        cell_px = 1e-5
+    anim = t * 9.3
+    tick = math.floor(anim)
+    aw = anim - tick
+    aw = aw * aw * (3.0 - 2.0 * aw)
+    hr = 0.25 * hs
+    if hr < 0.0001:
+        hr = 0.0001
+    for iy in range(rh):
+        cv = pv[i0 + iy, 0]
+        for ix in range(rw):
+            cu = pu[0, j0 + ix]
+            tuv_u = cu * 0.55
+            tuv_v = cv * 0.30
+            # 位移膜：两个 BlockNoise 样本
+            uu = tuv_u + dx * tt
+            vv = tuv_v + dy * tt
+            qu = (math.floor(uu * SW / 8.0) * 8.0 + 4.0) / SW
+            qv = (math.floor(vv * SH / 8.0) * 8.0 + 4.0) / SH
+            bx = int(math.floor(qu * 256.0)) % 512
+            if bx >= 256:
+                bx = 511 - bx
+            by = int(math.floor(qv * 256.0)) % 512
+            if by >= 256:
+                by = 511 - by
+            a = block[by, bx]
+            uu = tuv_u - dy * tt
+            vv = tuv_v + dx * tt
+            qu = (math.floor(uu * SW / 8.0) * 8.0 + 4.0) / SW
+            qv = (math.floor(vv * SH / 8.0) * 8.0 + 4.0) / SH
+            bx = int(math.floor(qu * 256.0)) % 512
+            if bx >= 256:
+                bx = 511 - bx
+            by = int(math.floor(qv * 256.0)) % 512
+            if by >= 256:
+                by = 511 - by
+            b = block[by, bx]
+            disp_u = dx * (a - 0.5) - dy * (b - 0.5)
+            disp_v = dy * (a - 0.5) + dx * (b - 0.5)
+            # 位移后的 hover 膜
+            huu = cu + disp_u * 0.08
+            hvv = cv + disp_v * 0.08
+            dxh = (huu - tu) * aspect
+            dyh = hvv - tv_gl
+            d = math.sqrt(dxh * dxh + dyh * dyh)
+            xr = d / hr
+            if xr < 0.0:
+                xr = 0.0
+            elif xr > 1.0:
+                xr = 1.0
+            hv = (1.0 - (xr * xr * (3.0 - 2.0 * xr))) * hs
+            g0 = (hv - (0.48 - 1.0)) / 2.0
+            if g0 < 0.0:
+                g0 = 0.0
+            elif g0 > 1.0:
+                g0 = 1.0
+            gate = g0 * g0 * (3.0 - 2.0 * g0)
+            c0 = hv
+            if c0 < 0.0:
+                c0 = 0.0
+            elif c0 > 1.0:
+                c0 = 1.0
+            core = c0 * c0 * (3.0 - 2.0 * c0)
+            # 细胞光斑坐标：FD_Noise 扰动 + hash 定位
+            mu = cu * 1.50 + fx * 0.03
+            mv = cv * 1.46 + fy * 0.03
+            ixm = int(math.floor(mu * 256.0)) % 512
+            if ixm >= 256:
+                ixm = 511 - ixm
+            iym = int(math.floor(mv * 256.0)) % 512
+            if iym >= 256:
+                iym = 511 - iym
+            fd_u = FR[iym, ixm] * 2.0 - 1.0
+            fd_v = FG[iym, ixm] * 2.0 - 1.0
+            cell_u = cu * SW / cell_px + fd_u
+            cell_v = cv * SH / cell_px + fd_v
+            cxf = math.floor(cell_u)
+            cyf = math.floor(cell_v)
+            f_x = cell_u - cxf
+            f_y = cell_v - cyf
+            kx = cxf + tick
+            ky = cyf + tick
+            s0x = _jit_hash21(kx, ky)
+            s0y = _jit_hash21(kx + 17.1700001, ky + 17.1700001)
+            s1x = _jit_hash21(kx + 1.0, ky + 1.0)
+            s1y = _jit_hash21(kx + 18.1700001, ky + 18.1700001)
+            mx_ = s0x + (s1x - s0x) * aw
+            my_ = s0y + (s1y - s0y) * aw
+            ddx = f_x - mx_
+            ddy = f_y - my_
+            dd = math.sqrt(ddx * ddx + ddy * ddy)
+            sdfv = (dd - 0.34) / 0.63
+            if sdfv < 0.0:
+                sdfv = 0.0
+            elif sdfv > 1.0:
+                sdfv = 1.0
+            sdf = sdfv * sdfv * (3.0 - 2.0 * sdfv)
+            # base_hv（不位移）闸门
+            bxh = (cu - tu) * aspect
+            byh = cv - tv_gl
+            bd = math.sqrt(bxh * bxh + byh * byh)
+            bxr = bd / hr
+            if bxr < 0.0:
+                bxr = 0.0
+            elif bxr > 1.0:
+                bxr = 1.0
+            base_hv = (1.0 - (bxr * bxr * (3.0 - 2.0 * bxr))) * hs
+            for ch in range(3):
+                nt = touch_c[ch]
+                ccv = sdf * (1.0 + nt)
+                if ccv < 0.0:
+                    ccv = 0.0
+                elif ccv > 1.0:
+                    ccv = 1.0
+                nvec = gate * ccv
+                gvec = core * nt
+                if nvec >= 0.5:
+                    ov = 1.0 - 2.0 * (1.0 - nvec) * (1.0 - gvec)
+                else:
+                    ov = 2.0 * nvec * gvec
+                if ov < 0.0:
+                    ov = 0.0
+                elif ov > 1.0:
+                    ov = 1.0
+                ev = ov + 0.5 * gvec
+                if base_hv <= 0.0001:
+                    ev = 0.0
+                eff[iy, ix, ch] = ev
+    return eff
+
+
 class Field:
     """Faithful NoiseField renderer.  render(t, touch, out) writes premultiplied BGRA."""
 
@@ -1075,23 +1293,8 @@ class Field:
         if pressing:
             du = self._last_du_sub
             dv = self._last_dv_sub
-            px = (pu + du * 0.15) * self.aspect
-            py_td = (1.0 - pv) + dv * 0.15
-            cx = tu * self.aspect
-            cy_td = 1.0 - tv_gl
-            e = np.sqrt((px - cx) ** 2 + (py_td - cy_td) ** 2)
-            k = np.maximum(_NF_T_POS_SDF_SM - np.abs(1.0 - e), 0.0) / _NF_T_POS_SDF_SM
-            k = k * k * _NF_T_POS_SDF_SM
-            d = np.minimum(1.0, e) - 0.25 * k
-            x = np.clip((d - _NF_T_POS_R) / (-_NF_T_POS_R), 0.0, 1.0)
-            x = x * x * (3.0 - 2.0 * x)
-            x = np.power(np.maximum(x, 1e-6), _NF_T_POS_FALLOFF)
-            strength = (_NF_T_LOW + (1.0 - _NF_T_LOW) * (0.5 + 0.5 * math.sin(t * _NF_T_POS_SPEED))) * _NF_T_BRIGHT
-            shine_s = x * strength
-            shine = np.repeat(np.repeat(shine_s, ts, axis=0), ts, axis=1)[:Hr, :Wr]
-            self.fR *= (1.0 + shine)
-            self.fG *= (1.0 + shine)
-            self.fB *= (1.0 + shine)
+            shine_s = _jit_touch_shine_small(pu, pv, du, dv, tu, tv_gl, hs, self.aspect, t)
+            _jit_apply_touch_shine(self.fR, self.fG, self.fB, shine_s, ts, Hr, Wr)
         margin = _NF_T_RADIUS * hs * self.SH + 6.0
         x_td = tu * self.SW
         y_td = (1.0 - tv_gl) * self.SH
@@ -1102,63 +1305,10 @@ class Field:
         i1 = min(Hs, int(math.ceil((y_td + margin - self._ty_0) / tstep_px)) + 1)
         if j1 <= j0 or i1 <= i0:
             return
-        cu = pu[:, j0:j1]
-        cv = pv[i0:i1, :]
-        tt = (t / 20.0) * _NF_T_DISP_SPEED
-        tuv_u = cu * 0.55
-        tuv_v = cv * 0.30
-        dx = _NF_SQ2; dy = _NF_SQ2
-        def pc8(uu, vv):
-            qu = (np.floor(uu * self.SW / 8.0) * 8.0 + 4.0) / self.SW
-            qv = (np.floor(vv * self.SH / 8.0) * 8.0 + 4.0) / self.SH
-            return qu, qv
-        qu, qv = pc8(tuv_u + dx * tt, tuv_v + dy * tt)
-        a = self._nf_texture_block(qu, qv)
-        qu, qv = pc8(tuv_u - dy * tt, tuv_v + dx * tt)
-        b = self._nf_texture_block(qu, qv)
-        disp_u = dx * (a - 0.5) - dy * (b - 0.5)
-        disp_v = dy * (a - 0.5) + dx * (b - 0.5)
-        hv = self._nf_hover_at(cu + disp_u * _NF_T_DISP_STRENGTH, cv + disp_v * _NF_T_DISP_STRENGTH, tu, tv_gl, hs)
-        gate = _nf_smooth((hv - (0.48 - 1.0)) / 2.0)
-        core = _nf_smooth(hv)
         fx, fy = _nf_flow(t)
-        mu = cu * _NF_T_FD_ST[0] + fx * _NF_T_FD_EVO
-        mv = cv * _NF_T_FD_ST[1] + fy * _NF_T_FD_EVO
-        ix = self._nf_axis(mu)
-        iy = self._nf_axis(mv)
-        fd_u = self.FR[iy, ix] * 2.0 - 1.0
-        fd_v = self.FG[iy, ix] * 2.0 - 1.0
-        cell_px = max(self.SH * _NF_T_CELL, 1e-5)
-        cell_u = cu * self.SW / cell_px + fd_u
-        cell_v = cv * self.SH / cell_px + fd_v
-        cell_x = np.floor(cell_u)
-        cell_y = np.floor(cell_v)
-        f_x = cell_u - cell_x
-        f_y = cell_v - cell_y
-        anim = t * _NF_T_MOVE
-        tick = math.floor(anim)
-        aw = anim - tick
-        aw = aw * aw * (3.0 - 2.0 * aw)
-        kx = cell_x + tick
-        ky = cell_y + tick
-        s0x = _nf_hash(kx, ky)
-        s0y = _nf_hash(kx + 17.1700001, ky + 17.1700001)
-        s1x = _nf_hash(kx + 1.0, ky + 1.0)
-        s1y = _nf_hash(kx + 18.1700001, ky + 18.1700001)
-        mx_ = s0x + (s1x - s0x) * aw
-        my_ = s0y + (s1y - s0y) * aw
-        dd = np.sqrt((f_x - mx_) ** 2 + (f_y - my_) ** 2)
-        sdf = _nf_smooth((dd - _NF_T_OFF) / _NF_T_SM)
-        nt = _NF_C_TOUCH[None, None, :]
-        cc = np.clip(sdf[:, :, None] * (1.0 + nt), 0.0, 1.0)
-        nvec = gate[:, :, None] * cc
-        gvec = core[:, :, None] * nt
-        low = 2.0 * nvec * gvec
-        high = 1.0 - 2.0 * (1.0 - nvec) * (1.0 - gvec)
-        ov = np.clip(np.where(nvec >= 0.5, high, low), 0.0, 1.0)
-        eff = (ov + 0.5 * gvec) * _NF_T_HOVER
-        base_hv = self._nf_hover_at(cu, cv, tu, tv_gl, hs)
-        eff = eff * (base_hv > 0.0001)[:, :, None]
+        eff = _jit_touch_effect_grid(self.BLOCK, self.FR, self.FG, pu, pv, j0, j1, i0, i1,
+                                     t, tu, tv_gl, hs, self.SW, self.SH, self.aspect,
+                                     fx, fy, np.asarray(_NF_C_TOUCH, np.float32))
         si0, si1 = i0 * ts, min(Hr, i1 * ts)
         sj0, sj1 = j0 * ts, min(Wr, j1 * ts)
         sl = (slice(si0, si1), slice(sj0, sj1))
