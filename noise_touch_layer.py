@@ -416,9 +416,13 @@ def _jit_active_comp(word, block, uA, vA, t):
 
 
 @_njit(cache=False)
-def _jit_edge_glow(comp, eix, eiy, ax, ay):
-    """描边 + 5 轮膨胀光晕。膨胀拆成横竖两趟 3 抽头 max，gate 只算一次，省掉逐轮 2D 索引。"""
-    MH, MW = comp.shape
+def _jit_edge_glow(comp, eix, eiy, eixm, eixp, eiym, eiyp, ax, ay):
+    """描边 + 5 轮膨胀光晕，严格按官方 shader 的 4px 输出格子采样。
+
+    引擎里 edge/glow 的 targetTexelSize 是输出目标（effects/pingA 1/4 屏）的
+    1 texel = 4px；activeCompose 是 1/8 屏且 NEAREST 采样，所以 uv±4px 落到
+    8px 格子上时一半落在原格、一半落到邻格，索引由 eixm/eixp、eiym/eiyp 预先算好。
+    膨胀拆成横竖两趟 3 抽头 max，gate 只算一次，省掉逐轮 2D 索引。"""
     EH = eiy.shape[0]
     EW = eix.shape[0]
     curR = np.empty((EH, EW), np.float32)
@@ -426,19 +430,38 @@ def _jit_edge_glow(comp, eix, eiy, ax, ay):
     gate = np.empty((EH, EW), np.float32)
     for y in range(EH):
         cy = eiy[y]
+        cym = eiym[y]
+        cyp = eiyp[y]
         for x in range(EW):
             cx = eix[x]
             c = comp[cy, cx]
-            y0 = cy - 1 if cy > 0 else 0
-            y1 = cy + 1 if cy + 1 < MH else MH - 1
-            x0 = cx - 1 if cx > 0 else 0
-            x1 = cx + 1 if cx + 1 < MW else MW - 1
+            cxm = eixm[x]
+            cxp = eixp[x]
             m = c
-            for yy in range(y0, y1 + 1):
-                for xx in range(x0, x1 + 1):
-                    v = comp[yy, xx]
-                    if v > m:
-                        m = v
+            v = comp[cy, cxm]
+            if v > m:
+                m = v
+            v = comp[cy, cxp]
+            if v > m:
+                m = v
+            v = comp[cym, cxm]
+            if v > m:
+                m = v
+            v = comp[cym, cx]
+            if v > m:
+                m = v
+            v = comp[cym, cxp]
+            if v > m:
+                m = v
+            v = comp[cyp, cxm]
+            if v > m:
+                m = v
+            v = comp[cyp, cx]
+            if v > m:
+                m = v
+            v = comp[cyp, cxp]
+            if v > m:
+                m = v
             curR[y, x] = m
             v = m - c
             if v < 0.0:
@@ -491,7 +514,12 @@ def _jit_edge_glow(comp, eix, eiy, ax, ay):
                     d = 0.0
                 elif d > 1.0:
                     d = 1.0
-                glowC[y, x] += gate[y, x] * d * wt
+                v = glowC[y, x] + gate[y, x] * d * wt
+                if v > 1.0:
+                    v = 1.0
+                elif v < 0.0:
+                    v = 0.0
+                glowC[y, x] = v
         curR, tmp = tmp, curR
     for y in range(EH):
         for x in range(EW):
@@ -963,6 +991,16 @@ class Field:
                            0, self.MW - 1)
         self.eiy = np.clip(np.floor(self.vE[:, 0] * self.MH).astype(np.int32),
                            0, self.MH - 1)
+        # 官方 edge.glsl / glow.glsl 的 uv ± targetTexelSize（4px）落在
+        # NEAREST 的 1/8 屏 activeCompose 上的真实索引（奇偶格不对称）
+        rx = self.MW / float(self.EW)
+        ry = self.MH / float(self.EH)
+        exs = np.arange(self.ex0, self.ex1, dtype=np.float64) + 0.5
+        eys = np.arange(self.ey0, self.ey1, dtype=np.float64) + 0.5
+        self.eixm = np.clip(np.floor((exs - 1.0) * rx).astype(np.int32), 0, self.MW - 1)
+        self.eixp = np.clip(np.floor((exs + 1.0) * rx).astype(np.int32), 0, self.MW - 1)
+        self.eiym = np.clip(np.floor((eys - 1.0) * ry).astype(np.int32), 0, self.MH - 1)
+        self.eiyp = np.clip(np.floor((eys + 1.0) * ry).astype(np.int32), 0, self.MH - 1)
         self.eax = np.clip(np.arange(self.ex0, self.ex1) // 2, 0, self.MW - 1).astype(np.int32)
         self.eay = np.clip(np.arange(self.ey0, self.ey1) // 2, 0, self.MH - 1).astype(np.int32)
         pcu6 = np.floor(self.pc_u * (SW / 6.0)) * 6.0 + 3.0
@@ -1135,7 +1173,9 @@ class Field:
         # ---- active comp (MW, MH) ----
         comp = _jit_active_comp(self.word, self.BLOCK, self.uA, self.vA, t)
         # ---- edge + glow on window effect crop ----
-        edgeC, glowC = _jit_edge_glow(comp, self.eix, self.eiy, self.eax, self.eay)
+        edgeC, glowC = _jit_edge_glow(comp, self.eix, self.eiy,
+                                      self.eixm, self.eixp, self.eiym, self.eiyp,
+                                      self.eax, self.eay)
         if touch is not None:
             self.edgeC[:] = edgeC
             self.glowC[:] = glowC
